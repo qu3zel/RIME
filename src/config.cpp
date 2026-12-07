@@ -1,5 +1,7 @@
 #include "config.h"
 
+#include <shlobj.h>
+
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -132,33 +134,110 @@ void ConfigManager::ResolvePaths() noexcept {
         return;
     }
 
-    wchar_t exePath[MAX_PATH]{};
-    const DWORD len = GetModuleFileNameW(nullptr, exePath, MAX_PATH);
-    if (len == 0 || len >= MAX_PATH) {
-        wcsncpy_s(iniPath_, L"rime.ini", _TRUNCATE);
-        pathResolved_ = true;
-        return;
+    // 1. Resolve primary AppData location: %LOCALAPPDATA%\Rime\rime.ini
+    wchar_t baseDir[MAX_PATH]{};
+    bool hasBaseDir = false;
+
+    if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, SHGFP_TYPE_CURRENT, baseDir)) &&
+        baseDir[0] != L'\0') {
+        hasBaseDir = true;
+    } else {
+        const DWORD envLen = GetEnvironmentVariableW(L"LOCALAPPDATA", baseDir, MAX_PATH);
+        if (envLen > 0 && envLen < MAX_PATH) {
+            hasBaseDir = true;
+        }
     }
 
-    wchar_t* lastSlash = std::wcsrchr(exePath, L'\\');
-    wchar_t* lastFwd = std::wcsrchr(exePath, L'/');
-    wchar_t* sep = (lastSlash > lastFwd) ? lastSlash : lastFwd;
-    if (sep) {
-        *(sep + 1) = L'\0';
-        wcsncpy_s(iniPath_, exePath, _TRUNCATE);
-        wcsncat_s(iniPath_, L"rime.ini", _TRUNCATE);
+    if (!hasBaseDir) {
+        if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, SHGFP_TYPE_CURRENT, baseDir)) &&
+            baseDir[0] != L'\0') {
+            hasBaseDir = true;
+        } else {
+            const DWORD tempLen = GetTempPathW(MAX_PATH, baseDir);
+            if (tempLen > 0 && tempLen < MAX_PATH) {
+                hasBaseDir = true;
+            }
+        }
+    }
+
+    if (hasBaseDir) {
+        size_t len = std::wcslen(baseDir);
+        while (len > 0 && (baseDir[len - 1] == L'\\' || baseDir[len - 1] == L'/')) {
+            baseDir[--len] = L'\0';
+        }
+        swprintf_s(iniDir_, L"%s\\Rime", baseDir);
+        swprintf_s(iniPath_, L"%s\\rime.ini", iniDir_);
     } else {
+        iniDir_[0] = L'\0';
         wcsncpy_s(iniPath_, L"rime.ini", _TRUNCATE);
+    }
+
+    // 2. Resolve optional legacy `<exe_dir>\rime.ini` strictly for one-time read migration.
+    wchar_t exePath[MAX_PATH]{};
+    const DWORD exeLen = GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+    if (exeLen > 0 && exeLen < MAX_PATH) {
+        wchar_t* lastSlash = std::wcsrchr(exePath, L'\\');
+        wchar_t* lastFwd = std::wcsrchr(exePath, L'/');
+        wchar_t* sep = (lastSlash > lastFwd) ? lastSlash : lastFwd;
+        if (sep) {
+            *(sep + 1) = L'\0';
+            swprintf_s(legacyIniPath_, L"%srime.ini", exePath);
+        }
     }
 
     pathResolved_ = true;
 }
 
+bool ConfigManager::EnsureConfigDirectory() const noexcept {
+    if (iniDir_[0] == L'\0') {
+        return true;
+    }
+    if (CreateDirectoryW(iniDir_, nullptr)) {
+        return true;
+    }
+    const DWORD err = GetLastError();
+    if (err == ERROR_ALREADY_EXISTS) {
+        return true;
+    }
+    // Create missing parent directories if needed (e.g. fresh profile).
+    wchar_t partial[MAX_PATH]{};
+    wcsncpy_s(partial, iniDir_, _TRUNCATE);
+    for (wchar_t* p = partial; *p != L'\0'; ++p) {
+        if ((*p == L'\\' || *p == L'/') && p > partial && *(p - 1) != L':') {
+            const wchar_t saved = *p;
+            *p = L'\0';
+            CreateDirectoryW(partial, nullptr);
+            *p = saved;
+        }
+    }
+    return CreateDirectoryW(iniDir_, nullptr) != FALSE || GetLastError() == ERROR_ALREADY_EXISTS;
+}
+
 bool ConfigManager::Load(AppSettings& inOutSettings) noexcept {
     ResolvePaths();
 
+    if (LoadFromFile(iniPath_, inOutSettings)) {
+        return true;
+    }
+
+    // One-time seamless migration if a legacy `<exe_dir>\rime.ini` exists from an older build.
+    if (legacyIniPath_[0] != L'\0' &&
+        _wcsicmp(legacyIniPath_, iniPath_) != 0 &&
+        LoadFromFile(legacyIniPath_, inOutSettings)) {
+        SaveImmediate(inOutSettings);
+        return true;
+    }
+
+    return false;
+}
+
+bool ConfigManager::LoadFromFile(const wchar_t* filePath, AppSettings& inOutSettings) noexcept {
+    if (!filePath || filePath[0] == L'\0') {
+        return false;
+    }
+
     UniqueHandle file(CreateFileW(
-        iniPath_,
+        filePath,
         GENERIC_READ,
         FILE_SHARE_READ | FILE_SHARE_WRITE,
         nullptr,
@@ -383,26 +462,56 @@ bool ConfigManager::SaveImmediate(const AppSettings& settings) noexcept {
         return false;
     }
 
-    UniqueHandle file(CreateFileW(
-        iniPath_,
-        GENERIC_WRITE,
-        FILE_SHARE_READ,
-        nullptr,
-        CREATE_ALWAYS,
-        FILE_ATTRIBUTE_NORMAL,
-        nullptr));
-    if (!file) {
+    if (!EnsureConfigDirectory()) {
         return false;
     }
 
-    DWORD bytesWritten = 0;
-    const BOOL ok = WriteFile(
-        file.Get(),
-        out,
-        static_cast<DWORD>(written),
-        &bytesWritten,
-        nullptr);
-    return ok != FALSE && bytesWritten == static_cast<DWORD>(written);
+    // Cancel any older debounced write so stale slider state can never overwrite an immediate save.
+    stagedSettings_ = clean;
+    savePending_ = false;
+
+    // Atomic write via temporary sibling file so crashes or power loss never corrupt rime.ini.
+    wchar_t tmpPath[MAX_PATH]{};
+    const int tmpLen = swprintf_s(tmpPath, L"%s.tmp", iniPath_);
+    const bool useAtomicTmp = (tmpLen > 0 && tmpLen < MAX_PATH);
+    const wchar_t* writeTarget = useAtomicTmp ? tmpPath : iniPath_;
+
+    {
+        UniqueHandle file(CreateFileW(
+            writeTarget,
+            GENERIC_WRITE,
+            FILE_SHARE_READ,
+            nullptr,
+            CREATE_ALWAYS,
+            FILE_ATTRIBUTE_NORMAL,
+            nullptr));
+        if (!file) {
+            return false;
+        }
+
+        DWORD bytesWritten = 0;
+        const BOOL ok = WriteFile(
+            file.Get(),
+            out,
+            static_cast<DWORD>(written),
+            &bytesWritten,
+            nullptr);
+        if (ok == FALSE || bytesWritten != static_cast<DWORD>(written)) {
+            file.Reset();
+            if (useAtomicTmp) {
+                DeleteFileW(tmpPath);
+            }
+            return false;
+        }
+    }
+
+    if (useAtomicTmp) {
+        if (!MoveFileExW(tmpPath, iniPath_, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            DeleteFileW(tmpPath);
+            return false;
+        }
+    }
+    return true;
 }
 
 bool ConfigManager::IsStartWithWindowsEnabled() noexcept {

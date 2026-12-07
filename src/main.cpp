@@ -32,8 +32,8 @@ public:
         QueryPerformanceFrequency(&freq);
         qpcFreq_ = freq.QuadPart;
 
-        // Load portable rime.ini settings (if present); otherwise initialize default HeavySnow preset
-        // and write an initial portable rime.ini next to Rime.exe.
+        // Load %LOCALAPPDATA%\Rime\rime.ini settings (if present); otherwise initialize default
+        // HeavySnow preset and write initial config into LocalAppData (keeping exe folder clean).
         ApplyPresetToSettings(PresetId::HeavySnow, settings_);
         if (!config_.Load(settings_)) {
             config_.SaveImmediate(settings_);
@@ -312,7 +312,9 @@ public:
         settings_.ClampRanges();
 
         if (settings_.audioReactive != prevAudioReactive) {
-            const bool allowAudioNow = settings_.audioReactive && !overlayClearedForPause_ && !settings_.manualPaused;
+            const bool allowAudioNow =
+                settings_.audioReactive && !overlayClearedForPause_ && !settings_.manualPaused &&
+                !fullscreenAutoPaused_ && !batteryEcoPaused_;
             audioReactor_.SetEnabled(allowAudioNow);
             if (!allowAudioNow) {
                 engine_.SetAudioFrame(AudioFrameData{});
@@ -350,7 +352,7 @@ public:
     }
 
     void OnMeltSnowRequested() noexcept override {
-        if (settings_.manualPaused || fullscreenAutoPaused_) {
+        if (settings_.manualPaused || fullscreenAutoPaused_ || batteryEcoPaused_) {
             engine_.ClearSnowImmediate();
             overlay_.ClearAndHaltForPause();
         } else {

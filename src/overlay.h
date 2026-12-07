@@ -75,6 +75,7 @@ private:
 
     VirtualScreenBounds screenBounds_{};
     bool displayChangePending_ = false;
+    bool workAreaChangePending_ = false;
     bool excludeFromCapture_ = false;
 
     ComPtr<ID2D1Factory1> d2dFactory_;

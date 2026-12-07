@@ -1,9 +1,17 @@
+<div align="center">
+
 # Rime `v1.0.0`
 
-**Ultra-lightweight, native Windows desktop weather & atmosphere overlay** written in pure **C++17 + Win32 + Direct3D 11 + Direct2D + DirectWrite + DirectComposition**.
+**Ultra-lightweight, native Windows desktop weather & atmosphere overlay**  
+Pure **C++17 · Win32 · Direct3D 11 · Direct2D · DirectWrite · DirectComposition**
 
-Zero Electron. Zero WebView2. Zero Qt. Zero .NET. Zero third-party DLLs.  
-Just one portable **~490 KB** native executable.
+*Zero Electron · Zero WebView2 · Zero Qt · Zero .NET · Zero third-party DLLs — one portable **~495 KB** native executable.*
+
+<br />
+
+<img src="assets/preview.png" alt="Rime v1.0.0 — Native Desktop Weather & Atmosphere Preview" width="100%" />
+
+</div>
 
 ---
 
@@ -28,18 +36,18 @@ Just one portable **~490 KB** native executable.
   - **Target Window Mode** (focus weather onto a single chosen application window).
   - **Hide in Screen Share / Capture** (`WDA_EXCLUDEFROMCAPTURE` for Discord, Zoom, Teams, OBS, screenshots).
   - **Fullscreen Auto-Pause & Battery Saver** (true `0% GPU` / `0% CPU` suspension in fullscreen games or Windows Battery Saver; automatic 30 FPS throttle on DC battery).
-  - **Native Dark Settings Flyout & System Tray Menu**, portable `rime.ini` persistence, and optional `Start with Windows`.
+  - **Native Dark Settings Flyout & System Tray Menu**, clean `%LOCALAPPDATA%\Rime\rime.ini` persistence (atomic writes, zero clutter next to `Rime.exe`), and optional `Start with Windows`.
 
 ---
 
 ## Quick Start
 
 1. Download **`Rime.exe`** from the [Releases](../../releases/latest) page.
-2. Run `Rime.exe` — no installer required.
+2. Run `Rime.exe` — no installer required, and no config files are created next to the executable.
 3. Left-click the **Rime** snowflake icon in the Windows System Tray to open the live Settings Flyout, or right-click for quick actions.
-4. All preferences save automatically to `rime.ini` next to `Rime.exe`.
+4. All preferences save automatically to `%LOCALAPPDATA%\Rime\rime.ini`.
 
-> **Tip:** To mirror a specific city with **Live Weather**, set `weather_city=Istanbul` (or any city name) in `rime.ini`.
+> **Tip:** To mirror a specific city with **Live Weather**, set `weather_city=Istanbul` (or any city name) in `%LOCALAPPDATA%\Rime\rime.ini`.
 
 ---
 
@@ -66,7 +74,7 @@ Output binary: `build/Rime.exe`
 | `src/audio_reactor.*` | Native WASAPI loopback capture, 48 kHz RBJ biquad split-bass filters, 2048-pt Radix-2 FFT, adaptive AGC |
 | `src/live_weather.*` | Async native `WinHTTP` HTTPS client for Open-Meteo real-time weather mirroring |
 | `src/tray_ui.*` | Native dark Direct2D + DirectWrite Settings Flyout and Win32 System Tray menu |
-| `src/config.*` | Debounced portable UTF-8 `rime.ini` parser/writer & `HKCU\...\Run` startup helper |
+| `src/config.*` | Debounced atomic UTF-8 `%LOCALAPPDATA%\Rime\rime.ini` parser/writer & `HKCU\...\Run` startup helper |
 
 ---
 

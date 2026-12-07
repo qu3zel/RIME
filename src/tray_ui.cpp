@@ -569,7 +569,14 @@ void TrayUI::PositionFlyoutNearTray() noexcept {
         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 
     const UINT dpi = GetDpiForWindow(flyoutHwnd_);
-    dpiScale_ = (dpi > 0) ? (static_cast<float>(dpi) / 96.0f) : 1.0f;
+    const float rawDpiScale = (dpi > 0) ? (static_cast<float>(dpi) / 96.0f) : 1.0f;
+
+    // Fit cleanly inside the target monitor's work area even on 1080p @ 150%+ DPI or 768p laptops.
+    const float workW = static_cast<float>(std::max<LONG>(320, mi.rcWork.right - mi.rcWork.left));
+    const float workH = static_cast<float>(std::max<LONG>(480, mi.rcWork.bottom - mi.rcWork.top));
+    const float maxFitScaleW = (workW - 20.0f) / kFlyoutWidthDip;
+    const float maxFitScaleH = (workH - 20.0f) / kFlyoutHeightDip;
+    dpiScale_ = std::clamp(std::min({rawDpiScale, maxFitScaleW, maxFitScaleH}), 0.65f, 3.0f);
 
     const int winW = static_cast<int>(std::lround(kFlyoutWidthDip * dpiScale_));
     const int winH = static_cast<int>(std::lround(kFlyoutHeightDip * dpiScale_));
@@ -589,6 +596,7 @@ void TrayUI::PositionFlyoutNearTray() noexcept {
     x = std::clamp<int>(x, mi.rcWork.left + margin, std::max<int>(mi.rcWork.left + margin, mi.rcWork.right - winW - margin));
     y = std::clamp<int>(y, mi.rcWork.top + margin, std::max<int>(mi.rcWork.top + margin, mi.rcWork.bottom - winH - margin));
 
+    ReleaseFlyoutRenderResources();
     SetWindowPos(
         flyoutHwnd_,
         HWND_TOPMOST,
@@ -1859,6 +1867,10 @@ LRESULT TrayUI::HandleFlyoutMessage(UINT msg, WPARAM wParam, LPARAM lParam) noex
             OnFlyoutMouseUp();
             return 0;
 
+        case WM_CAPTURECHANGED:
+            activeSlider_ = SliderId::None;
+            return 0;
+
         case WM_MOUSEWHEEL:
             OnFlyoutMouseWheel(GET_WHEEL_DELTA_WPARAM(wParam));
             return 0;
@@ -1884,18 +1896,38 @@ LRESULT TrayUI::HandleFlyoutMessage(UINT msg, WPARAM wParam, LPARAM lParam) noex
 
         case WM_DPICHANGED: {
             const UINT newDpi = HIWORD(wParam);
-            dpiScale_ = (newDpi > 0) ? (static_cast<float>(newDpi) / 96.0f) : 1.0f;
+            const float rawDpiScale = (newDpi > 0) ? (static_cast<float>(newDpi) / 96.0f) : 1.0f;
+
             const auto* suggested = reinterpret_cast<const RECT*>(lParam);
-            if (suggested) {
-                SetWindowPos(
-                    flyoutHwnd_,
-                    HWND_TOPMOST,
-                    suggested->left,
-                    suggested->top,
-                    suggested->right - suggested->left,
-                    suggested->bottom - suggested->top,
-                    SWP_NOACTIVATE);
+            const HMONITOR mon = MonitorFromWindow(flyoutHwnd_, MONITOR_DEFAULTTONEAREST);
+            MONITORINFO mi{};
+            mi.cbSize = sizeof(mi);
+            if (!GetMonitorInfoW(mon, &mi)) {
+                SystemParametersInfoW(SPI_GETWORKAREA, 0, &mi.rcWork, 0);
             }
+
+            const float workW = static_cast<float>(std::max<LONG>(320, mi.rcWork.right - mi.rcWork.left));
+            const float workH = static_cast<float>(std::max<LONG>(480, mi.rcWork.bottom - mi.rcWork.top));
+            const float maxFitScaleW = (workW - 20.0f) / kFlyoutWidthDip;
+            const float maxFitScaleH = (workH - 20.0f) / kFlyoutHeightDip;
+            dpiScale_ = std::clamp(std::min({rawDpiScale, maxFitScaleW, maxFitScaleH}), 0.65f, 3.0f);
+
+            const int winW = static_cast<int>(std::lround(kFlyoutWidthDip * dpiScale_));
+            const int winH = static_cast<int>(std::lround(kFlyoutHeightDip * dpiScale_));
+            const int margin = static_cast<int>(std::lround(10.0f * dpiScale_));
+            int x = suggested ? suggested->left : (mi.rcWork.right - winW - margin);
+            int y = suggested ? suggested->top : (mi.rcWork.bottom - winH - margin);
+            x = std::clamp<int>(x, mi.rcWork.left + margin, std::max<int>(mi.rcWork.left + margin, mi.rcWork.right - winW - margin));
+            y = std::clamp<int>(y, mi.rcWork.top + margin, std::max<int>(mi.rcWork.top + margin, mi.rcWork.bottom - winH - margin));
+
+            SetWindowPos(
+                flyoutHwnd_,
+                HWND_TOPMOST,
+                x,
+                y,
+                winW,
+                winH,
+                SWP_NOACTIVATE);
             ReleaseFlyoutRenderResources();
             RequestFlyoutRedraw();
             return 0;

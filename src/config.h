@@ -12,7 +12,8 @@ public:
     ConfigManager(const ConfigManager&) = delete;
     ConfigManager& operator=(const ConfigManager&) = delete;
 
-    // Resolves `<exe_dir>\rime.ini` and loads saved settings if the file exists.
+    // Resolves `%LOCALAPPDATA%\Rime\rime.ini` and loads saved settings if the file exists
+    // (seamlessly migrating a legacy `<exe_dir>\rime.ini` on first launch if present).
     bool Load(AppSettings& inOutSettings) noexcept;
 
     // Marks settings dirty; flushes to disk once 500 ms have elapsed without further edits.
@@ -21,7 +22,7 @@ public:
     // Checks debounce deadline and writes to disk if due.
     void FlushIfDue(int64_t nowQpc, int64_t qpcFreq) noexcept;
 
-    // Immediately writes pending changes to `rime.ini` (called on shutdown).
+    // Immediately writes settings atomically to `%LOCALAPPDATA%\Rime\rime.ini`.
     bool SaveImmediate(const AppSettings& settings) noexcept;
     void FlushImmediate() noexcept;
 
@@ -33,8 +34,12 @@ public:
 
 private:
     void ResolvePaths() noexcept;
+    bool EnsureConfigDirectory() const noexcept;
+    bool LoadFromFile(const wchar_t* filePath, AppSettings& inOutSettings) noexcept;
 
+    wchar_t iniDir_[MAX_PATH]{};
     wchar_t iniPath_[MAX_PATH]{};
+    wchar_t legacyIniPath_[MAX_PATH]{};
     bool pathResolved_ = false;
 
     bool savePending_ = false;

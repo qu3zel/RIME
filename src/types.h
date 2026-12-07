@@ -16,6 +16,7 @@
 #include <windows.h>
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <utility>
@@ -263,15 +264,18 @@ struct AppSettings {
     HWND targetWindow = nullptr;       // Runtime-selected target HWND (not persisted across reboots as raw pointer)
 
     void ClampRanges() noexcept {
+        auto clampFinite = [](float v, float lo, float hi, float fallback) noexcept -> float {
+            return std::isfinite(v) ? std::clamp(v, lo, hi) : fallback;
+        };
         particleCount = std::clamp<uint32_t>(particleCount, 50u, 1500u);
-        fallSpeed = std::clamp(fallSpeed, 0.30f, 2.50f);
-        windDirection = std::clamp(windDirection, -1.00f, 1.00f);
-        gustiness = std::clamp(gustiness, 0.00f, 1.00f);
-        particleSize = std::clamp(particleSize, 0.50f, 1.80f);
-        particleOpacity = std::clamp(particleOpacity, 0.25f, 1.00f);
-        accumSpeed = std::clamp(accumSpeed, 0.20f, 2.50f);
-        maxPileScale = std::clamp(maxPileScale, 0.40f, 1.80f);
-        audioSensitivity = std::clamp(audioSensitivity, 0.25f, 2.50f);
+        fallSpeed = clampFinite(fallSpeed, 0.30f, 2.50f, 1.00f);
+        windDirection = clampFinite(windDirection, -1.00f, 1.00f, 0.16f);
+        gustiness = clampFinite(gustiness, 0.00f, 1.00f, 0.30f);
+        particleSize = clampFinite(particleSize, 0.50f, 1.80f, 1.00f);
+        particleOpacity = clampFinite(particleOpacity, 0.25f, 1.00f, 0.90f);
+        accumSpeed = clampFinite(accumSpeed, 0.20f, 2.50f, 1.00f);
+        maxPileScale = clampFinite(maxPileScale, 0.40f, 1.80f, 1.00f);
+        audioSensitivity = clampFinite(audioSensitivity, 0.25f, 2.50f, 1.00f);
         if (static_cast<uint8_t>(audioVizPos) > static_cast<uint8_t>(AudioVizPosition::BottomRight)) {
             audioVizPos = AudioVizPosition::BottomRight;
         }

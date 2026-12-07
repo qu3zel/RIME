@@ -330,15 +330,12 @@ bool OverlayWindow::ResizeSwapChainBuffers() noexcept {
         DXGI_FORMAT_B8G8R8A8_UNORM,
         0);
 
-    if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
-        return CreateDeviceResources();
-    }
     if (FAILED(hr)) {
-        return false;
+        return CreateDeviceResources();
     }
 
     if (!CreateSwapChainTargetBitmap()) {
-        return false;
+        return CreateDeviceResources();
     }
 
     if (dcompDevice_) {
@@ -371,10 +368,12 @@ void OverlayWindow::ReleaseDeviceResources() noexcept {
 }
 
 bool OverlayWindow::HandlePendingDisplayChanges() {
-    if (!displayChangePending_) {
+    if (!displayChangePending_ && !workAreaChangePending_) {
         return false;
     }
+    const bool workAreaChanged = workAreaChangePending_;
     displayChangePending_ = false;
+    workAreaChangePending_ = false;
 
     const VirtualScreenBounds updated = QueryVirtualScreenBounds();
     const bool sizeChanged = (updated.width != screenBounds_.width || updated.height != screenBounds_.height);
@@ -395,7 +394,7 @@ bool OverlayWindow::HandlePendingDisplayChanges() {
     if (sizeChanged) {
         ResizeSwapChainBuffers();
     }
-    return sizeChanged || posChanged;
+    return sizeChanged || posChanged || workAreaChanged;
 }
 
 void OverlayWindow::EnsureTopmost() noexcept {
@@ -570,7 +569,7 @@ LRESULT OverlayWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) noe
 
         case WM_SETTINGCHANGE:
             if (wParam == SPI_SETWORKAREA) {
-                displayChangePending_ = true;
+                workAreaChangePending_ = true;
             }
             break;
 
