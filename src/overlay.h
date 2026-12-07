@@ -1,0 +1,100 @@
+#pragma once
+
+#include "types.h"
+
+#include <d2d1_1.h>
+#include <d3d11.h>
+#include <dcomp.h>
+#include <dxgi1_2.h>
+
+namespace rime {
+
+class OverlayWindow {
+public:
+    OverlayWindow() noexcept = default;
+    ~OverlayWindow() noexcept;
+
+    OverlayWindow(const OverlayWindow&) = delete;
+    OverlayWindow& operator=(const OverlayWindow&) = delete;
+
+    bool Initialize(HINSTANCE hInstance);
+    void Shutdown() noexcept;
+
+    // Begins a Direct2D frame and clears to transparent premultiplied black.
+    // Returns false if rendering cannot proceed this frame (e.g. transient device recovery).
+    bool BeginFrame();
+
+    // Ends Direct2D drawing and presents the swap chain. Automatically recovers from device loss.
+    bool EndFrame();
+
+    // Clears the DirectComposition swap chain to fully transparent and halts the frame timer.
+    void ClearAndHaltForPause() noexcept;
+
+    // Releases temporary DXGI/D3D11 driver staging buffers from the process working set.
+    void TrimDxgiMemory() noexcept;
+
+    // Re-evaluates virtual screen metrics if display resolution or DPI changed.
+    bool HandlePendingDisplayChanges();
+
+    // Keeps the overlay above other windows without stealing focus.
+    void EnsureTopmost() noexcept;
+
+    // Excludes the overlay from screenshots and screen-sharing (Discord/Zoom/OBS/Teams) on Windows 10 2004+.
+    bool SetExcludeFromCapture(bool exclude) noexcept;
+    bool IsExcludedFromCapture() const noexcept { return excludeFromCapture_; }
+
+    // Frame pacing via high-resolution waitable timer.
+    void SetFramePacing(FramePacingMode mode) noexcept;
+    FramePacingMode GetFramePacing() const noexcept { return pacingMode_; }
+    bool IsFrameDue(int64_t nowQpc) noexcept;
+    HANDLE ArmWaitTimerForNextFrame(int64_t nowQpc) noexcept;
+
+    HWND GetHwnd() const noexcept { return hwnd_; }
+    ID2D1Factory1* GetD2DFactory() const noexcept { return d2dFactory_.Get(); }
+    ID2D1DeviceContext* GetD2DContext() const noexcept { return d2dContext_.Get(); }
+    const VirtualScreenBounds& GetBounds() const noexcept { return screenBounds_; }
+
+    // Increments whenever the D3D/D2D device is created or recreated after device loss.
+    uint32_t GetDeviceGeneration() const noexcept { return deviceGeneration_; }
+
+private:
+    static LRESULT CALLBACK StaticWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) noexcept;
+    LRESULT HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) noexcept;
+
+    static VirtualScreenBounds QueryVirtualScreenBounds() noexcept;
+
+    bool CreateDeviceIndependentResources() noexcept;
+    bool CreateDeviceResources() noexcept;
+    bool CreateSwapChainTargetBitmap() noexcept;
+    bool ResizeSwapChainBuffers() noexcept;
+    void ReleaseDeviceResources() noexcept;
+
+    HINSTANCE hInstance_ = nullptr;
+    HWND hwnd_ = nullptr;
+    ATOM windowClassAtom_ = 0;
+
+    VirtualScreenBounds screenBounds_{};
+    bool displayChangePending_ = false;
+    bool excludeFromCapture_ = false;
+
+    ComPtr<ID2D1Factory1> d2dFactory_;
+    ComPtr<ID3D11Device> d3dDevice_;
+    ComPtr<ID3D11DeviceContext> d3dContext_;
+    ComPtr<IDXGIDevice1> dxgiDevice_;
+    ComPtr<IDXGISwapChain1> swapChain_;
+    ComPtr<ID2D1Device> d2dDevice_;
+    ComPtr<ID2D1DeviceContext> d2dContext_;
+    ComPtr<ID2D1Bitmap1> targetBitmap_;
+    ComPtr<IDCompositionDevice> dcompDevice_;
+    ComPtr<IDCompositionTarget> dcompTarget_;
+    ComPtr<IDCompositionVisual> dcompVisual_;
+
+    uint32_t deviceGeneration_ = 0;
+
+    FramePacingMode pacingMode_ = FramePacingMode::Fps60;
+    UniqueHandle frameTimer_;
+    int64_t qpcFreq_ = 0;
+    int64_t nextFrameQpc_ = 0;
+};
+
+}  // namespace rime

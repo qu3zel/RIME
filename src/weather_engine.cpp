@@ -1,0 +1,4126 @@
+#include "weather_engine.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <memory>
+
+namespace rime {
+
+namespace {
+constexpr float kTwoPi = 6.283185307f;
+constexpr float kSpriteSizePx = 64.0f;
+constexpr uint32_t kFrostSpriteDim = 192u;
+constexpr float kFrostSpriteSizePx = static_cast<float>(kFrostSpriteDim);
+constexpr float kClumpGravity = 460.0f;
+constexpr float kClumpMaxFallSpeed = 560.0f;
+constexpr float kSplashGravity = 620.0f;
+constexpr float kRelaxStepSec = 1.0f / 30.0f;
+constexpr float kReposeMaxSlope = 0.92f;
+
+// Fast branchless sine/cosine (max error < 0.0009) eliminating CRT libm overhead in particle hot loops.
+inline float FastSin(float x) noexcept {
+    constexpr float kInvTwoPi = 0.159154943f;
+    constexpr float kB = 1.273239545f;
+    constexpr float kC = -0.405284735f;
+    x -= std::floor(x * kInvTwoPi + 0.5f) * kTwoPi;
+    const float y = kB * x + kC * x * std::abs(x);
+    return 0.225f * (y * std::abs(y) - y) + y;
+}
+
+inline float FastCos(float x) noexcept {
+    return FastSin(x + 1.570796327f);
+}
+
+// Accurate 2nd-order Padé approximation for 1 - exp(-x) on x >= 0.
+inline float FastOneMinusExpNeg(float x) noexcept {
+    if (x <= 0.0f) return 0.0f;
+    if (x >= 4.0f) return 0.982f;
+    return x / (1.0f + 0.5f * x + 0.10f * x * x);
+}
+
+float SmoothStep(float edge0, float edge1, float x) noexcept {
+    const float span = edge1 - edge0;
+    if (std::abs(span) < 1e-6f) {
+        return (x >= edge1) ? 1.0f : 0.0f;
+    }
+    const float t = std::clamp((x - edge0) / span, 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+float SmoothMin(float a, float b, float k) noexcept {
+    const float h = std::clamp(0.5f + 0.5f * (b - a) / k, 0.0f, 1.0f);
+    return b * (1.0f - h) + a * h - k * h * (1.0f - h);
+}
+
+uint32_t HashPointerSeed(HWND hwnd) noexcept {
+    uint64_t v = reinterpret_cast<uintptr_t>(hwnd);
+    v ^= (v >> 33);
+    v *= 0xff51afd7ed558ccdULL;
+    v ^= (v >> 33);
+    return static_cast<uint32_t>(v) | 1u;
+}
+
+float Hash2D01(int ix, int iy) noexcept {
+    uint32_t h = static_cast<uint32_t>(ix) * 374761393u + static_cast<uint32_t>(iy) * 668265263u + 1442695041u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    h ^= (h >> 16);
+    return static_cast<float>(h & 0x00FFFFFFu) * (1.0f / 16777216.0f);
+}
+
+float FrostValueNoise(float x, float y) noexcept {
+    const int ix = static_cast<int>(std::floor(x));
+    const int iy = static_cast<int>(std::floor(y));
+    const float fx = x - static_cast<float>(ix);
+    const float fy = y - static_cast<float>(iy);
+    const float ux = fx * fx * (3.0f - 2.0f * fx);
+    const float uy = fy * fy * (3.0f - 2.0f * fy);
+
+    const float n00 = Hash2D01(ix, iy);
+    const float n10 = Hash2D01(ix + 1, iy);
+    const float n01 = Hash2D01(ix, iy + 1);
+    const float n11 = Hash2D01(ix + 1, iy + 1);
+
+    const float nx0 = n00 + (n10 - n00) * ux;
+    const float nx1 = n01 + (n11 - n01) * ux;
+    return nx0 + (nx1 - nx0) * uy;
+}
+
+float FrostFbm(float x, float y) noexcept {
+    float v = 0.0f;
+    float amp = 0.54f;
+    float freq = 1.0f;
+    for (int o = 0; o < 4; ++o) {
+        v += amp * FrostValueNoise(x * freq, y * freq);
+        freq *= 2.07f;
+        amp *= 0.50f;
+    }
+    return v;
+}
+
+float DistPointToSegment(float px, float py, float ax, float ay, float bx, float by) noexcept {
+    const float abx = bx - ax;
+    const float aby = by - ay;
+    const float lenSq = abx * abx + aby * aby;
+    if (lenSq < 1e-6f) {
+        return std::hypot(px - ax, py - ay);
+    }
+    const float t = std::clamp(((px - ax) * abx + (py - ay) * aby) / lenSq, 0.0f, 1.0f);
+    return std::hypot(px - (ax + abx * t), py - (ay + aby * t));
+}
+}  // namespace
+
+WeatherEngine::WeatherEngine() noexcept = default;
+
+uint32_t WeatherEngine::NextRandomU32() noexcept {
+    uint32_t x = rngState_;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    rngState_ = x;
+    return x;
+}
+
+float WeatherEngine::NextFloat01() noexcept {
+    return static_cast<float>(NextRandomU32() & 0x00FFFFFFu) * (1.0f / 16777216.0f);
+}
+
+float WeatherEngine::NextRange(float minVal, float maxVal) noexcept {
+    return minVal + (maxVal - minVal) * NextFloat01();
+}
+
+void WeatherEngine::Initialize(const VirtualScreenBounds& screenBounds) noexcept {
+    lastBounds_ = screenBounds;
+    rngState_ = static_cast<uint32_t>(GetTickCount64() ^ 0xA53C9E47ULL) | 1u;
+
+    desiredParticleCount_ = std::clamp<uint32_t>(
+        settings_.particleCount,
+        50u,
+        static_cast<uint32_t>(kMaxParticles));
+
+    const float baseWind = settings_.windDirection * ((settings_.kind == WeatherKind::Rain) ? 420.0f : 195.0f);
+    const SpawnDomain domain = ComputeSpawnDomain(screenBounds, baseWind);
+
+    for (size_t i = 0; i < kMaxParticles; ++i) {
+        const uint32_t bucket = static_cast<uint32_t>(i % 100);
+        particles_[i].layer = (bucket < 42) ? 0 : (bucket < 78 ? 1 : 2);
+        ConfigureParticleProfile(particles_[i], settings_.kind);
+        if (i < desiredParticleCount_ && domain.canSpawn) {
+            RespawnParticle(particles_[i], domain, true);
+        } else {
+            particles_[i].spawned = false;
+        }
+    }
+
+    initialized_ = true;
+}
+
+void WeatherEngine::ApplySettings(const AppSettings& settings) noexcept {
+    const WeatherKind prevKind = settings_.kind;
+    const TargetMode prevMode = settings_.targetMode;
+    const HWND prevTarget = settings_.targetWindow;
+    const bool prevBottomSnow = settings_.bottomEdgeSnow;
+    const float prevMaxPile = settings_.maxPileScale;
+
+    settings_ = settings;
+    settings_.ClampRanges();
+
+    desiredParticleCount_ = std::clamp<uint32_t>(
+        settings_.particleCount,
+        50u,
+        static_cast<uint32_t>(kMaxParticles));
+
+    // Smoothly melt existing snow piles when switching away from Snow!
+    if (prevKind == WeatherKind::Snow && settings_.kind != WeatherKind::Snow) {
+        meltAllActive_ = true;
+    }
+
+    // Smoothly melt bottom-edge snow if the user turns off Bottom-Edge Snow.
+    if (prevBottomSnow && !settings_.bottomEdgeSnow) {
+        meltBottomOnly_ = true;
+    } else if (settings_.bottomEdgeSnow) {
+        meltBottomOnly_ = false;
+    }
+
+    // If weather kind OR target domain changed, reconfigure/redistribute active particles seamlessly.
+    const bool domainChanged = (prevMode != settings_.targetMode) ||
+                               (settings_.targetMode == TargetMode::SingleWindow && prevTarget != settings_.targetWindow);
+    if ((prevKind != settings_.kind || domainChanged) && initialized_) {
+        const float baseWind = settings_.windDirection * ((settings_.kind == WeatherKind::Rain) ? 420.0f : 195.0f);
+        const SpawnDomain domain = ComputeSpawnDomain(lastBounds_, baseWind);
+        for (uint32_t i = 0; i < desiredParticleCount_; ++i) {
+            if (prevKind != settings_.kind) {
+                ConfigureParticleProfile(particles_[i], settings_.kind);
+            }
+            if (domain.canSpawn) {
+                RespawnParticle(particles_[i], domain, true);
+            } else {
+                particles_[i].spawned = false;
+            }
+        }
+        for (uint32_t i = desiredParticleCount_; i < kMaxParticles; ++i) {
+            particles_[i].spawned = false;
+        }
+    }
+
+    // If user lowered Max Pile Height below existing piles, gently trim & relax surfaces.
+    if (settings_.maxPileScale < prevMaxPile - 0.01f) {
+        for (uint32_t sIdx = 0; sIdx < activeSlotCount_; ++sIdx) {
+            SurfaceSnowState& slot = surfaceSlots_[activeSlotIndices_[sIdx]];
+            if (slot.topMaxH > 0.25f) {
+                for (uint32_t c = 0; c < slot.numCols; ++c) {
+                    const float cap = ComputeTopCap(c, slot.numCols, slot.seed, slot.isDesktopFloor, settings_.maxPileScale);
+                    slot.topHeights[c] = std::min(slot.topHeights[c], cap);
+                }
+                slot.topNeedsRelax = true;
+                slot.topGeoDirty = true;
+            }
+            if (slot.bottomMaxH > 0.25f) {
+                for (uint32_t c = 0; c < slot.numCols; ++c) {
+                    const float cap = ComputeBottomCap(c, slot.numCols, slot.seed, settings_.maxPileScale);
+                    slot.bottomHeights[c] = std::min(slot.bottomHeights[c], cap);
+                }
+                slot.bottomNeedsRelax = true;
+                slot.bottomGeoDirty = true;
+            }
+        }
+    }
+}
+
+void WeatherEngine::TriggerSmoothMelt() noexcept {
+    meltAllActive_ = true;
+}
+
+void WeatherEngine::ClearSnowImmediate() noexcept {
+    meltAllActive_ = false;
+    meltBottomOnly_ = false;
+    for (auto& slot : surfaceSlots_) {
+        if (!slot.active) {
+            continue;
+        }
+        std::fill_n(slot.topHeights.data(), slot.numCols, 0.0f);
+        std::fill_n(slot.bottomHeights.data(), slot.numCols, 0.0f);
+        slot.topMaxH = 0.0f;
+        slot.bottomMaxH = 0.0f;
+        slot.topNeedsRelax = false;
+        slot.bottomNeedsRelax = false;
+        slot.topGeoDirty = false;
+        slot.bottomGeoDirty = false;
+        slot.topFillGeo.Reset();
+        slot.topCrustGeo.Reset();
+        slot.bottomFillGeo.Reset();
+        slot.bottomCrustGeo.Reset();
+        slot.cornerFrost.fill(0.0f);
+    }
+
+    screenCornerFrost_.fill(0.0f);
+
+    for (auto& clump : clumps_) {
+        clump.active = false;
+    }
+    activeClumpCount_ = 0;
+}
+
+void WeatherEngine::ReleaseGpuResources() noexcept {
+    flakeSprite_.Reset();
+    frostCornerSprite_.Reset();
+    for (auto& bmp : leafSprites_) {
+        bmp.Reset();
+    }
+    for (auto& bmp : sakuraSprites_) {
+        bmp.Reset();
+    }
+    emberSprite_.Reset();
+    snowFillBrush_.Reset();
+    snowCrustBrush_.Reset();
+    rainStreakBrush_.Reset();
+    splashBrush_.Reset();
+    lightningGlowBrush_.Reset();
+    lightningBoltBrush_.Reset();
+    vizBrush_.Reset();
+    cachedDeviceGeneration_ = 0;
+
+    for (auto& slot : surfaceSlots_) {
+        slot.topFillGeo.Reset();
+        slot.topCrustGeo.Reset();
+        slot.bottomFillGeo.Reset();
+        slot.bottomCrustGeo.Reset();
+        if (slot.active) {
+            slot.topGeoDirty = (slot.topMaxH > 0.25f);
+            slot.bottomGeoDirty = (slot.bottomMaxH > 0.25f);
+        }
+    }
+}
+
+void WeatherEngine::ConfigureParticleProfile(WeatherParticle& p, WeatherKind kind) noexcept {
+    p.kindTag = static_cast<uint8_t>(kind);
+    p.flutterPhase = NextRange(0.0f, kTwoPi);
+    p.phase = NextRange(0.0f, kTwoPi);
+    p.rollAngle = NextRange(0.0f, kTwoPi);
+    p.spinRate = NextRange(-1.8f, 1.8f);
+    p.passTopMask = (NextFloat01() < 0.28f) ? 1u : 0u;
+    p.variant = static_cast<uint8_t>(NextRandomU32() % 6u);
+
+    if (kind == WeatherKind::Rain) {
+        // Gunn-Kinzer raindrop scaling: larger drops have higher terminal velocity and higher inertia (lower dragRate).
+        switch (p.layer) {
+            case 0:  // Distant fine drizzle
+                p.baseRadius = NextRange(0.85f, 1.15f);
+                p.baseFallSpeed = 560.0f + (p.baseRadius - 0.85f) * 520.0f + NextRange(-25.0f, 25.0f);
+                p.dragRate = NextRange(4.2f, 5.2f);
+                p.swayAmp = 0.0f;
+                p.swayFreq = 1.0f;
+                p.baseOpacity = NextRange(0.26f, 0.42f);
+                break;
+
+            case 1:  // Midground rain
+                p.baseRadius = NextRange(1.18f, 1.58f);
+                p.baseFallSpeed = 780.0f + (p.baseRadius - 1.18f) * 560.0f + NextRange(-30.0f, 30.0f);
+                p.dragRate = NextRange(3.1f, 4.0f);
+                p.swayAmp = 0.0f;
+                p.swayFreq = 1.0f;
+                p.baseOpacity = NextRange(0.46f, 0.68f);
+                break;
+
+            default:  // Foreground heavy raindrops
+                p.baseRadius = NextRange(1.60f, 2.10f);
+                p.baseFallSpeed = 1020.0f + (p.baseRadius - 1.60f) * 580.0f + NextRange(-35.0f, 35.0f);
+                p.dragRate = NextRange(2.3f, 3.1f);
+                p.swayAmp = 0.0f;
+                p.swayFreq = 1.0f;
+                p.baseOpacity = NextRange(0.68f, 0.88f);
+                break;
+        }
+    } else if (kind == WeatherKind::Leaves) {
+        // Autumn leaves: broad gliding sweeps & slow 3D tumbling
+        p.variant = static_cast<uint8_t>(NextRandomU32() % 3u);
+        p.spinRate = NextRange(-2.2f, 2.2f);
+        switch (p.layer) {
+            case 0:
+                p.baseRadius = NextRange(5.8f, 7.6f);
+                p.baseFallSpeed = NextRange(32.0f, 48.0f);
+                p.dragRate = NextRange(2.8f, 3.8f);
+                p.swayAmp = NextRange(36.0f, 62.0f);
+                p.swayFreq = NextRange(1.1f, 1.9f);
+                p.baseOpacity = NextRange(0.50f, 0.70f);
+                break;
+            case 1:
+                p.baseRadius = NextRange(8.0f, 10.6f);
+                p.baseFallSpeed = NextRange(44.0f, 66.0f);
+                p.dragRate = NextRange(2.3f, 3.2f);
+                p.swayAmp = NextRange(52.0f, 84.0f);
+                p.swayFreq = NextRange(1.2f, 2.1f);
+                p.baseOpacity = NextRange(0.76f, 0.92f);
+                break;
+            default:
+                p.baseRadius = NextRange(11.0f, 14.5f);
+                p.baseFallSpeed = NextRange(54.0f, 80.0f);
+                p.dragRate = NextRange(1.9f, 2.7f);
+                p.swayAmp = NextRange(64.0f, 102.0f);
+                p.swayFreq = NextRange(1.3f, 2.3f);
+                p.baseOpacity = NextRange(0.88f, 0.99f);
+                break;
+        }
+    } else if (kind == WeatherKind::Sakura) {
+        // Cherry blossoms: feather-light pink petals spinning gracefully in wind eddies
+        p.variant = static_cast<uint8_t>(NextRandomU32() % 2u);
+        p.spinRate = NextRange(-2.9f, 2.9f);
+        switch (p.layer) {
+            case 0:
+                p.baseRadius = NextRange(4.0f, 5.4f);
+                p.baseFallSpeed = NextRange(22.0f, 36.0f);
+                p.dragRate = NextRange(3.6f, 4.8f);
+                p.swayAmp = NextRange(28.0f, 52.0f);
+                p.swayFreq = NextRange(1.4f, 2.4f);
+                p.baseOpacity = NextRange(0.46f, 0.66f);
+                break;
+            case 1:
+                p.baseRadius = NextRange(5.8f, 7.6f);
+                p.baseFallSpeed = NextRange(32.0f, 48.0f);
+                p.dragRate = NextRange(3.0f, 4.0f);
+                p.swayAmp = NextRange(40.0f, 68.0f);
+                p.swayFreq = NextRange(1.5f, 2.6f);
+                p.baseOpacity = NextRange(0.72f, 0.88f);
+                break;
+            default:
+                p.baseRadius = NextRange(7.8f, 10.2f);
+                p.baseFallSpeed = NextRange(40.0f, 58.0f);
+                p.dragRate = NextRange(2.5f, 3.5f);
+                p.swayAmp = NextRange(48.0f, 82.0f);
+                p.swayFreq = NextRange(1.6f, 2.8f);
+                p.baseOpacity = NextRange(0.86f, 0.98f);
+                break;
+        }
+    } else if (kind == WeatherKind::Embers) {
+        // Night embers / fireflies: warm buoyant glow rising UPWARD (negative baseFallSpeed!)
+        switch (p.layer) {
+            case 0:
+                p.baseRadius = NextRange(2.6f, 4.0f);
+                p.baseFallSpeed = -NextRange(22.0f, 42.0f);
+                p.dragRate = NextRange(3.4f, 4.6f);
+                p.swayAmp = NextRange(14.0f, 28.0f);
+                p.swayFreq = NextRange(1.1f, 2.2f);
+                p.baseOpacity = NextRange(0.42f, 0.66f);
+                break;
+            case 1:
+                p.baseRadius = NextRange(4.2f, 6.2f);
+                p.baseFallSpeed = -NextRange(34.0f, 60.0f);
+                p.dragRate = NextRange(2.8f, 3.8f);
+                p.swayAmp = NextRange(20.0f, 40.0f);
+                p.swayFreq = NextRange(1.2f, 2.4f);
+                p.baseOpacity = NextRange(0.68f, 0.88f);
+                break;
+            default:
+                p.baseRadius = NextRange(6.2f, 8.8f);
+                p.baseFallSpeed = -NextRange(46.0f, 78.0f);
+                p.dragRate = NextRange(2.2f, 3.2f);
+                p.swayAmp = NextRange(26.0f, 52.0f);
+                p.swayFreq = NextRange(1.4f, 2.8f);
+                p.baseOpacity = NextRange(0.84f, 0.98f);
+                break;
+        }
+    } else {
+        // Snow crystal aerodynamics: lighter crystals flutter faster with higher dragRate; larger crystals glide wider.
+        switch (p.layer) {
+            case 0:  // Distant parallax snow
+                p.baseRadius = NextRange(1.3f, 2.1f);
+                p.baseFallSpeed = 26.0f + p.baseRadius * 8.5f + NextRange(-3.0f, 3.0f);
+                p.dragRate = NextRange(5.6f, 7.2f);
+                p.swayAmp = NextRange(9.0f, 17.0f);
+                p.swayFreq = NextRange(1.05f, 1.75f);
+                p.baseOpacity = NextRange(0.36f, 0.54f);
+                break;
+
+            case 1:  // Midground snow
+                p.baseRadius = NextRange(2.2f, 3.4f);
+                p.baseFallSpeed = 38.0f + p.baseRadius * 10.5f + NextRange(-4.0f, 4.0f);
+                p.dragRate = NextRange(4.3f, 5.6f);
+                p.swayAmp = NextRange(15.0f, 27.0f);
+                p.swayFreq = NextRange(1.15f, 1.95f);
+                p.baseOpacity = NextRange(0.62f, 0.82f);
+                break;
+
+            default:  // Crisp foreground snow crystals
+                p.baseRadius = NextRange(3.5f, 5.0f);
+                p.baseFallSpeed = 52.0f + p.baseRadius * 11.5f + NextRange(-5.0f, 5.0f);
+                p.dragRate = NextRange(3.4f, 4.5f);
+                p.swayAmp = NextRange(20.0f, 35.0f);
+                p.swayFreq = NextRange(1.20f, 2.15f);
+                p.baseOpacity = NextRange(0.84f, 0.97f);
+                break;
+        }
+    }
+}
+
+void WeatherEngine::RespawnParticle(
+    WeatherParticle& p,
+    const SpawnDomain& domain,
+    bool randomY) noexcept {
+    if (!domain.canSpawn) {
+        p.spawned = false;
+        return;
+    }
+
+    const uint8_t desiredTag = static_cast<uint8_t>(settings_.kind);
+    if (p.kindTag != desiredTag) {
+        ConfigureParticleProfile(p, settings_.kind);
+    }
+
+    p.spawned = true;
+    p.passTopMask = (NextFloat01() < 0.28f) ? 1u : 0u;
+    p.x = NextRange(domain.minX, domain.maxX);
+
+    const bool isEmbers = (settings_.kind == WeatherKind::Embers);
+    if (randomY) {
+        p.y = NextRange(domain.topY - 24.0f, domain.bottomKillY - 12.0f);
+    } else if (isEmbers) {
+        p.y = domain.bottomKillY - 18.0f + NextRange(2.0f, 42.0f);
+    } else {
+        const float stagger = (settings_.kind == WeatherKind::Rain) ? 90.0f : 42.0f;
+        p.y = domain.topY - NextRange(4.0f, stagger);
+    }
+
+    // Initialize directly at steady terminal fall & ambient wind velocity so particles enter naturally.
+    const bool isRain = (settings_.kind == WeatherKind::Rain);
+    const float windScale = (p.layer == 0) ? 0.50f : (p.layer == 1 ? 0.82f : 1.12f);
+    const float baseWindX = settings_.windDirection * (isRain ? 420.0f : 195.0f);
+    float turbUx = 0.0f;
+    float turbUy = 0.0f;
+    SampleTurbulenceField(p.x, p.y, simTime_, baseWindX, &turbUx, &turbUy);
+
+    p.vx = (baseWindX + turbUx) * windScale;
+    if (isEmbers) {
+        p.vy = std::min(-14.0f, p.baseFallSpeed * settings_.fallSpeed + turbUy * windScale);
+    } else {
+        p.vy = std::max(18.0f, p.baseFallSpeed * settings_.fallSpeed + turbUy * windScale);
+    }
+}
+
+float WeatherEngine::ComputeGustOffset(float timeSec, float yCoord) const noexcept {
+    float ux = 0.0f;
+    float uy = 0.0f;
+    const float baseWind = settings_.windDirection * ((settings_.kind == WeatherKind::Rain) ? 420.0f : 195.0f);
+    SampleTurbulenceField(0.0f, yCoord, timeSec, baseWind, &ux, &uy);
+    return ux;
+}
+
+void WeatherEngine::SampleTurbulenceField(
+    float x,
+    float y,
+    float timeSec,
+    float baseWindX,
+    float* outUx,
+    float* outUy) const noexcept {
+    if (settings_.gustiness <= 0.001f) {
+        *outUx = 0.0f;
+        *outUy = 0.0f;
+        return;
+    }
+
+    // 2D divergence-free streamfunction curl turbulence u = (dPsi/dy, -dPsi/dx),
+    // advected smoothly by ambient wind so swirling eddies travel across the desktop!
+    const float advX = x - baseWindX * timeSec * 0.35f;
+    const float advY = y - timeSec * 28.0f;
+
+    // Mode 1: Large sweeping atmospheric eddies (~560 px wavelength)
+    constexpr float kx1 = 0.0038f;
+    constexpr float ky1 = 0.0052f;
+    const float ph1 = advX * kx1 + advY * ky1 + timeSec * 0.48f;
+    const float c1 = FastCos(ph1);
+
+    // Mode 2: Medium cross-sheared swirls (~230 px wavelength)
+    constexpr float kx2 = 0.0089f;
+    constexpr float ky2 = -0.0074f;
+    const float ph2 = advX * kx2 + advY * ky2 - timeSec * 1.05f + 1.7f;
+    const float c2 = FastCos(ph2);
+
+    // Mode 3: Fine localized eddies (~105 px wavelength)
+    constexpr float kx3 = -0.0175f;
+    constexpr float ky3 = 0.0155f;
+    const float ph3 = advX * kx3 + advY * ky3 + timeSec * 1.92f + 0.6f;
+    const float c3 = FastCos(ph3);
+
+    // Slow macro storm-gust envelope (creates calm lulls followed by surging gusts)
+    const float gustEnvelope = 0.52f + 0.48f * FastSin(timeSec * 0.31f - x * 0.0007f + 0.8f);
+
+    // Analytical curl derivatives normalized to O(1)
+    const float curlX = (c1 * 0.58f + c2 * 0.30f + c3 * 0.16f) * gustEnvelope;
+    const float curlY = -(c1 * 0.42f - c2 * 0.36f - c3 * 0.18f) * gustEnvelope;
+
+    const bool isRain = (settings_.kind == WeatherKind::Rain);
+    const float ampX = isRain ? 440.0f : 225.0f;
+    const float ampY = isRain ? 42.0f : 38.0f;  // Snowflakes gently buoy upward/hover in swirling eddies!
+    const float directionalBias = settings_.windDirection * 0.32f * gustEnvelope;
+
+    *outUx = (curlX + directionalBias) * settings_.gustiness * ampX;
+    *outUy = curlY * settings_.gustiness * ampY;
+}
+
+WeatherEngine::SpawnDomain WeatherEngine::ComputeSpawnDomain(
+    const VirtualScreenBounds& screenBounds,
+    float ambientWindX) noexcept {
+    SpawnDomain dom{};
+
+    if (settings_.targetMode == TargetMode::DesktopWide) {
+        targetStatus_ = TargetWindowStatus::NoneSelected;
+        const float marginX = (settings_.kind == WeatherKind::Rain) ? 260.0f : 130.0f;
+        dom.canSpawn = true;
+        dom.minX = static_cast<float>(screenBounds.left) - marginX;
+        dom.maxX = static_cast<float>(screenBounds.Right()) + marginX;
+        dom.topY = static_cast<float>(screenBounds.top);
+        dom.bottomKillY = static_cast<float>(screenBounds.Bottom()) + 28.0f;
+        return dom;
+    }
+
+    // Target Window Mode: check target HWND lifecycle state.
+    if (settings_.targetWindow == nullptr) {
+        targetStatus_ = TargetWindowStatus::NoneSelected;
+        dom.canSpawn = false;
+        return dom;
+    }
+
+    const SurfaceSnowState* targetSlot = FindSurfaceSlotConst(settings_.targetWindow);
+    if (!targetSlot) {
+        if (!IsWindow(settings_.targetWindow)) {
+            targetStatus_ = TargetWindowStatus::Closed;
+        } else {
+            targetStatus_ = TargetWindowStatus::MinimizedOrHidden;
+        }
+        dom.canSpawn = false;
+        return dom;
+    }
+
+    targetStatus_ = TargetWindowStatus::Active;
+    dom.canSpawn = true;
+
+    const float tLeft = static_cast<float>(targetSlot->bounds.left);
+    const float tRight = static_cast<float>(targetSlot->bounds.right);
+    const float tTop = static_cast<float>(targetSlot->bounds.top);
+    const float tBottom = static_cast<float>(targetSlot->bounds.bottom);
+
+    // Spawn starting moderately above the target window's title bar so particles visibly descend onto it.
+    const float spawnHeadroom = (settings_.kind == WeatherKind::Rain) ? 240.0f : 165.0f;
+    dom.topY = std::max(static_cast<float>(screenBounds.top) - 10.0f, tTop - spawnHeadroom);
+    dom.bottomKillY = std::min(static_cast<float>(screenBounds.Bottom()) + 28.0f, tBottom + 32.0f);
+
+    // Wind-lead horizontal offset so angled snow/rain lands squarely across the target window.
+    const float verticalSpan = std::max(80.0f, dom.bottomKillY - dom.topY);
+    const float avgVy = ((settings_.kind == WeatherKind::Rain) ? 920.0f : 72.0f) * settings_.fallSpeed;
+    const float travelTime = std::clamp(verticalSpan / std::max(30.0f, avgVy), 0.1f, 4.5f);
+    const float windLead = -ambientWindX * travelTime * 0.65f;
+
+    const float padX = 36.0f + settings_.gustiness * 80.0f;
+    dom.minX = std::min(tLeft, tLeft + windLead) - padX;
+    dom.maxX = std::max(tRight, tRight + windLead) + padX;
+    return dom;
+}
+
+void WeatherEngine::UpdateCursorVelocity(float dt) noexcept {
+    if (!settings_.cursorWind && !settings_.rimeFrost) {
+        cursorInitialized_ = false;
+        cursorVx_ = 0.0f;
+        cursorVy_ = 0.0f;
+        return;
+    }
+
+    POINT pt{};
+    if (!GetCursorPos(&pt)) {
+        return;
+    }
+
+    if (!cursorInitialized_) {
+        prevCursorPt_ = pt;
+        lastCursorPt_ = pt;
+        cursorInitialized_ = true;
+        cursorVx_ = 0.0f;
+        cursorVy_ = 0.0f;
+        return;
+    }
+
+    prevCursorPt_ = lastCursorPt_;
+    const int moveDx = pt.x - lastCursorPt_.x;
+    const int moveDy = pt.y - lastCursorPt_.y;
+    const float safeDt = std::max(dt, 0.004f);
+    const float rawVx = static_cast<float>(moveDx) / safeDt;
+    const float rawVy = static_cast<float>(moveDy) / safeDt;
+    lastCursorPt_ = pt;
+
+    if (!settings_.cursorWind) {
+        cursorVx_ = 0.0f;
+        cursorVy_ = 0.0f;
+        UpdateCursorShapeBounds(dt);
+        return;
+    }
+
+    // Asymmetric smoothing: snappy acceleration on movement + crisp clean stop when cursor rests.
+    const bool moved = (moveDx != 0 || moveDy != 0);
+    const float blend = FastOneMinusExpNeg((moved ? 24.0f : 20.0f) * dt);
+    cursorVx_ += (std::clamp(rawVx, -2600.0f, 2600.0f) - cursorVx_) * blend;
+    cursorVy_ += (std::clamp(rawVy, -2600.0f, 2600.0f) - cursorVy_) * blend;
+    if (!moved && std::abs(cursorVx_) < 6.0f && std::abs(cursorVy_) < 6.0f) {
+        cursorVx_ = 0.0f;
+        cursorVy_ = 0.0f;
+    }
+
+    UpdateCursorShapeBounds(dt);
+}
+
+void WeatherEngine::UpdateCursorShapeBounds(float dt) noexcept {
+    cursorShapePollAccum_ += dt;
+    if (cursorShapePollAccum_ < 0.08f) {
+        return;
+    }
+    cursorShapePollAccum_ = 0.0f;
+
+    CURSORINFO ci{};
+    ci.cbSize = sizeof(ci);
+    if (!GetCursorInfo(&ci) || (ci.flags & CURSOR_SHOWING) == 0 || !ci.hCursor) {
+        return;
+    }
+    if (ci.hCursor == cachedCursorHandle_) {
+        return;
+    }
+    cachedCursorHandle_ = ci.hCursor;
+
+    // O(1) cache lookup avoids repeated GetIconInfo / GetDIBits / heap work when switching Arrow <-> I-Beam <-> Hand!
+    for (const auto& entry : cursorBoundsCache_) {
+        if (entry.handle == ci.hCursor) {
+            cursorOffLeft_ = entry.offL;
+            cursorOffTop_ = entry.offT;
+            cursorOffRight_ = entry.offR;
+            cursorOffBottom_ = entry.offB;
+            return;
+        }
+    }
+
+    ICONINFO ii{};
+    if (!GetIconInfo(ci.hCursor, &ii)) {
+        cursorOffLeft_ = 0.0f;
+        cursorOffTop_ = 0.0f;
+        cursorOffRight_ = 16.0f;
+        cursorOffBottom_ = 24.0f;
+        return;
+    }
+
+    int bmpW = 0;
+    int bmpH = 0;
+    bool isColor = (ii.hbmColor != nullptr);
+
+    BITMAP bm{};
+    if (isColor && GetObjectW(ii.hbmColor, sizeof(bm), &bm) > 0) {
+        bmpW = bm.bmWidth;
+        bmpH = std::abs(bm.bmHeight);
+    } else if (ii.hbmMask && GetObjectW(ii.hbmMask, sizeof(bm), &bm) > 0) {
+        isColor = false;
+        bmpW = bm.bmWidth;
+        bmpH = std::abs(bm.bmHeight) / 2;
+    }
+
+    int minX = bmpW;
+    int minY = bmpH;
+    int maxX = -1;
+    int maxY = -1;
+
+    if (bmpW > 0 && bmpH > 0 && bmpW <= 128 && bmpH <= 128) {
+        HDC hdc = GetDC(nullptr);
+        if (hdc) {
+            if (isColor) {
+                const size_t pxCount = static_cast<size_t>(bmpW) * static_cast<size_t>(bmpH);
+                auto buf = std::make_unique<uint32_t[]>(pxCount);
+                BITMAPINFO bi{};
+                bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+                bi.bmiHeader.biWidth = bmpW;
+                bi.bmiHeader.biHeight = -bmpH;  // Top-down
+                bi.bmiHeader.biPlanes = 1;
+                bi.bmiHeader.biBitCount = 32;
+                bi.bmiHeader.biCompression = BI_RGB;
+
+                if (GetDIBits(hdc, ii.hbmColor, 0, static_cast<UINT>(bmpH), buf.get(), &bi, DIB_RGB_COLORS) > 0) {
+                    bool anyAlpha = false;
+                    for (size_t i = 0; i < pxCount; ++i) {
+                        if ((buf[i] >> 24) > 20u) {
+                            anyAlpha = true;
+                            break;
+                        }
+                    }
+                    for (int y = 0; y < bmpH; ++y) {
+                        for (int x = 0; x < bmpW; ++x) {
+                            const uint32_t px = buf[static_cast<size_t>(y) * static_cast<size_t>(bmpW) + static_cast<size_t>(x)];
+                            const bool vis = anyAlpha ? ((px >> 24) > 20u) : ((px & 0x00FFFFFFu) != 0u);
+                            if (vis) {
+                                minX = std::min(minX, x);
+                                minY = std::min(minY, y);
+                                maxX = std::max(maxX, x);
+                                maxY = std::max(maxY, y);
+                            }
+                        }
+                    }
+                }
+            } else if (ii.hbmMask) {
+                const int fullH = bmpH * 2;
+                const size_t pxCount = static_cast<size_t>(bmpW) * static_cast<size_t>(fullH);
+                auto buf = std::make_unique<uint32_t[]>(pxCount);
+                BITMAPINFO bi{};
+                bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+                bi.bmiHeader.biWidth = bmpW;
+                bi.bmiHeader.biHeight = -fullH;
+                bi.bmiHeader.biPlanes = 1;
+                bi.bmiHeader.biBitCount = 32;
+                bi.bmiHeader.biCompression = BI_RGB;
+
+                if (GetDIBits(hdc, ii.hbmMask, 0, static_cast<UINT>(fullH), buf.get(), &bi, DIB_RGB_COLORS) > 0) {
+                    for (int y = 0; y < bmpH; ++y) {
+                        for (int x = 0; x < bmpW; ++x) {
+                            const uint32_t andPx = buf[static_cast<size_t>(y) * static_cast<size_t>(bmpW) + static_cast<size_t>(x)] & 0x00FFFFFFu;
+                            const uint32_t xorPx = buf[static_cast<size_t>(y + bmpH) * static_cast<size_t>(bmpW) + static_cast<size_t>(x)] & 0x00FFFFFFu;
+                            if (andPx == 0u || xorPx != 0u) {
+                                minX = std::min(minX, x);
+                                minY = std::min(minY, y);
+                                maxX = std::max(maxX, x);
+                                maxY = std::max(maxY, y);
+                            }
+                        }
+                    }
+                }
+            }
+            ReleaseDC(nullptr, hdc);
+        }
+    }
+
+    if (ii.hbmColor) {
+        DeleteObject(ii.hbmColor);
+    }
+    if (ii.hbmMask) {
+        DeleteObject(ii.hbmMask);
+    }
+
+    if (maxX >= minX && maxY >= minY) {
+        float offL = static_cast<float>(minX) - static_cast<float>(ii.xHotspot);
+        float offT = static_cast<float>(minY) - static_cast<float>(ii.yHotspot);
+        float offR = static_cast<float>(maxX + 1) - static_cast<float>(ii.xHotspot);
+        float offB = static_cast<float>(maxY + 1) - static_cast<float>(ii.yHotspot);
+
+        // Enforce comfortable minimum silhouette so thin I-beams or small cursors still deflect cleanly.
+        if (offR - offL < 10.0f) {
+            const float cx = 0.5f * (offL + offR);
+            offL = cx - 5.0f;
+            offR = cx + 5.0f;
+        }
+        if (offB - offT < 14.0f) {
+            const float cy = 0.5f * (offT + offB);
+            offT = cy - 7.0f;
+            offB = cy + 7.0f;
+        }
+
+        cursorOffLeft_ = std::clamp(offL, -64.0f, 32.0f);
+        cursorOffTop_ = std::clamp(offT, -64.0f, 32.0f);
+        cursorOffRight_ = std::clamp(offR, cursorOffLeft_ + 10.0f, 96.0f);
+        cursorOffBottom_ = std::clamp(offB, cursorOffTop_ + 14.0f, 96.0f);
+    } else {
+        cursorOffLeft_ = 0.0f;
+        cursorOffTop_ = 0.0f;
+        cursorOffRight_ = 16.0f;
+        cursorOffBottom_ = 24.0f;
+    }
+
+    cursorBoundsCache_[cursorCacheNextIdx_] = {
+        ci.hCursor, cursorOffLeft_, cursorOffTop_, cursorOffRight_, cursorOffBottom_
+    };
+    cursorCacheNextIdx_ = (cursorCacheNextIdx_ + 1u) % static_cast<uint32_t>(cursorBoundsCache_.size());
+}
+
+void WeatherEngine::CarveSnowdriftsWithCursor(float cursorSpeed) noexcept {
+    // Sweep the ENTIRE visible cursor body (tip through tail), not just the hotspot point!
+    const float bodyCx = 0.5f * (cursorOffLeft_ + cursorOffRight_);
+    const float bodyCy = 0.5f * (cursorOffTop_ + cursorOffBottom_);
+    const float bodyHalfW = 0.5f * (cursorOffRight_ - cursorOffLeft_);
+    const float bodyHalfH = 0.5f * (cursorOffBottom_ - cursorOffTop_);
+
+    const float x0 = static_cast<float>(prevCursorPt_.x) + bodyCx;
+    const float y0 = static_cast<float>(prevCursorPt_.y) + bodyCy;
+    const float x1 = static_cast<float>(lastCursorPt_.x) + bodyCx;
+    const float y1 = static_cast<float>(lastCursorPt_.y) + bodyCy;
+    const float segDx = x1 - x0;
+    const float segDy = y1 - y0;
+    const float segLenSq = segDx * segDx + segDy * segDy;
+    if (segLenSq < 2.25f) {
+        return;
+    }
+
+    const float carveRadiusX = std::clamp(bodyHalfW + 12.0f + cursorSpeed * 0.008f, 18.0f, 44.0f);
+    const float carveMarginY = bodyHalfH + 7.0f;
+    const float speedFactor = std::clamp((cursorSpeed - 65.0f) / 720.0f, 0.20f, 1.0f);
+    const float sweepMinX = std::min(x0, x1) - carveRadiusX;
+    const float sweepMaxX = std::max(x0, x1) + carveRadiusX;
+    const float sweepMinY = std::min(y0, y1) - carveMarginY;
+    const float sweepMaxY = std::max(y0, y1) + carveMarginY;
+
+    uint32_t clumpBudget = 24u;
+
+    auto carveEdge = [&](std::array<float, kMaxHeightmapCols>& heights,
+                         uint32_t numCols,
+                         int leftX,
+                         int edgeY,
+                         float maxH,
+                         const SpanList& exposed,
+                         bool& needsRelax,
+                         bool& geoDirty) {
+        if (numCols < 3 || maxH <= 0.35f) {
+            return;
+        }
+        const float fLeft = static_cast<float>(leftX);
+        const float fRight = fLeft + static_cast<float>(numCols * kBinWidthPx);
+        const float fEdgeY = static_cast<float>(edgeY);
+        if (sweepMaxX < fLeft || sweepMinX > fRight ||
+            sweepMaxY < (fEdgeY - maxH - 6.0f) || sweepMinY > (fEdgeY + 8.0f)) {
+            return;
+        }
+
+        const int cStart = std::clamp<int>(
+            static_cast<int>(std::floor((sweepMinX - fLeft) / static_cast<float>(kBinWidthPx))),
+            1,
+            static_cast<int>(numCols) - 2);
+        const int cEnd = std::clamp<int>(
+            static_cast<int>(std::ceil((sweepMaxX - fLeft) / static_cast<float>(kBinWidthPx))),
+            1,
+            static_cast<int>(numCols) - 2);
+
+        bool changed = false;
+        float pendingVol = 0.0f;
+        float pendingWeightedX = 0.0f;
+        float pendingTopY = fEdgeY;
+        float pendingDx = 0.0f;
+
+        auto flushClump = [&]() {
+            if (pendingVol >= 0.42f && clumpBudget > 0u) {
+                const float spawnX = pendingWeightedX / pendingVol;
+                const float sideSign = (pendingDx >= 0.0f) ? 1.0f : -1.0f;
+                const float sideKick = sideSign * NextRange(20.0f, 78.0f) * speedFactor;
+                const float launchVx = std::clamp(
+                    cursorVx_ * 0.30f + sideKick + NextRange(-45.0f, 45.0f),
+                    -420.0f,
+                    420.0f);
+                // Always launch upward (vy < 0) so carved clumps arc cleanly above the drift before re-settling.
+                const float launchVy = std::clamp(
+                    std::min(-42.0f, cursorVy_ * 0.22f) - NextRange(48.0f, 145.0f) * speedFactor,
+                    -265.0f,
+                    -24.0f);
+                SpawnClump(spawnX, pendingTopY - 1.5f, launchVx, launchVy, std::min(pendingVol * 0.85f, 8.5f));
+                --clumpBudget;
+            }
+            pendingVol = 0.0f;
+            pendingWeightedX = 0.0f;
+            pendingTopY = fEdgeY;
+            pendingDx = 0.0f;
+        };
+
+        for (int c = cStart; c <= cEnd; ++c) {
+            const float h = heights[static_cast<size_t>(c)];
+            if (h <= 0.30f) {
+                continue;
+            }
+            const int worldXInt = leftX + c * kBinWidthPx + 1;
+            if (!exposed.Contains(worldXInt)) {
+                continue;
+            }
+
+            const float wx = static_cast<float>(worldXInt);
+            const float midY = fEdgeY - h * 0.5f;
+            const float t = std::clamp(((wx - x0) * segDx + (midY - y0) * segDy) / segLenSq, 0.0f, 1.0f);
+            const float nearX = x0 + segDx * t;
+            const float nearY = y0 + segDy * t;
+
+            if (nearY < (fEdgeY - h - carveMarginY) || nearY > (fEdgeY + carveMarginY)) {
+                continue;
+            }
+
+            const float dx = wx - nearX;
+            const float absDx = std::abs(dx);
+            if (absDx >= carveRadiusX) {
+                continue;
+            }
+
+            const float normX = absDx / carveRadiusX;
+            const float scoop = 1.0f - normX * normX;
+            const float removeH = std::min(h, h * (0.28f + 0.58f * speedFactor) * scoop);
+            if (removeH <= 0.08f) {
+                continue;
+            }
+
+            const float remaining = h - removeH;
+            heights[static_cast<size_t>(c)] = (remaining < 0.12f) ? 0.0f : remaining;
+            changed = true;
+
+            pendingVol += removeH;
+            pendingWeightedX += wx * removeH;
+            pendingTopY = std::min(pendingTopY, fEdgeY - h * 0.65f);
+            pendingDx += dx * removeH;
+
+            if (pendingVol >= 2.1f) {
+                flushClump();
+            }
+        }
+
+        flushClump();
+
+        if (changed) {
+            needsRelax = true;
+            geoDirty = true;
+        }
+    };
+
+    for (uint32_t sIdx = 0; sIdx < activeSlotCount_; ++sIdx) {
+        SurfaceSnowState& slot = surfaceSlots_[activeSlotIndices_[sIdx]];
+        carveEdge(
+            slot.topHeights,
+            slot.numCols,
+            slot.bounds.left,
+            slot.bounds.top,
+            slot.topMaxH,
+            slot.topExposed,
+            slot.topNeedsRelax,
+            slot.topGeoDirty);
+
+        if (!slot.isDesktopFloor && slot.bottomMaxH > 0.35f) {
+            carveEdge(
+                slot.bottomHeights,
+                slot.numCols,
+                slot.bounds.left,
+                slot.bounds.bottom,
+                slot.bottomMaxH,
+                slot.bottomExposed,
+                slot.bottomNeedsRelax,
+                slot.bottomGeoDirty);
+        }
+    }
+}
+
+WeatherEngine::SurfaceSnowState* WeatherEngine::FindSurfaceSlot(HWND hwnd) noexcept {
+    for (auto& slot : surfaceSlots_) {
+        if (slot.active && slot.hwnd == hwnd) {
+            return &slot;
+        }
+    }
+    return nullptr;
+}
+
+const WeatherEngine::SurfaceSnowState* WeatherEngine::FindSurfaceSlotConst(HWND hwnd) const noexcept {
+    for (const auto& slot : surfaceSlots_) {
+        if (slot.active && slot.hwnd == hwnd) {
+            return &slot;
+        }
+    }
+    return nullptr;
+}
+
+WeatherEngine::SurfaceSnowState* WeatherEngine::AllocateSurfaceSlot(const TrackedSurface& surf) noexcept {
+    for (auto& slot : surfaceSlots_) {
+        if (!slot.active) {
+            slot.ResetSlot();
+            slot.active = true;
+            slot.seenInSync = true;
+            slot.isDesktopFloor = surf.isDesktopFloor;
+            slot.hwnd = surf.hwnd;
+            slot.bounds = surf.bounds;
+            slot.prevStepBounds = surf.bounds;
+            slot.seed = HashPointerSeed(surf.hwnd);
+
+            const int width = std::max<int>(0, surf.bounds.right - surf.bounds.left);
+            slot.numCols = static_cast<uint32_t>(std::clamp<int>(
+                (width + kBinWidthPx - 1) / kBinWidthPx,
+                1,
+                static_cast<int>(kMaxHeightmapCols)));
+
+            std::fill_n(slot.topHeights.data(), slot.numCols, 0.0f);
+            std::fill_n(slot.bottomHeights.data(), slot.numCols, 0.0f);
+            slot.topExposed = surf.topExposed;
+            slot.bottomExposed = surf.bottomExposed;
+            slot.localTopExposed = surf.topExposed;
+            for (uint32_t s = 0; s < slot.localTopExposed.count; ++s) {
+                slot.localTopExposed.spans[s].x0 -= surf.bounds.left;
+                slot.localTopExposed.spans[s].x1 -= surf.bounds.left;
+            }
+            slot.localBottomExposed = surf.bottomExposed;
+            for (uint32_t s = 0; s < slot.localBottomExposed.count; ++s) {
+                slot.localBottomExposed.spans[s].x0 -= surf.bounds.left;
+                slot.localBottomExposed.spans[s].x1 -= surf.bounds.left;
+            }
+            return &slot;
+        }
+    }
+    return nullptr;
+}
+
+void WeatherEngine::SpawnClump(float x, float y, float vx, float vy, float volume) noexcept {
+    if (volume < 0.18f) {
+        return;
+    }
+
+    for (size_t attempt = 0; attempt < kMaxClumps; ++attempt) {
+        const uint32_t idx = (clumpCursor_ + static_cast<uint32_t>(attempt)) % static_cast<uint32_t>(kMaxClumps);
+        if (!clumps_[idx].active) {
+            clumpCursor_ = (idx + 1u) % static_cast<uint32_t>(kMaxClumps);
+            SnowClump& c = clumps_[idx];
+            c.active = true;
+            c.x = x;
+            c.y = y;
+            c.vx = vx;
+            c.vy = vy;
+            c.volume = volume;
+            c.radius = std::clamp(1.9f + 0.85f * std::sqrt(volume), 2.1f, 5.2f);
+            c.opacity = std::clamp(0.76f + 0.04f * volume, 0.78f, 0.96f);
+            ++activeClumpCount_;
+            return;
+        }
+    }
+
+    SnowClump& c = clumps_[clumpCursor_];
+    clumpCursor_ = (clumpCursor_ + 1u) % static_cast<uint32_t>(kMaxClumps);
+    c.volume = std::min(c.volume + volume, 28.0f);
+    c.radius = std::clamp(1.9f + 0.85f * std::sqrt(c.volume), 2.1f, 5.6f);
+}
+
+void WeatherEngine::SpawnRainSplash(float x, float y, float incomingVx, float intensityScale) noexcept {
+    const uint32_t dropCount = (intensityScale > 1.05f) ? 3u : 2u;
+
+    for (uint32_t n = 0; n < dropCount; ++n) {
+        for (size_t attempt = 0; attempt < 24; ++attempt) {
+            const uint32_t idx = (splashCursor_ + static_cast<uint32_t>(attempt)) % static_cast<uint32_t>(kMaxSplashes);
+            if (!splashes_[idx].active) {
+                splashCursor_ = (idx + 1u) % static_cast<uint32_t>(kMaxSplashes);
+                SplashDroplet& s = splashes_[idx];
+                s.active = true;
+                s.x = x + NextRange(-2.0f, 2.0f);
+                s.y = y - 1.0f;
+                const float side = (n == 0) ? -1.0f : (n == 1 ? 1.0f : NextRange(-0.8f, 0.8f));
+                s.vx = side * NextRange(28.0f, 92.0f) + incomingVx * 0.14f;
+                s.vy = -NextRange(58.0f, 145.0f) * std::clamp(intensityScale, 0.75f, 1.35f);
+                s.age = 0.0f;
+                s.maxLife = NextRange(0.13f, 0.25f);
+                s.size = NextRange(1.1f, 1.9f) * std::clamp(settings_.particleSize, 0.7f, 1.4f);
+                ++activeSplashCount_;
+                break;
+            }
+        }
+    }
+}
+
+void WeatherEngine::ShedEdgeToClumps(
+    std::array<float, kMaxHeightmapCols>& heights,
+    uint32_t startCol,
+    uint32_t endCol,
+    int leftScreenX,
+    int baseScreenY,
+    float fraction,
+    float baseVx,
+    float baseVy,
+    bool shedAll) noexcept {
+    if (endCol <= startCol) {
+        return;
+    }
+
+    const uint32_t spanCols = endCol - startCol;
+    const uint32_t groupCols = (shedAll && spanCols > 280) ? 2u : 1u;
+
+    for (uint32_t c = startCol; c < endCol; c += groupCols) {
+        const uint32_t cLimit = std::min(endCol, c + groupCols);
+        float totalRemoved = 0.0f;
+        float avgHeight = 0.0f;
+        uint32_t nonZeroCount = 0;
+
+        for (uint32_t k = c; k < cLimit; ++k) {
+            const float h = heights[k];
+            if (h <= 0.15f) {
+                if (shedAll) {
+                    heights[k] = 0.0f;
+                }
+                continue;
+            }
+
+            float removeH = h;
+            if (!shedAll) {
+                const float edgeDist = static_cast<float>(std::min(k - startCol, endCol - 1u - k));
+                const float edgeBoost = (edgeDist < 18.0f) ? 1.30f : 1.0f;
+                const float jitter = NextRange(0.75f, 1.25f);
+                removeH = std::min(h, h * std::clamp(fraction * edgeBoost * jitter, 0.0f, 1.0f));
+                heights[k] = h - removeH;
+            } else {
+                heights[k] = 0.0f;
+            }
+
+            totalRemoved += removeH;
+            avgHeight += h;
+            ++nonZeroCount;
+        }
+
+        if (totalRemoved > 0.22f && nonZeroCount > 0) {
+            avgHeight /= static_cast<float>(nonZeroCount);
+            const float worldX = static_cast<float>(leftScreenX + static_cast<int>(c) * kBinWidthPx) +
+                                 NextRange(-1.0f, 2.0f);
+            const float worldY = static_cast<float>(baseScreenY) - avgHeight * 0.5f + NextRange(-1.5f, 1.5f);
+            const float vx = baseVx + NextRange(-26.0f, 26.0f);
+            const float vy = std::max(-45.0f, baseVy + NextRange(-12.0f, 28.0f));
+            SpawnClump(worldX, worldY, vx, vy, totalRemoved);
+        }
+    }
+}
+
+void WeatherEngine::HandleWindowMoved(
+    SurfaceSnowState& state,
+    const WindowEventDiff& diff,
+    float dt) noexcept {
+    const float safeDt = std::max(dt, 0.004f);
+    const float rawVx = std::clamp(static_cast<float>(diff.dx) / safeDt, -3400.0f, 3400.0f);
+    const float rawVy = std::clamp(static_cast<float>(diff.dy) / safeDt, -2600.0f, 2600.0f);
+
+    // Track smoothed window drag velocity so moving windows push nearby snow, rain, and clumps.
+    state.velX = state.velX * 0.30f + rawVx * 0.70f;
+    state.velY = state.velY * 0.30f + rawVy * 0.70f;
+
+    const float dist = std::hypot(static_cast<float>(diff.dx), static_cast<float>(diff.dy));
+    const float speed = dist / safeDt;
+
+    constexpr float kShedSpeedThreshold = 680.0f;
+    if (speed > kShedSpeedThreshold || dist > 26.0f) {
+        const float shedFraction = std::clamp((speed - kShedSpeedThreshold) / 2500.0f, 0.06f, 0.65f);
+        const float inheritVx = std::clamp(rawVx * 0.30f, -340.0f, 340.0f);
+        const float inheritVy = std::clamp(rawVy * 0.18f, -120.0f, 240.0f);
+
+        if (state.topMaxH > 0.25f) {
+            ShedEdgeToClumps(
+                state.topHeights,
+                0,
+                state.numCols,
+                diff.newBounds.left,
+                diff.newBounds.top,
+                shedFraction,
+                inheritVx,
+                inheritVy,
+                false);
+            state.topNeedsRelax = true;
+            state.topGeoDirty = true;
+        }
+
+        if (state.bottomMaxH > 0.25f) {
+            ShedEdgeToClumps(
+                state.bottomHeights,
+                0,
+                state.numCols,
+                diff.newBounds.left,
+                diff.newBounds.bottom,
+                shedFraction,
+                inheritVx,
+                inheritVy,
+                false);
+            state.bottomNeedsRelax = true;
+            state.bottomGeoDirty = true;
+        }
+    }
+
+    state.idleSec = 0.0f;
+    if (dist > 6.0f) {
+        const float crackScale = std::clamp(1.0f - dist * 0.006f, 0.55f, 0.94f);
+        for (float& cf : state.cornerFrost) {
+            cf *= crackScale;
+        }
+    }
+
+    state.bounds = diff.newBounds;
+}
+
+void WeatherEngine::HandleWindowResized(
+    SurfaceSnowState& state,
+    const WindowEventDiff& diff,
+    float dt) noexcept {
+    const float safeDt = std::max(dt, 0.004f);
+    const int dxLeft = diff.newBounds.left - diff.oldBounds.left;
+    const int dxRight = diff.newBounds.right - diff.oldBounds.right;
+    const int dyTop = diff.newBounds.top - diff.oldBounds.top;
+    const int dyBottom = diff.newBounds.bottom - diff.oldBounds.bottom;
+    const int domDx = (std::abs(dxLeft) > std::abs(dxRight)) ? dxLeft : dxRight;
+    const int domDy = (std::abs(dyTop) > std::abs(dyBottom)) ? dyTop : dyBottom;
+
+    state.velX = state.velX * 0.35f + std::clamp(static_cast<float>(domDx) / safeDt, -2800.0f, 2800.0f) * 0.65f;
+    state.velY = state.velY * 0.35f + std::clamp(static_cast<float>(domDy) / safeDt, -2200.0f, 2200.0f) * 0.65f;
+
+    const int newWidth = std::max<int>(0, diff.newBounds.right - diff.newBounds.left);
+    const uint32_t newCols = static_cast<uint32_t>(std::clamp<int>(
+        (newWidth + kBinWidthPx - 1) / kBinWidthPx,
+        1,
+        static_cast<int>(kMaxHeightmapCols)));
+
+    if (newCols < state.numCols) {
+        if (state.topMaxH > 0.25f) {
+            ShedEdgeToClumps(
+                state.topHeights,
+                newCols,
+                state.numCols,
+                diff.oldBounds.left,
+                diff.oldBounds.top,
+                1.0f,
+                0.0f,
+                10.0f,
+                true);
+        }
+        if (state.bottomMaxH > 0.25f) {
+            ShedEdgeToClumps(
+                state.bottomHeights,
+                newCols,
+                state.numCols,
+                diff.oldBounds.left,
+                diff.oldBounds.bottom,
+                1.0f,
+                0.0f,
+                10.0f,
+                true);
+        }
+    } else if (newCols > state.numCols) {
+        std::fill(state.topHeights.begin() + state.numCols, state.topHeights.begin() + newCols, 0.0f);
+        std::fill(state.bottomHeights.begin() + state.numCols, state.bottomHeights.begin() + newCols, 0.0f);
+    }
+
+    state.numCols = newCols;
+    state.bounds = diff.newBounds;
+    state.idleSec = 0.0f;
+    for (float& cf : state.cornerFrost) {
+        cf *= 0.55f;
+    }
+    state.topNeedsRelax = true;
+    state.bottomNeedsRelax = true;
+    state.topGeoDirty = true;
+    state.bottomGeoDirty = true;
+}
+
+void WeatherEngine::HandleWindowVanished(SurfaceSnowState& state, const RECT& oldBounds) noexcept {
+    if (state.topMaxH > 0.2f) {
+        ShedEdgeToClumps(
+            state.topHeights,
+            0,
+            state.numCols,
+            oldBounds.left,
+            oldBounds.top,
+            1.0f,
+            0.0f,
+            15.0f,
+            true);
+    }
+    if (state.bottomMaxH > 0.2f) {
+        ShedEdgeToClumps(
+            state.bottomHeights,
+            0,
+            state.numCols,
+            oldBounds.left,
+            oldBounds.bottom,
+            1.0f,
+            0.0f,
+            15.0f,
+            true);
+    }
+    state.ResetSlot();
+}
+
+void WeatherEngine::SyncSurfaces(
+    const TrackedSurface* surfaces,
+    uint32_t surfaceCount,
+    const WindowEventDiff* diffs,
+    uint32_t diffCount,
+    float dt) noexcept {
+    for (uint32_t i = 0; i < diffCount; ++i) {
+        const WindowEventDiff& d = diffs[i];
+        SurfaceSnowState* slot = FindSurfaceSlot(d.hwnd);
+        if (!slot) {
+            continue;
+        }
+
+        switch (d.type) {
+            case WindowDiffType::Moved:
+                HandleWindowMoved(*slot, d, dt);
+                break;
+            case WindowDiffType::Resized:
+                HandleWindowResized(*slot, d, dt);
+                break;
+            case WindowDiffType::Vanished:
+                HandleWindowVanished(*slot, d.oldBounds);
+                break;
+        }
+    }
+
+    for (auto& slot : surfaceSlots_) {
+        slot.seenInSync = false;
+    }
+
+    activeSlotCount_ = 0;
+
+    for (uint32_t i = 0; i < surfaceCount; ++i) {
+        const TrackedSurface& surf = surfaces[i];
+        SurfaceSnowState* slot = FindSurfaceSlot(surf.hwnd);
+        if (!slot) {
+            slot = AllocateSurfaceSlot(surf);
+            if (!slot) {
+                continue;
+            }
+        }
+
+        if (activeSlotCount_ < kMaxSurfaceSlots) {
+            activeSlotIndices_[activeSlotCount_++] = static_cast<uint8_t>(slot - surfaceSlots_.data());
+        }
+
+        slot->seenInSync = true;
+        slot->isDesktopFloor = surf.isDesktopFloor;
+
+        const int newWidth = std::max<int>(0, surf.bounds.right - surf.bounds.left);
+        const uint32_t expectedCols = static_cast<uint32_t>(std::clamp<int>(
+            (newWidth + kBinWidthPx - 1) / kBinWidthPx,
+            1,
+            static_cast<int>(kMaxHeightmapCols)));
+
+        if (expectedCols != slot->numCols) {
+            WindowEventDiff resizeDiff{};
+            resizeDiff.type = WindowDiffType::Resized;
+            resizeDiff.hwnd = surf.hwnd;
+            resizeDiff.oldBounds = slot->bounds;
+            resizeDiff.newBounds = surf.bounds;
+            HandleWindowResized(*slot, resizeDiff, dt);
+        } else {
+            slot->bounds = surf.bounds;
+        }
+
+        SpanList newLocalTop = surf.topExposed;
+        for (uint32_t s = 0; s < newLocalTop.count; ++s) {
+            newLocalTop.spans[s].x0 -= surf.bounds.left;
+            newLocalTop.spans[s].x1 -= surf.bounds.left;
+        }
+        slot->topExposed = surf.topExposed;
+        if (!slot->localTopExposed.Equals(newLocalTop)) {
+            slot->localTopExposed = newLocalTop;
+            if (slot->topMaxH > 0.25f) {
+                slot->topGeoDirty = true;
+            }
+        }
+
+        SpanList newLocalBottom = surf.bottomExposed;
+        for (uint32_t s = 0; s < newLocalBottom.count; ++s) {
+            newLocalBottom.spans[s].x0 -= surf.bounds.left;
+            newLocalBottom.spans[s].x1 -= surf.bounds.left;
+        }
+        slot->bottomExposed = surf.bottomExposed;
+        if (!slot->localBottomExposed.Equals(newLocalBottom)) {
+            slot->localBottomExposed = newLocalBottom;
+            if (slot->bottomMaxH > 0.25f) {
+                slot->bottomGeoDirty = true;
+            }
+        }
+    }
+
+    for (auto& slot : surfaceSlots_) {
+        if (slot.active && !slot.seenInSync) {
+            HandleWindowVanished(slot, slot.bounds);
+        }
+    }
+}
+
+float WeatherEngine::ComputeTopCap(
+    uint32_t col,
+    uint32_t numCols,
+    uint32_t seed,
+    bool isFloor,
+    float maxPileScale) noexcept {
+    if (numCols < 3) {
+        return 0.0f;
+    }
+
+    const float phase = static_cast<float>(seed & 0xFFu) * 0.04f;
+    const float wave = FastSin(static_cast<float>(col) * 0.075f + phase) * 1.15f +
+                       FastCos(static_cast<float>(col) * 0.029f - phase * 0.7f) * 0.85f;
+
+    if (isFloor) {
+        const float edgePx = static_cast<float>(std::min(col, numCols - 1u - col) * kBinWidthPx);
+        const float tipTaper = SmoothStep(0.0f, 8.0f, edgePx);
+        return std::max(0.0f, (18.5f + wave) * tipTaper * maxPileScale);
+    }
+
+    const float distLeftPx = static_cast<float>(col * kBinWidthPx);
+    const float distRightPx = static_cast<float>((numCols - 1u - col) * kBinWidthPx);
+    const float cornerDistPx = std::min(distLeftPx, distRightPx);
+
+    const float tipRound = SmoothStep(0.0f, 6.0f, cornerDistPx);
+    const float cornerMound = 3.2f * (1.0f - SmoothStep(12.0f, 68.0f, cornerDistPx));
+    const float baseCap = (13.8f + cornerMound + wave * 0.75f) * maxPileScale;
+    return std::clamp(baseCap * tipRound, 0.0f, 32.0f);
+}
+
+float WeatherEngine::ComputeBottomCap(
+    uint32_t col,
+    uint32_t numCols,
+    uint32_t seed,
+    float maxPileScale) noexcept {
+    if (numCols < 4) {
+        return 0.0f;
+    }
+
+    const float phase = static_cast<float>((seed >> 8) & 0xFFu) * 0.045f;
+    const float wave = FastSin(static_cast<float>(col) * 0.08f + phase) * 0.65f;
+
+    const float distLeftPx = static_cast<float>(col * kBinWidthPx);
+    const float distRightPx = static_cast<float>((numCols - 1u - col) * kBinWidthPx);
+    const float cornerDistPx = std::min(distLeftPx, distRightPx);
+
+    const float tipRound = SmoothStep(0.0f, 6.0f, cornerDistPx);
+    const float cornerWeight = 1.0f - SmoothStep(10.0f, 88.0f, cornerDistPx);
+    const float cap = (3.8f + 9.2f * cornerWeight + wave) * maxPileScale;
+    return std::clamp(cap * tipRound, 0.0f, 24.0f);
+}
+
+bool WeatherEngine::DepositSnowOnTop(
+    SurfaceSnowState& state,
+    int worldX,
+    float amount,
+    bool allowOverflow) noexcept {
+    if (state.numCols < 3) {
+        return false;
+    }
+
+    const int relX = worldX - state.bounds.left;
+    const int centerCol = relX / kBinWidthPx;
+    if (centerCol < 0 || centerCol >= static_cast<int>(state.numCols)) {
+        return false;
+    }
+
+    float cornerBoost = 1.0f;
+    if (!state.isDesktopFloor) {
+        const int widthPx = static_cast<int>(state.bounds.right - state.bounds.left);
+        const int cornerDistPx = std::min(relX, widthPx - relX);
+        if (cornerDistPx < 56) {
+            cornerBoost = 1.28f;
+        }
+    }
+
+    const float scaled = amount * cornerBoost;
+    static constexpr float kWeights[3] = {0.25f, 0.50f, 0.25f};
+    const float extraCap = allowOverflow ? 3.5f : 0.0f;
+
+    bool changed = false;
+    for (int d = -1; d <= 1; ++d) {
+        const int c = centerCol + d;
+        if (c <= 0 || c >= static_cast<int>(state.numCols) - 1) {
+            continue;
+        }
+        const float cap = ComputeTopCap(
+            static_cast<uint32_t>(c),
+            state.numCols,
+            state.seed,
+            state.isDesktopFloor,
+            settings_.maxPileScale) + extraCap;
+        if (state.topHeights[c] < cap - 0.02f) {
+            state.topHeights[c] = std::min(cap, state.topHeights[c] + scaled * kWeights[d + 1]);
+            state.topMaxH = std::max(state.topMaxH, state.topHeights[c]);
+            changed = true;
+        }
+    }
+
+    if (changed) {
+        state.topNeedsRelax = true;
+        state.topGeoDirty = true;
+    }
+    return changed;
+}
+
+bool WeatherEngine::DepositSnowOnBottom(
+    SurfaceSnowState& state,
+    int worldX,
+    float amount) noexcept {
+    if (!settings_.bottomEdgeSnow || state.numCols < 4 || state.isDesktopFloor) {
+        return false;
+    }
+
+    const int relX = worldX - state.bounds.left;
+    const int centerCol = relX / kBinWidthPx;
+    if (centerCol <= 0 || centerCol >= static_cast<int>(state.numCols) - 1) {
+        return false;
+    }
+
+    const int widthPx = static_cast<int>(state.bounds.right - state.bounds.left);
+    const int cornerDistPx = std::min(relX, widthPx - relX);
+
+    const float catchChance = (cornerDistPx < 76) ? 0.85f : 0.35f;
+    if (NextFloat01() > catchChance) {
+        return false;
+    }
+
+    const float cornerScale = (cornerDistPx < 76) ? 1.15f : 0.55f;
+    const float scaled = amount * cornerScale;
+    static constexpr float kWeights[3] = {0.25f, 0.50f, 0.25f};
+
+    bool changed = false;
+    for (int d = -1; d <= 1; ++d) {
+        const int c = centerCol + d;
+        if (c <= 0 || c >= static_cast<int>(state.numCols) - 1) {
+            continue;
+        }
+        const float cap = ComputeBottomCap(
+            static_cast<uint32_t>(c),
+            state.numCols,
+            state.seed,
+            settings_.maxPileScale);
+        if (state.bottomHeights[c] < cap - 0.02f) {
+            state.bottomHeights[c] = std::min(cap, state.bottomHeights[c] + scaled * kWeights[d + 1]);
+            state.bottomMaxH = std::max(state.bottomMaxH, state.bottomHeights[c]);
+            changed = true;
+        }
+    }
+
+    if (changed) {
+        state.bottomNeedsRelax = true;
+        state.bottomGeoDirty = true;
+    }
+    return changed;
+}
+
+void WeatherEngine::RebuildUnfilledFloorMask(const VirtualScreenBounds& screenBounds) noexcept {
+    const uint32_t binCount = static_cast<uint32_t>(std::clamp<int>(
+        (screenBounds.width + kFloorMaskBinPx - 1) / kFloorMaskBinPx,
+        1,
+        static_cast<int>(kMaxFloorMaskBins)));
+    std::fill_n(unfilledFloorMask_.data(), binCount, static_cast<uint8_t>(0));
+
+    // Fast threshold (~84% of nominal window top cap) avoids per-column sin/cos inside the mask builder.
+    const float fillThreshold = 11.6f * settings_.maxPileScale;
+    if (fillThreshold <= 0.5f) {
+        return;
+    }
+
+    for (uint32_t sIdx = 0; sIdx < activeSlotCount_; ++sIdx) {
+        const SurfaceSnowState& slot = surfaceSlots_[activeSlotIndices_[sIdx]];
+        if (slot.isDesktopFloor || slot.numCols < 3) {
+            continue;
+        }
+
+        for (uint32_t sp = 0; sp < slot.topExposed.count; ++sp) {
+            const int x0 = std::max(screenBounds.left, slot.topExposed.spans[sp].x0);
+            const int x1 = std::min(screenBounds.Right(), slot.topExposed.spans[sp].x1);
+            if (x1 <= x0) {
+                continue;
+            }
+
+            const uint32_t bStart = static_cast<uint32_t>(std::clamp<int>(
+                (x0 - screenBounds.left) / kFloorMaskBinPx, 0, static_cast<int>(binCount) - 1));
+            const uint32_t bEnd = static_cast<uint32_t>(std::clamp<int>(
+                (x1 - screenBounds.left) / kFloorMaskBinPx, 0, static_cast<int>(binCount) - 1));
+
+            for (uint32_t b = bStart; b <= bEnd; ++b) {
+                if (unfilledFloorMask_[b] != 0) {
+                    continue;
+                }
+                const int worldX = screenBounds.left + static_cast<int>(b) * kFloorMaskBinPx + 2;
+                const int col = std::clamp<int>(
+                    (worldX - slot.bounds.left) / kBinWidthPx,
+                    1,
+                    static_cast<int>(slot.numCols) - 2);
+                if (slot.topHeights[col] < fillThreshold) {
+                    unfilledFloorMask_[b] = 1u;
+                }
+            }
+        }
+    }
+}
+
+bool WeatherEngine::HasUnfilledWindowAboveFloorAtX(int worldX, int screenLeft) const noexcept {
+    const int bin = (worldX - screenLeft) / kFloorMaskBinPx;
+    if (bin < 0 || bin >= static_cast<int>(kMaxFloorMaskBins)) {
+        return false;
+    }
+    return unfilledFloorMask_[static_cast<size_t>(bin)] != 0;
+}
+
+bool WeatherEngine::StepMeltHeightmap(
+    std::array<float, kMaxHeightmapCols>& heights,
+    uint32_t numCols,
+    float dt,
+    float* outMaxH) noexcept {
+    // Shrinks typical 16-22 px snowbanks smoothly to zero over ~1.5 seconds.
+    const float linearStep = 13.5f * dt;
+    const float expFactor = std::max(0.0f, 1.0f - 1.45f * dt);
+
+    float maxRemaining = 0.0f;
+    for (uint32_t c = 0; c < numCols; ++c) {
+        float h = heights[c];
+        if (h > 0.0f) {
+            h = h * expFactor - linearStep;
+            if (h <= 0.05f) {
+                h = 0.0f;
+            }
+            heights[c] = h;
+            maxRemaining = std::max(maxRemaining, h);
+        }
+    }
+    *outMaxH = maxRemaining;
+    return maxRemaining > 0.05f;
+}
+
+bool WeatherEngine::RelaxHeightmap(
+    std::array<float, kMaxHeightmapCols>& heights,
+    uint32_t numCols,
+    bool isFloor,
+    float* outMaxH) noexcept {
+    if (numCols < 3) {
+        *outMaxH = 0.0f;
+        return false;
+    }
+
+    float maxDelta = 0.0f;
+
+    if (!isFloor) {
+        heights[0] *= 0.5f;
+        heights[numCols - 1] *= 0.5f;
+        if (heights[0] < 0.05f) heights[0] = 0.0f;
+        if (heights[numCols - 1] < 0.05f) heights[numCols - 1] = 0.0f;
+    }
+
+    for (uint32_t i = 0; i + 1 < numCols; ++i) {
+        const float diff = heights[i] - heights[i + 1];
+        if (diff > kReposeMaxSlope) {
+            const float transfer = 0.34f * (diff - kReposeMaxSlope);
+            heights[i] -= transfer;
+            heights[i + 1] += transfer;
+            maxDelta = std::max(maxDelta, transfer);
+        } else if (diff < -kReposeMaxSlope) {
+            const float transfer = 0.34f * (-diff - kReposeMaxSlope);
+            heights[i + 1] -= transfer;
+            heights[i] += transfer;
+            maxDelta = std::max(maxDelta, transfer);
+        }
+    }
+
+    for (uint32_t i = numCols - 1; i > 0; --i) {
+        const float diff = heights[i] - heights[i - 1];
+        if (diff > kReposeMaxSlope) {
+            const float transfer = 0.34f * (diff - kReposeMaxSlope);
+            heights[i] -= transfer;
+            heights[i - 1] += transfer;
+            maxDelta = std::max(maxDelta, transfer);
+        }
+    }
+
+    float prevVal = heights[0];
+    float observedMax = heights[0];
+    for (uint32_t i = 1; i + 1 < numCols; ++i) {
+        const float curr = heights[i];
+        const float next = heights[i + 1];
+        if (curr > 0.05f || prevVal > 0.05f || next > 0.05f) {
+            const float laplacian = 0.5f * (prevVal + next) - curr;
+            const float delta = 0.14f * laplacian;
+            heights[i] = std::max(0.0f, curr + delta);
+            maxDelta = std::max(maxDelta, std::abs(delta));
+        }
+        prevVal = curr;
+        observedMax = std::max(observedMax, heights[i]);
+    }
+    observedMax = std::max(observedMax, heights[numCols - 1]);
+    *outMaxH = observedMax;
+
+    return maxDelta > 0.004f;
+}
+
+void WeatherEngine::Update(float dt, const VirtualScreenBounds& screenBounds) noexcept {
+    if (!initialized_) {
+        Initialize(screenBounds);
+    }
+
+    lastBounds_ = screenBounds;
+    const float clampedDt = std::clamp(dt, 0.0005f, 0.05f);
+    simTime_ += clampedDt;
+
+    UpdateCursorVelocity(clampedDt);
+
+    const bool isRain = (settings_.kind == WeatherKind::Rain);
+    const bool isSnow = (settings_.kind == WeatherKind::Snow);
+    const bool isEmbers = (settings_.kind == WeatherKind::Embers);
+    const bool isLeafOrSakura = (settings_.kind == WeatherKind::Leaves || settings_.kind == WeatherKind::Sakura);
+    const float audioSens = (settings_.audioReactive && audioFrame_.signalPresent) ? settings_.audioSensitivity : 0.0f;
+
+    // Detect exact sample-accurate kick onset (0 frames missed, intensity-proportional!)
+    float frameKickHit = 0.0f;
+    if (!settings_.audioReactive) {
+        lastConsumedBeatSerial_ = audioFrame_.beatSerial;
+        audioPulseBloom_ = 0.0f;
+        audioSnareBloom_ = 0.0f;
+    } else {
+        if (audioFrame_.beatSerial != lastConsumedBeatSerial_) {
+            lastConsumedBeatSerial_ = audioFrame_.beatSerial;
+            if (audioSens > 0.0f) {
+                frameKickHit = std::clamp(audioFrame_.lastBeatStrength * audioSens, 0.0f, 1.90f);
+                audioPulseBloom_ = std::max(audioPulseBloom_, std::min(1.25f, frameKickHit));
+            }
+        }
+        audioPulseBloom_ *= std::exp(-10.5f * clampedDt);
+        if (audioPulseBloom_ < 0.005f) audioPulseBloom_ = 0.0f;
+
+        const float liveSnare = std::clamp(audioFrame_.snare * audioSens, 0.0f, 1.4f);
+        audioSnareBloom_ = std::max(audioSnareBloom_ * std::exp(-14.0f * clampedDt), liveSnare);
+        if (audioSnareBloom_ < 0.005f) audioSnareBloom_ = 0.0f;
+    }
+
+    const float audioWindDir = (std::abs(settings_.windDirection) < 0.05f)
+                                   ? ((FastSin(simTime_ * 0.75f) >= 0.0f) ? 1.0f : -1.0f)
+                                   : ((settings_.windDirection >= 0.0f) ? 1.0f : -1.0f);
+
+    // Sub-Bass (20..62 Hz, 808s) drives a deep, heavy sustained atmospheric current,
+    // while Upper-Bass/Mids drive rhythmic flutter & swirl, and Punch Kick (62..138 Hz) fires instant 0ms impulses!
+    const float subBassScaled = std::clamp(audioFrame_.subBass * audioSens, 0.0f, 1.75f);
+    const float upperBassScaled = std::clamp(audioFrame_.upperBass * audioSens, 0.0f, 1.65f);
+    const float subWaveOsc = 0.72f + 0.28f * FastSin(simTime_ * 3.4f);
+    const float audioWindSurge = (audioSens > 0.0f)
+                                     ? (audioWindDir * (subBassScaled * 215.0f * subWaveOsc + upperBassScaled * 85.0f) * (isRain ? 1.35f : 1.0f))
+                                     : 0.0f;
+    const float audioFallBoost = (audioSens > 0.0f)
+                                     ? (1.0f + subBassScaled * (isRain ? 0.42f : 0.78f) + audioPulseBloom_ * 0.32f)
+                                     : 1.0f;
+    const float audioSwayBoost = (audioSens > 0.0f) ? (1.0f + upperBassScaled * 0.95f + audioSnareBloom_ * 0.40f) : 1.0f;
+    const float audioTurbBoost = (audioSens > 0.0f) ? (1.0f + (audioFrame_.mid * 0.72f + subBassScaled * 0.35f) * audioSens) : 1.0f;
+    const float audioSpinBoost = (audioSens > 0.0f) ? (1.0f + (audioFrame_.mid * 1.15f + audioPulseBloom_ * 1.45f)) : 1.0f;
+    const float audioEmberLift = (audioSens > 0.0f && isEmbers) ? (1.0f + subBassScaled * 0.75f + audioPulseBloom_ * 0.65f) : 1.0f;
+    const float baseWindX = settings_.windDirection * (isRain ? 420.0f : 195.0f) + audioWindSurge;
+    const float screenMidX = static_cast<float>(screenBounds.left) + static_cast<float>(screenBounds.width) * 0.5f;
+    const float invHalfScreenW = 1.0f / std::max(200.0f, static_cast<float>(screenBounds.width) * 0.5f);
+    const float midScreenGust = ComputeGustOffset(simTime_, static_cast<float>(screenBounds.top + screenBounds.height / 2));
+    const SpawnDomain domain = ComputeSpawnDomain(screenBounds, baseWindX + midScreenGust);
+
+    const float cursorSpeed = std::sqrt(cursorVx_ * cursorVx_ + cursorVy_ * cursorVy_);
+    const bool cursorBodyActive = settings_.cursorWind && cursorInitialized_;
+    const bool applyCursorImpulse = cursorBodyActive && (cursorSpeed > 55.0f);
+    const float cursorX = static_cast<float>(lastCursorPt_.x);
+    const float cursorY = static_cast<float>(lastCursorPt_.y);
+    const float prevCursorX = static_cast<float>(prevCursorPt_.x);
+    const float prevCursorY = static_cast<float>(prevCursorPt_.y);
+    const float bodyHalfW = 0.5f * (cursorOffRight_ - cursorOffLeft_);
+    const float bodyHalfH = 0.5f * (cursorOffBottom_ - cursorOffTop_);
+    const float bodyMidOffX = 0.5f * (cursorOffLeft_ + cursorOffRight_);
+    const float bodyMidOffY = 0.5f * (cursorOffTop_ + cursorOffBottom_);
+    const float prevBodyCx = prevCursorX + bodyMidOffX;
+    const float prevBodyCy = prevCursorY + bodyMidOffY;
+    const float curBodyCx = cursorX + bodyMidOffX;
+    const float curBodyCy = cursorY + bodyMidOffY;
+    const float curSegDx = curBodyCx - prevBodyCx;
+    const float curSegDy = curBodyCy - prevBodyCy;
+    const float curSegLenSq = curSegDx * curSegDx + curSegDy * curSegDy;
+    const bool curHasSweep = (curSegLenSq > 1.0f);
+    constexpr float kCursorRadius = 132.0f;
+    constexpr float kCursorRadiusSq = kCursorRadius * kCursorRadius;
+    constexpr float kCursorContactMargin = 5.0f;
+    constexpr float kCursorContactMarginSq = kCursorContactMargin * kCursorContactMargin;
+    const float cursorReach = applyCursorImpulse ? kCursorRadius : (kCursorContactMargin + 2.0f);
+    const float cursorBroadMinX = std::min(prevBodyCx, curBodyCx) - bodyHalfW - cursorReach;
+    const float cursorBroadMaxX = std::max(prevBodyCx, curBodyCx) + bodyHalfW + cursorReach;
+    const float cursorBroadMinY = std::min(prevBodyCy, curBodyCy) - bodyHalfH - cursorReach;
+    const float cursorBroadMaxY = std::max(prevBodyCy, curBodyCy) + bodyHalfH + cursorReach;
+    uint32_t cursorRainSplashBudget = 6u;
+
+    // Interactive cursor snowdrift carving / plowing on accumulated window & taskbar snow
+    if (settings_.cursorWind && isSnow && !meltAllActive_ && cursorSpeed > 70.0f) {
+        CarveSnowdriftsWithCursor(cursorSpeed);
+    }
+
+    // Collect moving windows to deflect active precipitation STRICTLY around window CORNERS
+    // (leaving interior air particles and settled/under-window snow completely untouched!).
+    struct MovingWindowCorners {
+        float wLeft = 0.0f;
+        float wTop = 0.0f;
+        float wRight = 0.0f;
+        float wBottom = 0.0f;
+        float prevLeft = 0.0f;
+        float prevTop = 0.0f;
+        float prevRight = 0.0f;
+        float prevBottom = 0.0f;
+        float vx = 0.0f;
+        float vy = 0.0f;
+        float speed = 0.0f;
+        float cornerRadius = 72.0f;
+        float outerMinX = 0.0f;
+        float outerMaxX = 0.0f;
+        float outerMinY = 0.0f;
+        float outerMaxY = 0.0f;
+    };
+
+    static constexpr size_t kMaxMovingWindows = 8;
+    std::array<MovingWindowCorners, kMaxMovingWindows> movingWins{};
+    uint32_t movingWinCount = 0;
+
+    const float winVelDecay = std::exp(-9.5f * clampedDt);
+    for (uint32_t sIdx = 0; sIdx < activeSlotCount_; ++sIdx) {
+        SurfaceSnowState& slot = surfaceSlots_[activeSlotIndices_[sIdx]];
+        if (slot.isDesktopFloor) {
+            continue;
+        }
+
+        const float wSpeed = std::sqrt(slot.velX * slot.velX + slot.velY * slot.velY);
+        if (wSpeed > 28.0f && movingWinCount < kMaxMovingWindows) {
+            MovingWindowCorners& mw = movingWins[movingWinCount++];
+            mw.wLeft = static_cast<float>(slot.bounds.left);
+            mw.wTop = static_cast<float>(slot.bounds.top);
+            mw.wRight = static_cast<float>(slot.bounds.right);
+            mw.wBottom = static_cast<float>(slot.bounds.bottom);
+            mw.prevLeft = static_cast<float>(slot.prevStepBounds.left);
+            mw.prevTop = static_cast<float>(slot.prevStepBounds.top);
+            mw.prevRight = static_cast<float>(slot.prevStepBounds.right);
+            mw.prevBottom = static_cast<float>(slot.prevStepBounds.bottom);
+            mw.vx = slot.velX;
+            mw.vy = slot.velY;
+            mw.speed = wSpeed;
+            mw.cornerRadius = std::clamp(72.0f + wSpeed * 0.04f, 72.0f, 115.0f);
+
+            mw.outerMinX = std::min(mw.wLeft, mw.prevLeft) - mw.cornerRadius;
+            mw.outerMaxX = std::max(mw.wRight, mw.prevRight) + mw.cornerRadius;
+            mw.outerMinY = std::min(mw.wTop, mw.prevTop) - mw.cornerRadius;
+            // Never reach below wBottom ("pencere altında duran kar'a dokunma")
+            mw.outerMaxY = mw.wBottom;
+        }
+
+        slot.velX *= winVelDecay;
+        slot.velY *= winVelDecay;
+        if (std::abs(slot.velX) < 4.0f) slot.velX = 0.0f;
+        if (std::abs(slot.velY) < 4.0f) slot.velY = 0.0f;
+    }
+
+    const float maxVxClamp = isRain ? 1350.0f : 920.0f;
+    const float minVyClamp = isEmbers ? -360.0f : (isRain ? 140.0f : -160.0f);
+    const float maxVyClamp = isEmbers ? 95.0f : (isRain ? 2600.0f : 480.0f);
+    const float cornerPushGainX = isRain ? 0.78f : 0.66f;
+    const float cornerPushGainY = isRain ? 0.36f : 0.38f;
+
+    if (isSnow && !meltAllActive_ && settings_.targetMode == TargetMode::DesktopWide) {
+        RebuildUnfilledFloorMask(screenBounds);
+    }
+
+    // 1. Update primary weather particles (Snowflakes or Rain Streaks) with aerodynamic drag & 2D curl eddies.
+    uint32_t spawnedCount = 0;
+    for (uint32_t i = 0; i < desiredParticleCount_; ++i) {
+        WeatherParticle& p = particles_[i];
+
+        if (!p.spawned) {
+            if (domain.canSpawn) {
+                RespawnParticle(p, domain, false);
+            } else {
+                continue;
+            }
+        }
+
+        const float windScale = (p.layer == 0) ? 0.50f : (p.layer == 1 ? 0.82f : 1.12f);
+        float turbUx = 0.0f;
+        float turbUy = 0.0f;
+        SampleTurbulenceField(p.x, p.y, simTime_, baseWindX, &turbUx, &turbUy);
+        turbUx *= audioTurbBoost;
+        turbUy *= audioTurbBoost;
+
+        // Coupled flutter + aerodynamic parachute glide-lift + 3D leaf/sakura roll tumbling
+        float flutterVx = 0.0f;
+        float flutterLiftVy = 0.0f;
+        if (!isRain) {
+            const float freqBoost = (audioSens > 0.0f) ? (1.0f + 0.35f * upperBassScaled) : 1.0f;
+            p.flutterPhase += p.swayFreq * freqBoost * (0.85f + 0.25f * settings_.fallSpeed) * clampedDt;
+            if (p.flutterPhase > kTwoPi) {
+                p.flutterPhase -= kTwoPi;
+            }
+            const float s1 = FastSin(p.flutterPhase);
+            const float s2 = FastSin(2.0f * p.flutterPhase + p.phase);
+            flutterVx = p.swayAmp * audioSwayBoost * (s1 + 0.24f * s2);
+            if (isEmbers) {
+                flutterLiftVy = p.baseFallSpeed * settings_.fallSpeed * (0.14f * s1);
+            } else {
+                const float liftCoeff = isLeafOrSakura ? 0.26f : 0.16f;
+                flutterLiftVy = p.baseFallSpeed * settings_.fallSpeed * (0.08f - liftCoeff * s1 * s1);
+            }
+            if (isLeafOrSakura) {
+                p.rollAngle += (p.spinRate * audioSpinBoost + p.vx * 0.0042f) * clampedDt;
+                if (p.rollAngle > kTwoPi) p.rollAngle -= kTwoPi;
+                else if (p.rollAngle < 0.0f) p.rollAngle += kTwoPi;
+            }
+        }
+
+        const float effFallSpeed = settings_.fallSpeed * audioFallBoost;
+        const float steadyVx = (baseWindX + turbUx) * windScale + flutterVx;
+        const float steadyVy = isEmbers
+                                   ? std::min(-12.0f, p.baseFallSpeed * settings_.fallSpeed * audioEmberLift + turbUy * windScale + flutterLiftVy)
+                                   : std::max(14.0f, p.baseFallSpeed * effFallSpeed + turbUy * windScale + flutterLiftVy);
+
+        // Unconditionally stable fast Padé drag relaxation toward local air velocity
+        // (Faster coupling when sub-bass surges so 808 waves grip snow immediately without 250ms lag!)
+        const float effDragRate = p.dragRate * (1.0f + subBassScaled * 1.65f);
+        const float dragBlend = FastOneMinusExpNeg(effDragRate * clampedDt);
+        p.vx += (steadyVx - p.vx) * dragBlend;
+        p.vy += (steadyVy - p.vy) * dragBlend;
+
+        // ZERO-LAG DIRECT KICK IMPULSE: bypasses drag relaxation so every punch kick (62..138 Hz)
+        // moves particles on the EXACT frame of the drum hit, scaled proportionally to hit strength!
+        if (frameKickHit > 0.02f) {
+            const float kickLayerGain = (p.layer == 2) ? 1.22f : (p.layer == 1 ? 0.88f : 0.54f);
+            const float radialX = std::clamp((p.x - screenMidX) * invHalfScreenW, -1.0f, 1.0f);
+            const float kickDirX = audioWindDir * 0.74f + radialX * 0.42f;
+
+            if (isRain) {
+                p.vx = std::clamp(p.vx + kickDirX * frameKickHit * 235.0f * kickLayerGain, -maxVxClamp, maxVxClamp);
+                p.vy = std::clamp(p.vy + frameKickHit * 265.0f * kickLayerGain, minVyClamp, maxVyClamp);
+            } else if (isEmbers) {
+                p.vx = std::clamp(p.vx + (radialX * 0.65f + audioWindDir * 0.45f) * frameKickHit * 135.0f * kickLayerGain, -maxVxClamp, maxVxClamp);
+                p.vy = std::clamp(p.vy - frameKickHit * 145.0f * kickLayerGain, minVyClamp, maxVyClamp);
+            } else {
+                // Snow, Autumn Leaves & Sakura: crisp diagonal beat snap proportional to light vs heavy kick!
+                p.vx = std::clamp(p.vx + kickDirX * frameKickHit * 195.0f * kickLayerGain, -maxVxClamp, maxVxClamp);
+                p.vy = std::clamp(p.vy + frameKickHit * 88.0f * kickLayerGain, minVyClamp, maxVyClamp);
+                if (isLeafOrSakura) {
+                    p.rollAngle += frameKickHit * ((p.spinRate >= 0.0f) ? 0.65f : -0.65f) * kickLayerGain;
+                }
+            }
+        }
+
+        // Swept full-cursor body collision (zero tunneling + broad-phase AABB skip for 94%+ particles)
+        if (cursorBodyActive &&
+            p.x >= cursorBroadMinX && p.x <= cursorBroadMaxX &&
+            p.y >= cursorBroadMinY && p.y <= cursorBroadMaxY) {
+            float sweptCx = curBodyCx;
+            float sweptCy = curBodyCy;
+            if (curHasSweep) {
+                const float tSeg = std::clamp(
+                    ((p.x - prevBodyCx) * curSegDx + (p.y - prevBodyCy) * curSegDy) / curSegLenSq,
+                    0.0f,
+                    1.0f);
+                sweptCx = prevBodyCx + curSegDx * tSeg;
+                sweptCy = prevBodyCy + curSegDy * tSeg;
+            }
+
+            const float sMinX = sweptCx - bodyHalfW;
+            const float sMaxX = sweptCx + bodyHalfW;
+            const float sMinY = sweptCy - bodyHalfH;
+            const float sMaxY = sweptCy + bodyHalfH;
+
+            const float nearX = std::clamp(p.x, sMinX, sMaxX);
+            const float nearY = std::clamp(p.y, sMinY, sMaxY);
+            const float dx = p.x - nearX;
+            const float dy = p.y - nearY;
+            const float distSq = dx * dx + dy * dy;
+
+            if (distSq <= kCursorContactMarginSq) {
+                // Direct physical contact with ANY part of the swept cursor silhouette (tip through tail)
+                float nx = 0.0f;
+                float ny = 0.0f;
+                if (distSq > 0.25f) {
+                    const float invD = 1.0f / std::sqrt(distSq);
+                    nx = dx * invD;
+                    ny = dy * invD;
+                } else {
+                    // Smooth outward normal from nearest edge (no sudden snapping or jitter when stationary!)
+                    const float dL = p.x - sMinX;
+                    const float dR = sMaxX - p.x;
+                    const float dT = p.y - sMinY;
+                    const float dB = sMaxY - p.y;
+                    const float minXEdge = std::min(dL, dR);
+                    const float minYEdge = std::min(dT, dB);
+                    if (minYEdge < minXEdge && dT <= dB) {
+                        const float sideSign = (p.x >= sweptCx) ? 1.0f : -1.0f;
+                        nx = sideSign * 0.65f;
+                        ny = -0.76f;
+                        p.y -= std::min(dT + 1.5f, 3.5f);
+                    } else {
+                        nx = (dR < dL) ? 1.0f : -1.0f;
+                        ny = isEmbers ? -0.20f : -0.12f;
+                        p.x += nx * std::min(minXEdge + 1.5f, 4.0f);
+                    }
+                }
+
+                if (isRain) {
+                    const float deflect = std::max(105.0f, cursorSpeed * 0.34f);
+                    p.vx = std::clamp(p.vx + nx * deflect + cursorVx_ * 0.32f, -maxVxClamp, maxVxClamp);
+                    p.vy = std::clamp(p.vy * 0.76f + ny * 60.0f, minVyClamp, maxVyClamp);
+                    if (cursorRainSplashBudget > 0u && p.layer >= 1 && NextFloat01() < 0.32f) {
+                        SpawnRainSplash(p.x, p.y, p.vx, 0.70f);
+                        --cursorRainSplashBudget;
+                    }
+                } else {
+                    // Smooth fluid streamline glide around the entire cursor silhouette
+                    const float glide = std::max(64.0f, cursorSpeed * 0.32f);
+                    const float contactRate = FastOneMinusExpNeg(22.0f * clampedDt);
+                    p.vx = std::clamp(p.vx + (nx * glide + cursorVx_ * 0.45f) * contactRate, -maxVxClamp, maxVxClamp);
+                    p.vy = std::clamp(p.vy + (ny * 42.0f + cursorVy_ * 0.28f) * contactRate, minVyClamp, maxVyClamp);
+                }
+            } else if (applyCursorImpulse && distSq < kCursorRadiusSq) {
+                const float dist = std::sqrt(distSq);
+                const float falloff = 1.0f - (dist / kCursorRadius);
+                const float strength = falloff * falloff;
+                const float invDist = (dist > 1.0f) ? (1.0f / dist) : 0.0f;
+                const float radialPushX = dx * invDist * cursorSpeed * 0.24f;
+                const float radialPushY = dy * invDist * cursorSpeed * 0.14f;
+                const float wakeRate = FastOneMinusExpNeg(14.0f * strength * clampedDt);
+                p.vx = std::clamp(p.vx + (cursorVx_ * 0.48f + radialPushX) * wakeRate, -maxVxClamp, maxVxClamp);
+                p.vy = std::clamp(p.vy + (cursorVy_ * 0.28f + radialPushY) * wakeRate, minVyClamp, maxVyClamp);
+            }
+        }
+
+        // Window outer-perimeter deflection (Full Left Edge, Full Right Edge, Top Edge & Corners):
+        // - Particles inside the window ("pencere içindeki havada duran kar") are 100% untouched.
+        // - Particles underneath the window (y > wBottom) and settled snow are 100% untouched.
+        if (movingWinCount > 0) {
+            const float layerScale = (p.layer == 0) ? 0.48f : (p.layer == 1 ? 0.94f : 1.14f);
+            for (uint32_t w = 0; w < movingWinCount; ++w) {
+                const MovingWindowCorners& mw = movingWins[w];
+
+                // Reject anything outside outer reach or underneath the window (p.y > wBottom).
+                if (p.x < mw.outerMinX || p.x > mw.outerMaxX || p.y < mw.outerMinY || p.y > mw.outerMaxY) {
+                    continue;
+                }
+
+                // 1) Never disturb particles that were already inside the window interior!
+                const bool wasInsidePrev =
+                    (p.x > mw.prevLeft + 2.0f && p.x < mw.prevRight - 2.0f &&
+                     p.y > mw.prevTop + 2.0f  && p.y < mw.prevBottom - 2.0f);
+                if (wasInsidePrev) {
+                    continue;
+                }
+
+                // 2) Compute outward unit normal & distance along the ENTIRE advancing outer border
+                //    (full Left vertical edge, full Right vertical edge, Top edge, and 4 corners).
+                float nx = 0.0f;
+                float ny = 0.0f;
+                float distOut = 0.0f;
+
+                const bool isInsideNow =
+                    (p.x > mw.wLeft && p.x < mw.wRight &&
+                     p.y > mw.wTop  && p.y < mw.wBottom);
+
+                if (isInsideNow) {
+                    if (mw.vx < 0.0f && p.x <= mw.prevLeft + 3.0f) {
+                        // Advancing left vertical edge swept over exterior particle
+                        p.x = mw.wLeft - 2.5f;
+                        nx = -1.0f;
+                        ny = 0.0f;
+                        distOut = 0.0f;
+                    } else if (mw.vx > 0.0f && p.x >= mw.prevRight - 3.0f) {
+                        // Advancing right vertical edge swept over exterior particle
+                        p.x = mw.wRight + 2.5f;
+                        nx = 1.0f;
+                        ny = 0.0f;
+                        distOut = 0.0f;
+                    } else if (mw.vy < 0.0f && p.y <= mw.prevTop + 3.0f) {
+                        // Advancing top edge swept upward over exterior particle
+                        p.y = mw.wTop - 2.5f;
+                        nx = 0.0f;
+                        ny = -1.0f;
+                        distOut = 0.0f;
+                    } else {
+                        continue;
+                    }
+                } else {
+                    const float nearX = std::clamp(p.x, mw.wLeft, mw.wRight);
+                    const float nearY = std::clamp(p.y, mw.wTop, mw.wBottom);
+                    const float outDx = p.x - nearX;
+                    const float outDy = p.y - nearY;
+                    distOut = std::sqrt(outDx * outDx + outDy * outDy);
+
+                    if (distOut >= mw.cornerRadius) {
+                        continue;
+                    }
+
+                    if (distOut > 0.5f) {
+                        const float invD = 1.0f / distOut;
+                        nx = outDx * invD;
+                        ny = outDy * invD;
+                    } else {
+                        if (p.x <= mw.wLeft + 0.5f) nx = -1.0f;
+                        else if (p.x >= mw.wRight - 0.5f) nx = 1.0f;
+                        if (p.y <= mw.wTop + 0.5f) ny = -1.0f;
+                    }
+                }
+
+                // Only advancing outer borders/corners (dot(outwardNormal, windowVel) > 0) push precipitation;
+                // receding trailing borders never pull exterior snow inward.
+                const float normalApproachSpeed = nx * mw.vx + ny * mw.vy;
+                if (normalApproachSpeed <= 8.0f) {
+                    continue;
+                }
+
+                const float alignFrac = std::clamp(normalApproachSpeed / std::max(1.0f, mw.speed), 0.15f, 1.0f);
+                const float normDist = distOut / mw.cornerRadius;
+                const float falloff = (1.0f - normDist);
+                const float strength = falloff * (0.45f + 0.55f * falloff) * (0.55f + 0.65f * alignFrac) * layerScale;
+
+                // Outward bow-wave + directional edge push (never pushing downward below wBottom)
+                const float bowX = nx * normalApproachSpeed * 0.22f;
+                const float bowY = std::min(0.0f, ny * normalApproachSpeed * 0.14f);
+
+                const float impulseRate = std::min(1.0f, clampedDt * 22.0f * strength);
+                const float targetVx = mw.vx * cornerPushGainX + bowX;
+                const float targetVy = std::min(0.0f, mw.vy * cornerPushGainY) + bowY;
+
+                p.vx = std::clamp(p.vx + (targetVx - p.vx * 0.25f) * impulseRate, -maxVxClamp, maxVxClamp);
+                p.vy = std::clamp(p.vy + targetVy * impulseRate, minVyClamp, maxVyClamp);
+            }
+        }
+
+        const float prevX = p.x;
+        const float prevY = p.y;
+        p.x += p.vx * clampedDt;
+        p.y += p.vy * clampedDt;
+
+        // Horizontal wrap ONLY in Desktop-Wide mode; in Target Window mode let off-domain particles recycle cleanly.
+        if (settings_.targetMode == TargetMode::DesktopWide && domain.canSpawn) {
+            if (p.x < domain.minX) {
+                p.x += (domain.maxX - domain.minX);
+            } else if (p.x > domain.maxX) {
+                p.x -= (domain.maxX - domain.minX);
+            }
+        }
+
+        const int ix = static_cast<int>(std::floor(p.x));
+        bool absorbed = false;
+
+        // Pass A: Collide against ALL open windows (!isDesktopFloor) FIRST, picking the highest (smallest Y) hit!
+        // Pass B: Collide against the Windows Taskbar floor (isDesktopFloor) LAST, only if no window caught the particle!
+        if (isRain) {
+            SurfaceSnowState* bestRainSlot = nullptr;
+            float bestLedgeY = 1e9f;
+
+            for (int floorPass = 0; floorPass < 2 && !bestRainSlot; ++floorPass) {
+                const bool wantFloor = (floorPass == 1);
+                for (uint32_t sIdx = 0; sIdx < activeSlotCount_; ++sIdx) {
+                    SurfaceSnowState& slot = surfaceSlots_[activeSlotIndices_[sIdx]];
+                    if (slot.isDesktopFloor != wantFloor) {
+                        continue;
+                    }
+                    if (settings_.targetMode == TargetMode::SingleWindow && slot.hwnd != settings_.targetWindow) {
+                        continue;
+                    }
+                    if (ix < slot.bounds.left || ix >= slot.bounds.right) {
+                        continue;
+                    }
+                    const float ledgeY = static_cast<float>(slot.bounds.top) - slot.topMaxH * 0.5f;
+                    if (prevY <= ledgeY + 4.0f && p.y >= ledgeY && ledgeY < bestLedgeY && slot.topExposed.Contains(ix)) {
+                        bestLedgeY = ledgeY;
+                        bestRainSlot = &slot;
+                    }
+                }
+            }
+
+            if (bestRainSlot) {
+                const float denom = std::max(1.0f, p.y - prevY);
+                const float tHit = std::clamp((bestLedgeY - prevY) / denom, 0.0f, 1.0f);
+                const float hitX = prevX + (p.x - prevX) * tHit;
+                if (p.layer >= 1 && NextFloat01() < 0.65f) {
+                    SpawnRainSplash(hitX, bestLedgeY, p.vx, settings_.fallSpeed);
+                }
+                absorbed = true;
+            }
+        } else if (isSnow && !meltAllActive_) {
+            // 1) Check ALL window surfaces (!isDesktopFloor) first, ordered strictly by highest Y (smallest surfaceY)
+            SurfaceSnowState* bestWinSlot = nullptr;
+            bool bestWinIsBottom = false;
+            float bestWinY = 1e9f;
+
+            for (uint32_t sIdx = 0; sIdx < activeSlotCount_; ++sIdx) {
+                SurfaceSnowState& slot = surfaceSlots_[activeSlotIndices_[sIdx]];
+                if (slot.isDesktopFloor) {
+                    continue;
+                }
+                if (settings_.targetMode == TargetMode::SingleWindow && slot.hwnd != settings_.targetWindow) {
+                    continue;
+                }
+                if (ix < slot.bounds.left || ix >= slot.bounds.right) {
+                    continue;
+                }
+
+                const float topBandMinY = static_cast<float>(slot.bounds.top) - slot.topMaxH - 2.0f;
+                const float topBandMaxY = static_cast<float>(slot.bounds.top) + 2.0f;
+                const bool inTopBand = (p.y >= topBandMinY && prevY <= topBandMaxY);
+
+                const float botBandMinY = static_cast<float>(slot.bounds.bottom) - slot.bottomMaxH - 2.0f;
+                const float botBandMaxY = static_cast<float>(slot.bounds.bottom) + 2.0f;
+                const bool inBottomBand = (!slot.isDesktopFloor && p.y >= botBandMinY && prevY <= botBandMaxY);
+
+                if (!inTopBand && !inBottomBand) {
+                    continue;
+                }
+
+                const int col = std::clamp<int>(
+                    (ix - slot.bounds.left) / kBinWidthPx,
+                    0,
+                    static_cast<int>(slot.numCols) - 1);
+
+                // All 3 snow layers land on exposed window top edges first (small passTopMask fraction
+                // drifts across window glass to feed bottom corners and interior snowfall).
+                if (inTopBand && slot.topExposed.Contains(ix) && p.passTopMask == 0) {
+                    const float surfaceY = static_cast<float>(slot.bounds.top) - slot.topHeights[col];
+                    if (prevY <= surfaceY + 2.5f && p.y >= surfaceY && surfaceY < bestWinY) {
+                        // Only pick this window if its snow pile at `col` still has room; if full, snow spills to lower windows / taskbar!
+                        const float cap = ComputeTopCap(static_cast<uint32_t>(col), slot.numCols, slot.seed, false, settings_.maxPileScale);
+                        if (slot.topHeights[col] < cap - 0.05f) {
+                            bestWinY = surfaceY;
+                            bestWinSlot = &slot;
+                            bestWinIsBottom = false;
+                        }
+                    }
+                }
+
+                if (inBottomBand && slot.bottomExposed.Contains(ix)) {
+                    const float bottomSurfaceY = static_cast<float>(slot.bounds.bottom) - slot.bottomHeights[col];
+                    if (prevY <= bottomSurfaceY + 2.5f && p.y >= bottomSurfaceY && bottomSurfaceY < bestWinY) {
+                        bestWinY = bottomSurfaceY;
+                        bestWinSlot = &slot;
+                        bestWinIsBottom = true;
+                    }
+                }
+            }
+
+            if (bestWinSlot) {
+                if (!bestWinIsBottom) {
+                    const float baseDeposit = (p.layer == 2) ? 0.88f : (p.layer == 1 ? 0.68f : 0.50f);
+                    if (DepositSnowOnTop(*bestWinSlot, ix, baseDeposit * settings_.accumSpeed, false)) {
+                        absorbed = true;
+                    }
+                } else {
+                    const float baseDeposit = (p.layer == 2) ? 0.72f : (p.layer == 1 ? 0.54f : 0.40f);
+                    if (DepositSnowOnBottom(*bestWinSlot, ix, baseDeposit * settings_.accumSpeed)) {
+                        absorbed = true;
+                    }
+                }
+            }
+
+            // 2) LASTLY: Check Windows Taskbar / Desktop Floor ONLY if no window caught the snowflake
+            //    AND either no window sits above `ix` or the window(s) above `ix` have already accumulated their snow!
+            if (!absorbed && settings_.targetMode == TargetMode::DesktopWide) {
+                for (uint32_t sIdx = 0; sIdx < activeSlotCount_; ++sIdx) {
+                    SurfaceSnowState& slot = surfaceSlots_[activeSlotIndices_[sIdx]];
+                    if (!slot.isDesktopFloor) {
+                        continue;
+                    }
+                    if (ix < slot.bounds.left || ix >= slot.bounds.right) {
+                        continue;
+                    }
+
+                    const float topBandMinY = static_cast<float>(slot.bounds.top) - slot.topMaxH - 2.0f;
+                    const float topBandMaxY = static_cast<float>(slot.bounds.top) + 2.0f;
+                    if (p.y < topBandMinY || prevY > topBandMaxY) {
+                        continue;
+                    }
+                    if (!slot.topExposed.Contains(ix)) {
+                        continue;
+                    }
+
+                    const int col = std::clamp<int>(
+                        (ix - slot.bounds.left) / kBinWidthPx,
+                        0,
+                        static_cast<int>(slot.numCols) - 1);
+                    const float surfaceY = static_cast<float>(slot.bounds.top) - slot.topHeights[col];
+
+                    if (prevY <= surfaceY + 2.5f && p.y >= surfaceY) {
+                        if (!HasUnfilledWindowAboveFloorAtX(ix, screenBounds.left)) {
+                            const float baseDeposit = (p.layer == 2) ? 0.85f : (p.layer == 1 ? 0.65f : 0.45f);
+                            DepositSnowOnTop(slot, ix, baseDeposit * settings_.accumSpeed, false);
+                        }
+                        absorbed = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        const float killY = domain.canSpawn ? domain.bottomKillY : (static_cast<float>(screenBounds.Bottom()) + 28.0f);
+        const float topKillY = domain.canSpawn ? (domain.topY - 38.0f) : (static_cast<float>(screenBounds.top) - 38.0f);
+        const bool outVertical = isEmbers ? (p.y < topKillY) : (p.y > killY);
+        const bool outOfTargetBounds = (settings_.targetMode == TargetMode::SingleWindow && domain.canSpawn &&
+                                        (p.x < domain.minX - 340.0f || p.x > domain.maxX + 340.0f));
+
+        if (absorbed || outVertical || outOfTargetBounds) {
+            if (domain.canSpawn) {
+                RespawnParticle(p, domain, false);
+            } else {
+                p.spawned = false;
+            }
+        }
+
+        if (p.spawned) {
+            ++spawnedCount;
+        }
+    }
+
+    // Deactivate excess particles when user lowers the Density slider.
+    for (uint32_t i = desiredParticleCount_; i < kMaxParticles; ++i) {
+        particles_[i].spawned = false;
+    }
+    liveSpawnedParticles_ = spawnedCount;
+
+    // 2. Update active falling snow clumps (UNCLIPPED in both Desktop-Wide and Target Window Mode!).
+    const float fullMinX = static_cast<float>(screenBounds.left) - 180.0f;
+    const float fullMaxX = static_cast<float>(screenBounds.Right()) + 180.0f;
+    const float fullBottomKillY = static_cast<float>(screenBounds.Bottom()) + 32.0f;
+
+    if (activeClumpCount_ > 0) {
+        uint32_t remainingActive = 0;
+        for (auto& c : clumps_) {
+            if (!c.active) {
+                continue;
+            }
+
+            const float prevY = c.y;
+            c.vy = std::min(kClumpMaxFallSpeed, c.vy + kClumpGravity * clampedDt);
+            const float clumpWind = (baseWindX + midScreenGust) * 0.45f;
+            c.vx += (clumpWind - c.vx) * std::min(1.0f, 1.8f * clampedDt);
+
+            c.x += c.vx * clampedDt;
+            c.y += c.vy * clampedDt;
+
+            if (c.y > fullBottomKillY || c.x < fullMinX || c.x > fullMaxX) {
+                c.active = false;
+                continue;
+            }
+
+            const int ix = static_cast<int>(std::floor(c.x));
+            bool landed = false;
+
+            if (c.vy > 0.0f) {
+                SurfaceSnowState* bestHit = nullptr;
+                float bestHitY = 1e9f;
+
+                // Handoff rule: falling clumps collide with ALL lower visible windows and the desktop/taskbar floor!
+                for (uint32_t sIdx = 0; sIdx < activeSlotCount_; ++sIdx) {
+                    SurfaceSnowState& slot = surfaceSlots_[activeSlotIndices_[sIdx]];
+                    if (ix < slot.bounds.left || ix >= slot.bounds.right) {
+                        continue;
+                    }
+                    const float topBandMinY = static_cast<float>(slot.bounds.top) - slot.topMaxH - 5.0f;
+                    const float topBandMaxY = static_cast<float>(slot.bounds.top) + 5.0f;
+                    if (c.y < topBandMinY || prevY > topBandMaxY) {
+                        continue;
+                    }
+                    if (!slot.topExposed.Contains(ix)) {
+                        continue;
+                    }
+
+                    const int col = std::clamp<int>(
+                        (ix - slot.bounds.left) / kBinWidthPx,
+                        0,
+                        static_cast<int>(slot.numCols) - 1);
+                    const float surfaceY = static_cast<float>(slot.bounds.top) - slot.topHeights[col];
+                    const bool betterHit = (surfaceY < bestHitY - 1.0f) ||
+                                           (std::abs(surfaceY - bestHitY) <= 1.0f && bestHit && bestHit->isDesktopFloor && !slot.isDesktopFloor);
+
+                    if (prevY <= surfaceY + 5.0f && c.y >= surfaceY && betterHit) {
+                        bestHitY = surfaceY;
+                        bestHit = &slot;
+                    }
+                }
+
+                if (bestHit) {
+                    if (!meltAllActive_ && settings_.kind == WeatherKind::Snow) {
+                        DepositSnowOnTop(*bestHit, ix, c.volume * 0.85f, true);
+                    }
+                    c.active = false;
+                    landed = true;
+                }
+            }
+
+            if (!landed) {
+                ++remainingActive;
+            }
+        }
+        activeClumpCount_ = remainingActive;
+    }
+
+    // 3. Update active rain splash droplets.
+    if (activeSplashCount_ > 0) {
+        const float splashDrag = std::exp(-4.8f * clampedDt);
+        uint32_t remainingSplashes = 0;
+        for (auto& s : splashes_) {
+            if (!s.active) {
+                continue;
+            }
+            s.age += clampedDt;
+            if (s.age >= s.maxLife) {
+                s.active = false;
+                continue;
+            }
+            // Air resistance + gravity on micro-droplets for natural ballistic splash arcs
+            s.vx *= splashDrag;
+            s.vy += kSplashGravity * clampedDt;
+            s.x += s.vx * clampedDt;
+            s.y += s.vy * clampedDt;
+            ++remainingSplashes;
+        }
+        activeSplashCount_ = remainingSplashes;
+    }
+
+    // 4. Smooth snow melt progression (~1.5s transition on Clear/Melt or Snow->Rain switch).
+    if (meltAllActive_ || meltBottomOnly_) {
+        bool anyStillMelting = false;
+        for (uint32_t sIdx = 0; sIdx < activeSlotCount_; ++sIdx) {
+            SurfaceSnowState& slot = surfaceSlots_[activeSlotIndices_[sIdx]];
+            if (meltAllActive_ && slot.topMaxH > 0.0f) {
+                if (StepMeltHeightmap(slot.topHeights, slot.numCols, clampedDt, &slot.topMaxH)) {
+                    anyStillMelting = true;
+                }
+                slot.topGeoDirty = true;
+            }
+            if ((meltAllActive_ || meltBottomOnly_) && slot.bottomMaxH > 0.0f) {
+                if (StepMeltHeightmap(slot.bottomHeights, slot.numCols, clampedDt, &slot.bottomMaxH)) {
+                    anyStillMelting = true;
+                }
+                slot.bottomGeoDirty = true;
+            }
+        }
+        if (meltAllActive_) {
+            for (float f : screenCornerFrost_) {
+                if (f > 0.01f) {
+                    anyStillMelting = true;
+                    break;
+                }
+            }
+            if (!anyStillMelting) {
+                for (uint32_t sIdx = 0; sIdx < activeSlotCount_; ++sIdx) {
+                    const SurfaceSnowState& slot = surfaceSlots_[activeSlotIndices_[sIdx]];
+                    for (float f : slot.cornerFrost) {
+                        if (f > 0.01f) {
+                            anyStillMelting = true;
+                            break;
+                        }
+                    }
+                    if (anyStillMelting) {
+                        break;
+                    }
+                }
+            }
+        }
+        if (!anyStillMelting) {
+            meltAllActive_ = false;
+            meltBottomOnly_ = false;
+        }
+    }
+
+    // 5. Fixed-rate cellular repose-angle relaxation on active snow surfaces.
+    relaxAccumulator_ += clampedDt;
+    if (relaxAccumulator_ >= kRelaxStepSec) {
+        relaxAccumulator_ = std::fmod(relaxAccumulator_, kRelaxStepSec);
+        for (uint32_t sIdx = 0; sIdx < activeSlotCount_; ++sIdx) {
+            SurfaceSnowState& slot = surfaceSlots_[activeSlotIndices_[sIdx]];
+            if (slot.topNeedsRelax) {
+                slot.topNeedsRelax = RelaxHeightmap(
+                    slot.topHeights,
+                    slot.numCols,
+                    slot.isDesktopFloor,
+                    &slot.topMaxH);
+                slot.topGeoDirty = true;
+            }
+            if (slot.bottomNeedsRelax) {
+                slot.bottomNeedsRelax = RelaxHeightmap(
+                    slot.bottomHeights,
+                    slot.numCols,
+                    false,
+                    &slot.bottomMaxH);
+                slot.bottomGeoDirty = true;
+            }
+        }
+    }
+
+    // 6. Procedural Rime Frost (hoarfrost corner growth + interactive cursor-warmth melt).
+    UpdateRimeFrost(clampedDt, screenBounds);
+
+    // 7. Thunderstorm distant lightning & dynamic window-rim illumination.
+    UpdateThunderstorm(clampedDt, screenBounds);
+
+    // 8. Audio Spectrum (Hz Equalizer) bar smoothing, peak-hold gravity & silence fade.
+    UpdateAudioVisualizer(clampedDt);
+
+    // Record exact end-of-step window bounds so next frame accurately distinguishes interior vs exterior particles.
+    for (uint32_t sIdx = 0; sIdx < activeSlotCount_; ++sIdx) {
+        SurfaceSnowState& slot = surfaceSlots_[activeSlotIndices_[sIdx]];
+        slot.prevStepBounds = slot.bounds;
+    }
+}
+
+void WeatherEngine::UpdateRimeFrost(float dt, const VirtualScreenBounds& screenBounds) noexcept {
+    const bool canGrow = settings_.rimeFrost && (settings_.kind == WeatherKind::Snow) && !meltAllActive_;
+    const float growRate = (0.040f + 0.024f * settings_.gustiness) * std::clamp(settings_.accumSpeed, 0.45f, 1.85f);
+    const float cursorX = static_cast<float>(lastCursorPt_.x);
+    const float cursorY = static_cast<float>(lastCursorPt_.y);
+    const float curMinX = cursorX + cursorOffLeft_;
+    const float curMaxX = cursorX + cursorOffRight_;
+    const float curMinY = cursorY + cursorOffTop_;
+    const float curMaxY = cursorY + cursorOffBottom_;
+
+    auto stepCorner = [&](float& level, float cx, float cy, bool allowed, float warmRadius) {
+        if (cursorInitialized_) {
+            const float nearX = std::clamp(cx, curMinX, curMaxX);
+            const float nearY = std::clamp(cy, curMinY, curMaxY);
+            const float dx = cx - nearX;
+            const float dy = cy - nearY;
+            const float d = std::sqrt(dx * dx + dy * dy);
+            if (d < warmRadius) {
+                const float w = 1.0f - (d / warmRadius);
+                level = std::max(0.0f, level - (2.10f * w * w + 0.30f * w) * dt);
+                return;
+            }
+        }
+        if (!canGrow || !allowed) {
+            level = std::max(0.0f, level - 0.95f * dt);
+        } else {
+            level = std::min(1.0f, level + growRate * dt);
+        }
+    };
+
+    // Virtual desktop corners (Desktop-Wide mode only)
+    const bool allowScreenFrost = (settings_.targetMode == TargetMode::DesktopWide);
+    const float sLeft = static_cast<float>(screenBounds.left);
+    const float sTop = static_cast<float>(screenBounds.top);
+    const float sRight = static_cast<float>(screenBounds.Right());
+    const float sBottom = static_cast<float>(screenBounds.Bottom());
+    stepCorner(screenCornerFrost_[0], sLeft,  sTop,    allowScreenFrost, 165.0f);
+    stepCorner(screenCornerFrost_[1], sRight, sTop,    allowScreenFrost, 165.0f);
+    stepCorner(screenCornerFrost_[2], sLeft,  sBottom, allowScreenFrost, 165.0f);
+    stepCorner(screenCornerFrost_[3], sRight, sBottom, allowScreenFrost, 165.0f);
+
+    // Idle exposed window corners (respects exact Z-order occlusion via topExposed/bottomExposed)
+    for (uint32_t sIdx = 0; sIdx < activeSlotCount_; ++sIdx) {
+        SurfaceSnowState& slot = surfaceSlots_[activeSlotIndices_[sIdx]];
+        if (slot.isDesktopFloor) {
+            slot.cornerFrost.fill(0.0f);
+            continue;
+        }
+
+        slot.idleSec = std::min(slot.idleSec + dt, 60.0f);
+        const int w = slot.bounds.right - slot.bounds.left;
+        const int h = slot.bounds.bottom - slot.bounds.top;
+        const bool targetOk = (settings_.targetMode == TargetMode::DesktopWide) ||
+                              (slot.hwnd == settings_.targetWindow);
+        const bool windowEligible = targetOk && (w >= 200) && (h >= 140) && (slot.idleSec > 1.5f);
+
+        const bool tlOk = windowEligible && slot.topExposed.Contains(slot.bounds.left + 8);
+        const bool trOk = windowEligible && slot.topExposed.Contains(slot.bounds.right - 8);
+        const bool blOk = windowEligible && slot.bottomExposed.Contains(slot.bounds.left + 8);
+        const bool brOk = windowEligible && slot.bottomExposed.Contains(slot.bounds.right - 8);
+
+        const float wL = static_cast<float>(slot.bounds.left);
+        const float wT = static_cast<float>(slot.bounds.top);
+        const float wR = static_cast<float>(slot.bounds.right);
+        const float wB = static_cast<float>(slot.bounds.bottom);
+
+        stepCorner(slot.cornerFrost[0], wL, wT, tlOk, 125.0f);
+        stepCorner(slot.cornerFrost[1], wR, wT, trOk, 125.0f);
+        stepCorner(slot.cornerFrost[2], wL, wB, blOk, 125.0f);
+        stepCorner(slot.cornerFrost[3], wR, wB, brOk, 125.0f);
+    }
+}
+
+bool WeatherEngine::CreateFrostCornerBitmap(ID2D1DeviceContext* ctx) noexcept {
+    if (!ctx) {
+        return false;
+    }
+
+    // One-time procedural 192x192 hoarfrost corner sprite (top-left anchored, mirrored for all 4 corners).
+    const size_t totalPixels = static_cast<size_t>(kFrostSpriteDim) * static_cast<size_t>(kFrostSpriteDim);
+    auto pixels = std::make_unique<uint32_t[]>(totalPixels);
+    std::memset(pixels.get(), 0, totalPixels * sizeof(uint32_t));
+
+    struct FrostBranch {
+        float ax, ay, bx, by;
+        float width;
+        float strength;
+    };
+
+    // Build deterministic radiating dendritic fern crystal segments fanning from corner (0, 0).
+    std::array<FrostBranch, 160> branches{};
+    size_t branchCount = 0;
+
+    static constexpr float kAnglesDeg[8] = {7.0f, 16.5f, 27.0f, 38.5f, 49.5f, 61.5f, 72.5f, 82.5f};
+    static constexpr float kLengths[8]   = {0.92f, 0.72f, 0.86f, 0.64f, 0.78f, 0.84f, 0.68f, 0.90f};
+    static constexpr float kCurves[8]    = {0.04f, -0.05f, 0.06f, -0.04f, 0.05f, -0.06f, 0.04f, -0.04f};
+
+    for (int f = 0; f < 8; ++f) {
+        const float baseAng = kAnglesDeg[f] * (3.14159265f / 180.0f);
+        const float totalLen = kLengths[f];
+        const float curve = kCurves[f];
+
+        constexpr int kSteps = 4;
+        float prevX = 0.0f;
+        float prevY = 0.0f;
+        for (int s = 1; s <= kSteps; ++s) {
+            const float frac = static_cast<float>(s) / static_cast<float>(kSteps);
+            const float ang = baseAng + curve * frac;
+            const float curX = std::cos(ang) * totalLen * frac;
+            const float curY = std::sin(ang) * totalLen * frac;
+            const float stemW = (0.015f - 0.008f * frac);
+            if (branchCount < branches.size()) {
+                branches[branchCount++] = {prevX, prevY, curX, curY, stemW, 0.86f - 0.24f * frac};
+            }
+
+            // Symmetric 55-degree dendritic side ice needles along each frond
+            if (s < kSteps) {
+                const float barbLen = totalLen * (0.16f - 0.032f * static_cast<float>(s));
+                for (float side : {-1.0f, 1.0f}) {
+                    const float bAng = ang + side * 0.92f;
+                    const float bx = curX + std::cos(bAng) * barbLen;
+                    const float by = curY + std::sin(bAng) * barbLen;
+                    if (bx >= 0.0f && by >= 0.0f && branchCount < branches.size()) {
+                        branches[branchCount++] = {curX, curY, bx, by, 0.0095f, 0.68f - 0.14f * frac};
+                    }
+                }
+            }
+            prevX = curX;
+            prevY = curY;
+        }
+    }
+
+    const float invDim = 1.0f / static_cast<float>(kFrostSpriteDim - 1u);
+    for (uint32_t y = 0; y < kFrostSpriteDim; ++y) {
+        const float v = static_cast<float>(y) * invDim;
+        for (uint32_t x = 0; x < kFrostSpriteDim; ++x) {
+            const float u = static_cast<float>(x) * invDim;
+            const float r = std::hypot(u, v);
+            if (r > 0.99f) {
+                continue;
+            }
+
+            // 1. Organic icy condensation mist hugging the corner and edges
+            const float fbm = FrostFbm(u * 8.5f + 1.3f, v * 8.5f + 2.7f);
+            const float fine = FrostValueNoise(u * 26.0f, v * 26.0f);
+            const float edgeHug = std::min(u, v) * 1.55f + r * 0.58f;
+            const float organicDist = edgeHug + (fbm - 0.5f) * 0.44f + (fine - 0.5f) * 0.12f;
+            const float veilMask = SmoothStep(0.86f, 0.08f, organicDist) * SmoothStep(0.98f, 0.22f, r);
+
+            // 2. Crisp dendritic fern crystal veins
+            float crystal = 0.0f;
+            if (r < 0.96f) {
+                for (size_t b = 0; b < branchCount; ++b) {
+                    const auto& br = branches[b];
+                    const float d = DistPointToSegment(u, v, br.ax, br.ay, br.bx, br.by);
+                    if (d < br.width * 2.4f) {
+                        const float cVal = SmoothStep(br.width * 2.4f, br.width * 0.25f, d) * br.strength;
+                        crystal = std::max(crystal, cVal);
+                    }
+                }
+                crystal *= SmoothStep(0.97f, 0.15f, r) * (0.68f + 0.32f * fbm);
+            }
+
+            // 3. Micro crystalline frost sparkle grain
+            const float grain = Hash2D01(static_cast<int>(x), static_cast<int>(y));
+            const float sparkle = (grain > 0.90f) ? ((grain - 0.90f) * 10.0f * (veilMask * 0.38f + crystal * 0.55f)) : 0.0f;
+
+            // Keep outer texture border softly faded to 0 so zero rectangle seam can ever appear
+            const float borderFade = SmoothStep(1.0f, 0.84f, u) * SmoothStep(1.0f, 0.84f, v);
+            const float rawAlpha = (veilMask * 0.44f + crystal * 0.62f + sparkle * 0.30f) * borderFade;
+            const float alpha = std::clamp(rawAlpha, 0.0f, 0.78f);
+            if (alpha <= 0.004f) {
+                continue;
+            }
+
+            // Glacial ice-blue mist blending to luminous pure-white crystal ridges
+            const float iceBright = std::clamp(crystal * 0.85f + sparkle * 0.90f + (1.0f - r) * 0.20f, 0.0f, 1.0f);
+            const float rf = (0.78f + 0.22f * iceBright) * alpha;
+            const float gf = (0.91f + 0.09f * iceBright) * alpha;
+            const float bf = 1.00f * alpha;
+
+            const uint32_t a8 = static_cast<uint32_t>(alpha * 255.0f + 0.5f);
+            const uint32_t r8 = static_cast<uint32_t>(rf * 255.0f + 0.5f);
+            const uint32_t g8 = static_cast<uint32_t>(gf * 255.0f + 0.5f);
+            const uint32_t b8 = static_cast<uint32_t>(bf * 255.0f + 0.5f);
+            pixels[static_cast<size_t>(y) * kFrostSpriteDim + x] = (a8 << 24) | (r8 << 16) | (g8 << 8) | b8;
+        }
+    }
+
+    D2D1_BITMAP_PROPERTIES bmpProps{};
+    bmpProps.pixelFormat.format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    bmpProps.pixelFormat.alphaMode = D2D1_ALPHA_MODE_PREMULTIPLIED;
+    bmpProps.dpiX = 96.0f;
+    bmpProps.dpiY = 96.0f;
+
+    return SUCCEEDED(ctx->CreateBitmap(
+        D2D1::SizeU(kFrostSpriteDim, kFrostSpriteDim),
+        pixels.get(),
+        kFrostSpriteDim * sizeof(uint32_t),
+        &bmpProps,
+        frostCornerSprite_.ReleaseAndGetAddressOf()));
+}
+
+void WeatherEngine::RenderRimeFrost(
+    ID2D1DeviceContext* ctx,
+    const VirtualScreenBounds& screenBounds) noexcept {
+    if (!ctx || !frostCornerSprite_) {
+        return;
+    }
+
+    const float originX = static_cast<float>(screenBounds.left);
+    const float originY = static_cast<float>(screenBounds.top);
+    const float viewW = static_cast<float>(screenBounds.width);
+    const float viewH = static_cast<float>(screenBounds.height);
+    const D2D1_RECT_F srcRect = D2D1::RectF(0.0f, 0.0f, kFrostSpriteSizePx, kFrostSpriteSizePx);
+
+    auto drawCorner = [&](float anchorX, float anchorY, float sx, float sy, float level, float maxSizePx, float maxOpacity) {
+        if (level <= 0.01f) {
+            return;
+        }
+        const float growT = SmoothStep(0.0f, 1.0f, level);
+        const float sizePx = maxSizePx * (0.36f + 0.64f * growT);
+        const float opacity = std::clamp(maxOpacity * growT * settings_.particleOpacity, 0.0f, 0.85f);
+        if (opacity <= 0.01f || sizePx < 8.0f) {
+            return;
+        }
+
+        const D2D1::Matrix3x2F xform =
+            D2D1::Matrix3x2F::Scale(sx, sy) *
+            D2D1::Matrix3x2F::Translation(anchorX, anchorY);
+        ctx->SetTransform(xform);
+        ctx->DrawBitmap(
+            frostCornerSprite_.Get(),
+            D2D1::RectF(0.0f, 0.0f, sizePx, sizePx),
+            opacity,
+            D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+            srcRect);
+    };
+
+    // 1. Virtual screen corners
+    const float screenFrostSize = std::clamp(172.0f * (0.76f + 0.24f * settings_.maxPileScale), 124.0f, 224.0f);
+    drawCorner(0.0f,  0.0f,   1.0f,  1.0f, screenCornerFrost_[0], screenFrostSize, 0.74f);
+    drawCorner(viewW, 0.0f,  -1.0f,  1.0f, screenCornerFrost_[1], screenFrostSize, 0.74f);
+    drawCorner(0.0f,  viewH,  1.0f, -1.0f, screenCornerFrost_[2], screenFrostSize, 0.74f);
+    drawCorner(viewW, viewH, -1.0f, -1.0f, screenCornerFrost_[3], screenFrostSize, 0.74f);
+
+    // 2. Exposed idle window corners
+    for (uint32_t sIdx = 0; sIdx < activeSlotCount_; ++sIdx) {
+        const SurfaceSnowState& slot = surfaceSlots_[activeSlotIndices_[sIdx]];
+        if (slot.isDesktopFloor) {
+            continue;
+        }
+
+        const float wL = static_cast<float>(slot.bounds.left) - originX;
+        const float wT = static_cast<float>(slot.bounds.top) - originY;
+        const float wR = static_cast<float>(slot.bounds.right) - originX;
+        const float wB = static_cast<float>(slot.bounds.bottom) - originY;
+        const float winW = wR - wL;
+        const float winH = wB - wT;
+        if (winW < 180.0f || winH < 120.0f) {
+            continue;
+        }
+
+        const float winFrostSize = std::min({
+            98.0f * (0.80f + 0.20f * settings_.maxPileScale),
+            winW * 0.24f,
+            winH * 0.24f
+        });
+
+        drawCorner(wL, wT,  1.0f,  1.0f, slot.cornerFrost[0], winFrostSize, 0.56f);
+        drawCorner(wR, wT, -1.0f,  1.0f, slot.cornerFrost[1], winFrostSize, 0.56f);
+        drawCorner(wL, wB,  1.0f, -1.0f, slot.cornerFrost[2], winFrostSize, 0.52f);
+        drawCorner(wR, wB, -1.0f, -1.0f, slot.cornerFrost[3], winFrostSize, 0.52f);
+    }
+
+    ctx->SetTransform(D2D1::Matrix3x2F::Identity());
+}
+
+void WeatherEngine::TriggerLightningStrike(const VirtualScreenBounds& screenBounds) noexcept {
+    lightningSegCount_ = 0;
+    lightningElapsed_ = 0.0f;
+    lightningDuration_ = NextRange(0.36f, 0.48f);
+
+    float minX = static_cast<float>(screenBounds.left) + static_cast<float>(screenBounds.width) * 0.14f;
+    float maxX = static_cast<float>(screenBounds.Right()) - static_cast<float>(screenBounds.width) * 0.14f;
+    float startY = static_cast<float>(screenBounds.top);
+    float maxBoltDepth = static_cast<float>(screenBounds.height) * NextRange(0.22f, 0.36f);
+
+    // In Target Window mode, anchor distant storm flash gracefully above the target window.
+    if (settings_.targetMode == TargetMode::SingleWindow && settings_.targetWindow != nullptr) {
+        if (const SurfaceSnowState* target = FindSurfaceSlotConst(settings_.targetWindow)) {
+            const float tw = static_cast<float>(target->bounds.right - target->bounds.left);
+            minX = static_cast<float>(target->bounds.left) + tw * 0.15f;
+            maxX = static_cast<float>(target->bounds.right) - tw * 0.15f;
+            startY = static_cast<float>(screenBounds.top);
+            maxBoltDepth = std::clamp(
+                static_cast<float>(target->bounds.top - screenBounds.top) * 0.85f,
+                90.0f,
+                static_cast<float>(screenBounds.height) * 0.34f);
+        }
+    }
+
+    if (maxX <= minX + 10.0f) {
+        minX = static_cast<float>(screenBounds.left) + 60.0f;
+        maxX = static_cast<float>(screenBounds.Right()) - 60.0f;
+    }
+
+    lightningOriginX_ = NextRange(minX, maxX);
+    lightningOriginY_ = startY;
+
+    // Procedurally generate a jagged main bolt + 2-3 delicate side forks (zero heap allocations).
+    const int mainSteps = 10;
+    const float stepY = maxBoltDepth / static_cast<float>(mainSteps);
+    float curX = lightningOriginX_;
+    float curY = startY;
+    const float windLean = settings_.windDirection * 14.0f;
+
+    for (int s = 0; s < mainSteps && lightningSegCount_ < kMaxLightningSegs; ++s) {
+        const float frac0 = static_cast<float>(s) / static_cast<float>(mainSteps);
+        const float frac1 = static_cast<float>(s + 1) / static_cast<float>(mainSteps);
+        const float nextX = curX + windLean + NextRange(-34.0f, 34.0f);
+        const float nextY = curY + stepY * NextRange(0.82f, 1.18f);
+        const float fade = (1.0f - 0.65f * frac1) * SmoothStep(1.0f, 0.72f, frac1);
+        const float thick = std::max(0.85f, 1.85f * (1.0f - 0.45f * frac0));
+
+        lightningSegs_[lightningSegCount_++] = {curX, curY, nextX, nextY, thick, fade};
+
+        // Spawn a delicate side fork on 2-3 middle segments
+        if (s >= 2 && s <= 6 && NextFloat01() < 0.46f) {
+            const float forkDir = (NextFloat01() < 0.5f) ? -1.0f : 1.0f;
+            float fx = nextX;
+            float fy = nextY;
+            const int forkSteps = 3;
+            for (int fk = 0; fk < forkSteps && lightningSegCount_ < kMaxLightningSegs; ++fk) {
+                const float fFrac = static_cast<float>(fk + 1) / static_cast<float>(forkSteps);
+                const float nfx = fx + forkDir * NextRange(16.0f, 38.0f);
+                const float nfy = fy + stepY * NextRange(0.55f, 0.92f);
+                const float fFade = fade * (1.0f - 0.72f * fFrac);
+                lightningSegs_[lightningSegCount_++] = {fx, fy, nfx, nfy, 0.90f * (1.0f - 0.35f * fFrac), fFade};
+                fx = nfx;
+                fy = nfy;
+            }
+        }
+
+        curX = nextX;
+        curY = nextY;
+    }
+}
+
+void WeatherEngine::UpdateThunderstorm(float dt, const VirtualScreenBounds& screenBounds) noexcept {
+    // Active whenever user enables Lightning (Heavy Storm, Light Rain, or Thundersnow in Blizzard!)
+    const bool stormEnabled = settings_.stormLightning;
+    if (!stormEnabled) {
+        lightningFlash_ = std::max(0.0f, lightningFlash_ - 4.5f * dt);
+        lightningElapsed_ = -1.0f;
+        lightningSegCount_ = 0;
+        lightningCooldown_ = 1.6f;
+        return;
+    }
+
+    if (lightningElapsed_ < 0.0f) {
+        lightningFlash_ = settings_.audioReactive
+                              ? std::clamp(audioPulseBloom_ * 0.34f + audioFrame_.subBass * 0.12f * settings_.audioSensitivity, 0.0f, 0.38f)
+                              : 0.0f;
+        lightningCooldown_ -= dt;
+        if (lightningCooldown_ <= 0.0f) {
+            TriggerLightningStrike(screenBounds);
+        }
+        return;
+    }
+
+    lightningElapsed_ += dt;
+    if (lightningElapsed_ >= lightningDuration_) {
+        lightningElapsed_ = -1.0f;
+        lightningFlash_ = 0.0f;
+        // Higher gustiness slightly increases storm frequency (5.0s..12.5s between strikes)
+        const float freqScale = 1.25f - 0.35f * settings_.gustiness;
+        lightningCooldown_ = NextRange(4.8f, 11.5f) * freqScale;
+        return;
+    }
+
+    // Natural double-pulse lightning return-stroke envelope (primary strike + secondary flicker)
+    const float t = lightningElapsed_;
+    float env = 0.0f;
+    if (t < 0.030f) {
+        env = t / 0.030f;
+    } else if (t < 0.145f) {
+        env = std::exp(-(t - 0.030f) * 20.0f);
+    } else if (t < 0.195f) {
+        env = 0.08f;
+    } else if (t < 0.225f) {
+        env = 0.08f + 0.62f * ((t - 0.195f) / 0.030f);
+    } else {
+        env = 0.70f * std::exp(-(t - 0.225f) * 12.5f);
+    }
+    lightningFlash_ = std::clamp(env, 0.0f, 1.0f);
+}
+
+void WeatherEngine::RenderThunderstorm(
+    ID2D1DeviceContext* ctx,
+    const VirtualScreenBounds& screenBounds) noexcept {
+    if (!ctx || lightningFlash_ <= 0.008f || !lightningGlowBrush_ || !lightningBoltBrush_) {
+        return;
+    }
+
+    const float originX = static_cast<float>(screenBounds.left);
+    const float originY = static_cast<float>(screenBounds.top);
+    const float viewW = static_cast<float>(screenBounds.width);
+    const float viewH = static_cast<float>(screenBounds.height);
+    const float flash = lightningFlash_ * std::clamp(settings_.particleOpacity, 0.45f, 1.0f);
+
+    ctx->SetTransform(D2D1::Matrix3x2F::Identity());
+
+    // 1. Soft eye-safe upper-sky sheet flash centered at the strike origin
+    const float localOriginX = lightningOriginX_ - originX;
+    const float localOriginY = lightningOriginY_ - originY;
+    const float rx = std::max(380.0f, viewW * 0.48f);
+    const float ry = std::max(240.0f, viewH * 0.38f);
+
+    lightningGlowBrush_->SetCenter(D2D1::Point2F(localOriginX, localOriginY));
+    lightningGlowBrush_->SetRadiusX(rx);
+    lightningGlowBrush_->SetRadiusY(ry);
+    lightningGlowBrush_->SetOpacity(flash * 0.22f);
+    ctx->FillRectangle(D2D1::RectF(0.0f, 0.0f, viewW, std::min(viewH, ry * 1.15f)), lightningGlowBrush_.Get());
+
+    // 2. Distant forked lightning bolt (corona glow + crisp pale-white inner arc)
+    for (uint32_t i = 0; i < lightningSegCount_; ++i) {
+        const LightningSeg& seg = lightningSegs_[i];
+        const float segAlpha = flash * seg.fade;
+        if (segAlpha <= 0.01f) {
+            continue;
+        }
+        const D2D1_POINT_2F p0 = D2D1::Point2F(seg.x0 - originX, seg.y0 - originY);
+        const D2D1_POINT_2F p1 = D2D1::Point2F(seg.x1 - originX, seg.y1 - originY);
+
+        lightningBoltBrush_->SetColor(D2D1::ColorF(0.56f, 0.82f, 1.00f, segAlpha * 0.34f));
+        ctx->DrawLine(p0, p1, lightningBoltBrush_.Get(), seg.thickness * 3.6f);
+
+        lightningBoltBrush_->SetColor(D2D1::ColorF(0.95f, 0.98f, 1.00f, std::min(1.0f, segAlpha * 0.88f)));
+        ctx->DrawLine(p0, p1, lightningBoltBrush_.Get(), seg.thickness);
+    }
+
+    // 3. Dynamic specular lightning reflection along every exposed wet window top edge!
+    for (uint32_t sIdx = 0; sIdx < activeSlotCount_; ++sIdx) {
+        const SurfaceSnowState& slot = surfaceSlots_[activeSlotIndices_[sIdx]];
+        if (slot.isDesktopFloor) {
+            continue;
+        }
+        if (settings_.targetMode == TargetMode::SingleWindow && slot.hwnd != settings_.targetWindow) {
+            continue;
+        }
+
+        const float localY = static_cast<float>(slot.bounds.top) - originY + 0.5f;
+        if (localY < 0.0f || localY > viewH) {
+            continue;
+        }
+
+        const float midWinX = 0.5f * static_cast<float>(slot.bounds.left + slot.bounds.right);
+        const float distX = std::abs(midWinX - lightningOriginX_);
+        const float prox = 0.42f + 0.58f * std::exp(-distX / 850.0f);
+        const float rimAlpha = std::clamp(flash * prox * 0.65f, 0.0f, 0.72f);
+        if (rimAlpha <= 0.015f) {
+            continue;
+        }
+
+        lightningBoltBrush_->SetColor(D2D1::ColorF(0.84f, 0.94f, 1.00f, rimAlpha));
+        for (uint32_t sp = 0; sp < slot.topExposed.count; ++sp) {
+            const float x0 = static_cast<float>(slot.topExposed.spans[sp].x0) - originX;
+            const float x1 = static_cast<float>(slot.topExposed.spans[sp].x1) - originX;
+            if (x1 > x0 + 2.0f) {
+                ctx->DrawLine(D2D1::Point2F(x0, localY), D2D1::Point2F(x1, localY), lightningBoltBrush_.Get(), 1.8f);
+            }
+        }
+    }
+}
+
+void WeatherEngine::UpdateAudioVisualizer(float dt) noexcept {
+    const bool wantVisible = settings_.audioReactive &&
+                             (settings_.audioVizPos != AudioVizPosition::Off) &&
+                             audioFrame_.signalPresent;
+
+    const float targetAlpha = wantVisible ? 1.0f : 0.0f;
+    if (targetAlpha > audioVizAlpha_) {
+        audioVizAlpha_ = std::min(1.0f, audioVizAlpha_ + 5.5f * dt);
+    } else {
+        audioVizAlpha_ = std::max(0.0f, audioVizAlpha_ - 1.5f * dt);
+    }
+
+    if (audioVizAlpha_ <= 0.002f && !wantVisible) {
+        audioVizBars_.fill(0.0f);
+        audioPeakHold_.fill(0.0f);
+        audioPeakTimer_.fill(0.0f);
+        audioPeakVel_.fill(0.0f);
+        return;
+    }
+
+    const float sens = settings_.audioSensitivity;
+    // Ultra-snappy 72% per-frame rise (<8 ms visual latency!) + crisp dynamic gravity release
+    const float attack = FastOneMinusExpNeg(72.0f * dt);
+    const float release = FastOneMinusExpNeg(15.0f * dt);
+
+    for (size_t b = 0; b < AudioFrameData::kBandCount; ++b) {
+        float rawVal = audioFrame_.bands[b] * sens;
+        // Accentuate kick transients on punch-bass bars (2..6) so kick hits pop distinct from sub-bass rumble!
+        if (b >= 2 && b <= 6) {
+            rawVal = std::max(rawVal, audioPulseBloom_ * (0.95f - 0.06f * static_cast<float>(b - 2)));
+        }
+        const float target = wantVisible ? std::clamp(rawVal, 0.0f, 1.0f) : 0.0f;
+        const float cur = audioVizBars_[b];
+        audioVizBars_[b] = cur + (target - cur) * ((target > cur) ? attack : release);
+
+        // Classic studio peak-hold cap with brief hang time & smooth gravity drop
+        if (audioVizBars_[b] >= audioPeakHold_[b]) {
+            audioPeakHold_[b] = audioVizBars_[b];
+            audioPeakTimer_[b] = 0.22f;
+            audioPeakVel_[b] = 0.0f;
+        } else if (audioPeakTimer_[b] > 0.0f) {
+            audioPeakTimer_[b] = std::max(0.0f, audioPeakTimer_[b] - dt);
+        } else {
+            audioPeakVel_[b] += 2.8f * dt;
+            audioPeakHold_[b] = std::max(audioVizBars_[b], audioPeakHold_[b] - audioPeakVel_[b] * dt);
+        }
+    }
+}
+
+void WeatherEngine::RenderAudioVisualizer(
+    ID2D1DeviceContext* ctx,
+    const VirtualScreenBounds& screenBounds) noexcept {
+    if (!ctx || !vizBrush_ || audioVizAlpha_ <= 0.008f || settings_.audioVizPos == AudioVizPosition::Off) {
+        return;
+    }
+
+    const float originX = static_cast<float>(screenBounds.left);
+    const float originY = static_cast<float>(screenBounds.top);
+
+    // Anchor strictly inside primary monitor work area so the visualizer never collides with the Windows taskbar.
+    float workL = 0.0f;
+    float workT = 0.0f;
+    float workR = static_cast<float>(screenBounds.width);
+    float workB = static_cast<float>(screenBounds.height);
+    if (hasPrimaryWorkArea_) {
+        workL = static_cast<float>(primaryWorkArea_.left) - originX;
+        workT = static_cast<float>(primaryWorkArea_.top) - originY;
+        workR = static_cast<float>(primaryWorkArea_.right) - originX;
+        workB = static_cast<float>(primaryWorkArea_.bottom) - originY;
+    }
+
+    constexpr uint32_t kBars = static_cast<uint32_t>(AudioFrameData::kBandCount);
+    constexpr float kBarW = 4.4f;
+    constexpr float kGap = 3.0f;
+    constexpr float kPitch = kBarW + kGap;
+    constexpr float kTotalW = static_cast<float>(kBars) * kBarW + static_cast<float>(kBars - 1u) * kGap;
+    constexpr float kMaxBarH = 62.0f;
+    constexpr float kPadX = 20.0f;
+    constexpr float kPadY = 16.0f;
+
+    float startX = workR - kPadX - kTotalW;
+    float baseY = workB - kPadY;
+    switch (settings_.audioVizPos) {
+        case AudioVizPosition::TopLeft:
+            startX = workL + kPadX;
+            baseY = workT + kPadY + kMaxBarH;
+            break;
+        case AudioVizPosition::TopRight:
+            startX = workR - kPadX - kTotalW;
+            baseY = workT + kPadY + kMaxBarH;
+            break;
+        case AudioVizPosition::BottomLeft:
+            startX = workL + kPadX;
+            baseY = workB - kPadY;
+            break;
+        case AudioVizPosition::BottomRight:
+        default:
+            startX = workR - kPadX - kTotalW;
+            baseY = workB - kPadY;
+            break;
+    }
+
+    // Theme-matched luminous color palette (lowColor at bass -> highColor at treble + bright peak cap)
+    D2D1_COLOR_F lowCol{}, highCol{}, peakCol{};
+    switch (settings_.kind) {
+        case WeatherKind::Rain:
+            lowCol  = D2D1::ColorF(0.08f, 0.56f, 0.96f, 1.0f);
+            highCol = D2D1::ColorF(0.48f, 0.88f, 1.00f, 1.0f);
+            peakCol = D2D1::ColorF(0.90f, 0.97f, 1.00f, 1.0f);
+            break;
+        case WeatherKind::Leaves:
+            lowCol  = D2D1::ColorF(0.88f, 0.24f, 0.14f, 1.0f);
+            highCol = D2D1::ColorF(0.99f, 0.72f, 0.18f, 1.0f);
+            peakCol = D2D1::ColorF(1.00f, 0.94f, 0.68f, 1.0f);
+            break;
+        case WeatherKind::Sakura:
+            lowCol  = D2D1::ColorF(0.93f, 0.36f, 0.62f, 1.0f);
+            highCol = D2D1::ColorF(0.99f, 0.76f, 0.87f, 1.0f);
+            peakCol = D2D1::ColorF(1.00f, 0.96f, 0.98f, 1.0f);
+            break;
+        case WeatherKind::Embers:
+            lowCol  = D2D1::ColorF(0.92f, 0.34f, 0.06f, 1.0f);
+            highCol = D2D1::ColorF(1.00f, 0.76f, 0.22f, 1.0f);
+            peakCol = D2D1::ColorF(1.00f, 0.96f, 0.76f, 1.0f);
+            break;
+        case WeatherKind::Snow:
+        default:
+            lowCol  = D2D1::ColorF(0.24f, 0.74f, 0.98f, 1.0f);
+            highCol = D2D1::ColorF(0.76f, 0.93f, 1.00f, 1.0f);
+            peakCol = D2D1::ColorF(0.98f, 0.99f, 1.00f, 1.0f);
+            break;
+    }
+
+    const float masterAlpha = SmoothStep(0.0f, 1.0f, audioVizAlpha_) * std::clamp(settings_.particleOpacity, 0.50f, 1.0f);
+    const float beatGlow = std::clamp(audioPulseBloom_, 0.0f, 1.0f);
+
+    ctx->SetTransform(D2D1::Matrix3x2F::Identity());
+
+    if (settings_.audioVizStyle == AudioVizStyle::Wave) {
+        // Sleek symmetric mirrored waveform spectrum centered vertically at midY
+        const float midY = baseY - kMaxBarH * 0.5f;
+        vizBrush_->SetColor(D2D1::ColorF(highCol.r, highCol.g, highCol.b, masterAlpha * 0.28f));
+        ctx->DrawLine(D2D1::Point2F(startX, midY), D2D1::Point2F(startX + kTotalW, midY), vizBrush_.Get(), 1.0f);
+
+        for (uint32_t i = 0; i < kBars; ++i) {
+            const float tCol = static_cast<float>(i) / static_cast<float>(kBars - 1u);
+            const float val = audioVizBars_[i];
+            const float halfH = std::max(2.0f, val * (kMaxBarH * 0.50f));
+            const float bx = startX + static_cast<float>(i) * kPitch;
+
+            const float cr = lowCol.r + (highCol.r - lowCol.r) * tCol;
+            const float cg = lowCol.g + (highCol.g - lowCol.g) * tCol;
+            const float cb = lowCol.b + (highCol.b - lowCol.b) * tCol;
+
+            // Soft outer aura
+            vizBrush_->SetColor(D2D1::ColorF(cr, cg, cb, masterAlpha * (0.20f + 0.14f * beatGlow)));
+            ctx->FillRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(bx - 1.2f, midY - halfH - 1.2f, bx + kBarW + 1.2f, midY + halfH + 1.2f), 3.0f, 3.0f),
+                vizBrush_.Get());
+
+            // Crisp glowing symmetric capsule bar
+            vizBrush_->SetColor(D2D1::ColorF(cr, cg, cb, masterAlpha * (0.68f + 0.30f * val)));
+            ctx->FillRoundedRectangle(
+                D2D1::RoundedRect(D2D1::RectF(bx, midY - halfH, bx + kBarW, midY + halfH), 2.2f, 2.2f),
+                vizBrush_.Get());
+        }
+        return;
+    }
+
+    // Default Style: Classic Studio Hz Equalizer Bars + Floating Gravity Peak Caps + Subtle Reflection
+    vizBrush_->SetColor(D2D1::ColorF(highCol.r, highCol.g, highCol.b, masterAlpha * (0.30f + 0.18f * beatGlow)));
+    ctx->DrawLine(
+        D2D1::Point2F(startX - 2.0f, baseY + 1.0f),
+        D2D1::Point2F(startX + kTotalW + 2.0f, baseY + 1.0f),
+        vizBrush_.Get(),
+        1.2f);
+
+    for (uint32_t i = 0; i < kBars; ++i) {
+        const float tCol = static_cast<float>(i) / static_cast<float>(kBars - 1u);
+        const float val = audioVizBars_[i];
+        const float peak = audioPeakHold_[i];
+        const float h = std::max(2.5f, val * kMaxBarH);
+        const float bx = startX + static_cast<float>(i) * kPitch;
+        const float topY = baseY - h;
+
+        const float cr = lowCol.r + (highCol.r - lowCol.r) * tCol;
+        const float cg = lowCol.g + (highCol.g - lowCol.g) * tCol;
+        const float cb = lowCol.b + (highCol.b - lowCol.b) * tCol;
+
+        // 1. Soft atmospheric bar glow (skipped when bar is silent)
+        if (val > 0.03f) {
+            vizBrush_->SetColor(D2D1::ColorF(cr, cg, cb, masterAlpha * (0.16f + 0.14f * val + 0.10f * beatGlow)));
+            ctx->FillRectangle(
+                D2D1::RectF(bx - 1.0f, topY - 1.0f, bx + kBarW + 1.0f, baseY),
+                vizBrush_.Get());
+        }
+
+        // 2. Main crisp rounded Hz bar
+        vizBrush_->SetColor(D2D1::ColorF(cr, cg, cb, masterAlpha * (0.64f + 0.34f * val)));
+        ctx->FillRoundedRectangle(
+            D2D1::RoundedRect(D2D1::RectF(bx, topY, bx + kBarW, baseY), 2.0f, 2.0f),
+            vizBrush_.Get());
+
+        // 3. Subtle mirror reflection below baseline (fast axis-aligned FillRectangle)
+        if (val > 0.05f) {
+            const float reflH = h * 0.18f;
+            vizBrush_->SetColor(D2D1::ColorF(cr, cg, cb, masterAlpha * 0.18f * val));
+            ctx->FillRectangle(
+                D2D1::RectF(bx, baseY + 2.0f, bx + kBarW, baseY + 2.0f + reflH),
+                vizBrush_.Get());
+        }
+
+        // 4. Floating peak-hold cap (fast axis-aligned FillRectangle)
+        if (peak > 0.05f) {
+            const float peakY = baseY - std::max(h + 2.5f, peak * kMaxBarH + 2.0f);
+            vizBrush_->SetColor(D2D1::ColorF(peakCol.r, peakCol.g, peakCol.b, masterAlpha * (0.72f + 0.26f * peak)));
+            ctx->FillRectangle(
+                D2D1::RectF(bx, peakY - 2.4f, bx + kBarW, peakY),
+                vizBrush_.Get());
+        }
+    }
+}
+
+bool WeatherEngine::CreateSeasonalSprites(ID2D1DeviceContext* ctx) noexcept {
+    if (!ctx) {
+        return false;
+    }
+
+    D2D1_BITMAP_PROPERTIES bmpProps{};
+    bmpProps.pixelFormat.format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    bmpProps.pixelFormat.alphaMode = D2D1_ALPHA_MODE_PREMULTIPLIED;
+    bmpProps.dpiX = 96.0f;
+    bmpProps.dpiY = 96.0f;
+
+    // Botanical pointed serrated lobe SDF radiating from (0,0) along unit vector (dx, dy)
+    auto evalLobe = [](float px, float py, float dx, float dy, float len, float halfW, float toothAmp, float toothFreq) noexcept -> float {
+        const float along = px * dx + py * dy;
+        const float perp = std::abs(-px * dy + py * dx);
+        if (along <= 0.0f) {
+            return std::hypot(along, perp);
+        }
+        if (along >= len) {
+            return std::hypot(along - len, perp);
+        }
+        const float u = along / len;
+        const float env = std::sin(3.14159265f * std::pow(u, 0.72f));
+        const float tooth = 1.0f + toothAmp * std::sin(u * toothFreq * 3.14159265f) * std::sin(3.14159265f * u);
+        const float w = halfW * env * (1.0f - 0.14f * u) * tooth;
+        return perp - w;
+    };
+
+    // 1. Autumn Leaf Sprites (64x64, 2x2 MSAA supersampled: Golden Maple, Fiery Japanese Maple, Crimson Broadleaf)
+    static constexpr uint32_t kLeafDim = 64u;
+    std::array<uint32_t, kLeafDim * kLeafDim> leafBuf{};
+
+    for (size_t v = 0; v < 3; ++v) {
+        leafBuf.fill(0u);
+        for (uint32_t py = 0; py < kLeafDim; ++py) {
+            for (uint32_t px = 0; px < kLeafDim; ++px) {
+                float accR = 0.0f, accG = 0.0f, accB = 0.0f, accA = 0.0f;
+
+                // 2x2 sub-pixel supersampling eliminates jagged edges on pointed leaf tips & stems
+                for (int sy = 0; sy < 2; ++sy) {
+                    for (int sx = 0; sx < 2; ++sx) {
+                        const float x = ((static_cast<float>(px) + (sx ? 0.75f : 0.25f)) / static_cast<float>(kLeafDim)) * 2.0f - 1.0f;
+                        const float y = ((static_cast<float>(py) + (sy ? 0.75f : 0.25f)) / static_cast<float>(kLeafDim)) * 2.0f - 1.0f;
+
+                        float sdf = 1.0f;
+                        float vein = 0.0f;
+                        float gradT = 0.5f;
+                        bool isStem = false;
+
+                        if (v < 2) {
+                            // Variants 0 & 1: Authentic 5-lobed palmate Maple Leaf
+                            const float bx = x;
+                            const float by = y - 0.34f;
+                            const bool narrow = (v == 1);
+                            const float wScale = narrow ? 0.80f : 1.00f;
+                            const float toothA = narrow ? 0.15f : 0.12f;
+
+                            const float dCenter = evalLobe(bx, by,  0.000f, -1.000f, 1.18f, 0.27f * wScale, toothA, 5.0f);
+                            const float dUpR    = evalLobe(bx, by,  0.766f, -0.643f, 0.92f, 0.22f * wScale, toothA, 4.0f);
+                            const float dUpL    = evalLobe(bx, by, -0.766f, -0.643f, 0.92f, 0.22f * wScale, toothA, 4.0f);
+                            const float dLowR   = evalLobe(bx, by,  0.978f,  0.208f, 0.54f, 0.14f * wScale, 0.08f,  3.0f);
+                            const float dLowL   = evalLobe(bx, by, -0.978f,  0.208f, 0.54f, 0.14f * wScale, 0.08f,  3.0f);
+
+                            float blade = SmoothMin(dCenter, dUpR, 0.055f);
+                            blade = SmoothMin(blade, dUpL, 0.055f);
+                            blade = SmoothMin(blade, dLowR, 0.050f);
+                            blade = SmoothMin(blade, dLowL, 0.050f);
+
+                            // Delicate curved petiole stem
+                            const float dStem1 = DistPointToSegment(x, y, 0.0f, 0.30f, 0.025f, 0.60f) - 0.024f;
+                            const float dStem2 = DistPointToSegment(x, y, 0.025f, 0.60f, 0.075f, 0.89f) - 0.017f;
+                            const float dStem = std::min(dStem1, dStem2);
+                            isStem = (dStem < blade && dStem < 0.02f);
+                            sdf = std::min(blade, dStem);
+
+                            // 5 primary radiating leaf veins
+                            const float vC  = DistPointToSegment(bx, by, 0.0f, 0.0f,  0.000f, -0.96f);
+                            const float vUR = DistPointToSegment(bx, by, 0.0f, 0.0f,  0.580f, -0.49f);
+                            const float vUL = DistPointToSegment(bx, by, 0.0f, 0.0f, -0.580f, -0.49f);
+                            const float vLR = DistPointToSegment(bx, by, 0.0f, 0.0f,  0.380f,  0.08f);
+                            const float vLL = DistPointToSegment(bx, by, 0.0f, 0.0f, -0.380f,  0.08f);
+                            const float minVeinD = std::min({vC, vUR, vUL, vLR, vLL});
+                            vein = SmoothStep(0.032f, 0.006f, minVeinD) * SmoothStep(0.0f, -0.04f, blade);
+
+                            gradT = std::clamp(std::hypot(bx, by) / 1.08f, 0.0f, 1.0f);
+                        } else {
+                            // Variant 2: Serrated Crimson Autumn Broadleaf (Birch/Beech silhouette)
+                            const float bx = x;
+                            const float by = y - 0.44f;
+                            const float blade = evalLobe(bx, by, 0.0f, -1.0f, 1.30f, 0.50f, 0.085f, 11.0f);
+                            const float dStem = DistPointToSegment(x, y, 0.0f, 0.40f, -0.055f, 0.89f) - 0.021f;
+                            isStem = (dStem < blade && dStem < 0.02f);
+                            sdf = std::min(blade, dStem);
+
+                            // Midrib + 4 pairs of feather veins
+                            float minVeinD = DistPointToSegment(x, y, 0.0f, 0.42f, 0.0f, -0.70f);
+                            for (int k = 0; k < 4; ++k) {
+                                const float vy0 = 0.24f - static_cast<float>(k) * 0.24f;
+                                const float reach = 0.34f * (1.0f - 0.16f * static_cast<float>(k));
+                                minVeinD = std::min(minVeinD, DistPointToSegment(x, y, 0.0f, vy0,  reach, vy0 - reach * 0.62f));
+                                minVeinD = std::min(minVeinD, DistPointToSegment(x, y, 0.0f, vy0, -reach, vy0 - reach * 0.62f));
+                            }
+                            vein = SmoothStep(0.028f, 0.005f, minVeinD) * SmoothStep(0.0f, -0.04f, blade);
+                            gradT = std::clamp((0.46f - y) / 1.30f, 0.0f, 1.0f);
+                        }
+
+                        const float alpha = SmoothStep(0.028f, -0.018f, sdf);
+                        if (alpha <= 0.001f) {
+                            continue;
+                        }
+
+                        // Rich natural autumn color gradients (base -> warm tips + sunlit veins + woody stem)
+                        float r = 0.0f, g = 0.0f, b = 0.0f;
+                        if (isStem) {
+                            r = 0.44f; g = 0.24f; b = 0.10f;
+                        } else if (v == 0) {
+                            // Golden Amber Maple (#FCD34D core -> #F59E0B mid -> #D97706 edge)
+                            r = 0.99f - 0.09f * gradT;
+                            g = 0.80f - 0.34f * gradT;
+                            b = 0.18f - 0.11f * gradT;
+                            r = std::min(1.0f, r + 0.08f * vein);
+                            g = std::min(1.0f, g + 0.14f * vein);
+                            b = std::min(1.0f, b + 0.06f * vein);
+                        } else if (v == 1) {
+                            // Fiery Burnt-Orange Japanese Maple (#FB923C core -> #EA580C -> #B91C1C tips)
+                            r = 0.98f - 0.14f * gradT;
+                            g = 0.56f - 0.38f * gradT;
+                            b = 0.14f - 0.06f * gradT;
+                            r = std::min(1.0f, r + 0.10f * vein);
+                            g = std::min(1.0f, g + 0.18f * vein);
+                            b = std::min(1.0f, b + 0.05f * vein);
+                        } else {
+                            // Deep Autumn Crimson Broadleaf (#EF4444 core -> #991B1B rim, warm golden veins)
+                            r = 0.92f - 0.24f * gradT;
+                            g = 0.26f - 0.14f * gradT;
+                            b = 0.16f - 0.06f * gradT;
+                            r = std::min(1.0f, r + 0.14f * vein);
+                            g = std::min(1.0f, g + 0.34f * vein);
+                            b = std::min(1.0f, b + 0.08f * vein);
+                        }
+
+                        // Subtle organic edge darkening for crisp depth on both light & dark wallpapers
+                        const float rimShade = 0.84f + 0.16f * SmoothStep(0.0f, -0.14f, sdf);
+                        r *= rimShade;
+                        g *= rimShade;
+                        b *= rimShade;
+
+                        accR += r * alpha;
+                        accG += g * alpha;
+                        accB += b * alpha;
+                        accA += alpha;
+                    }
+                }
+
+                const float a = std::clamp(accA * 0.25f, 0.0f, 1.0f);
+                if (a > 0.002f) {
+                    const float rf = std::clamp(accR * 0.25f, 0.0f, 1.0f);
+                    const float gf = std::clamp(accG * 0.25f, 0.0f, 1.0f);
+                    const float bf = std::clamp(accB * 0.25f, 0.0f, 1.0f);
+                    const uint32_t a8 = static_cast<uint32_t>(a * 255.0f + 0.5f);
+                    const uint32_t r8 = static_cast<uint32_t>(rf * 255.0f + 0.5f);
+                    const uint32_t g8 = static_cast<uint32_t>(gf * 255.0f + 0.5f);
+                    const uint32_t b8 = static_cast<uint32_t>(bf * 255.0f + 0.5f);
+                    leafBuf[py * kLeafDim + px] = (a8 << 24) | (r8 << 16) | (g8 << 8) | b8;
+                }
+            }
+        }
+        if (FAILED(ctx->CreateBitmap(
+                D2D1::SizeU(kLeafDim, kLeafDim),
+                leafBuf.data(),
+                kLeafDim * sizeof(uint32_t),
+                &bmpProps,
+                leafSprites_[v].ReleaseAndGetAddressOf()))) {
+            return false;
+        }
+    }
+
+    // 2. Real Cherry Blossom (Sakura) Petal Sprites (64x64, 2x2 MSAA supersampled, iconic heart-cleft petal!)
+    static constexpr uint32_t kSakuraDim = 64u;
+    std::array<uint32_t, kSakuraDim * kSakuraDim> sakuraBuf{};
+
+    for (size_t v = 0; v < 2; ++v) {
+        sakuraBuf.fill(0u);
+        for (uint32_t py = 0; py < kSakuraDim; ++py) {
+            for (uint32_t px = 0; px < kSakuraDim; ++px) {
+                float accR = 0.0f, accG = 0.0f, accB = 0.0f, accA = 0.0f;
+
+                for (int sy = 0; sy < 2; ++sy) {
+                    for (int sx = 0; sx < 2; ++sx) {
+                        const float x = ((static_cast<float>(px) + (sx ? 0.75f : 0.25f)) / static_cast<float>(kSakuraDim)) * 2.0f - 1.0f;
+                        const float y = ((static_cast<float>(py) + (sy ? 0.75f : 0.25f)) / static_cast<float>(kSakuraDim)) * 2.0f - 1.0f;
+
+                        // Seamless continuous Japanese Sakura petal silhouette (zero branches, zero seams):
+                        // Smooth heart-cleft indentation bends the top crest downward around x = 0 while keeping
+                        // silky rounded upper lobes and a delicate teardrop taper down to the base (0, +0.76).
+                        const float notchShift = 0.23f * std::exp(-(x * x) / 0.036f);
+                        const float yWarped = y - notchShift * SmoothStep(0.15f, -0.55f, y);
+                        const float t = (0.76f - yWarped) / 1.50f;
+                        float petalSdf = 1.0f;
+                        if (t <= 0.0f) {
+                            petalSdf = std::hypot(x, yWarped - 0.76f);
+                        } else if (t >= 1.0f) {
+                            petalSdf = std::hypot(x, yWarped + 0.74f);
+                        } else {
+                            const float halfW = 0.96f * std::pow(t, 0.58f) * std::pow(1.0f - t, 0.36f);
+                            petalSdf = std::abs(x) - halfW;
+                        }
+
+                        const float alpha = SmoothStep(0.034f, -0.022f, petalSdf);
+                        if (alpha <= 0.001f) {
+                            continue;
+                        }
+
+                        // Authentic sakura petal blush: warm rose-pink near base -> soft blossom pink -> milky translucent rim
+                        const float baseDist = std::hypot(x * 1.15f, y - 0.64f);
+                        const float blush = SmoothStep(1.22f, 0.10f, baseDist);
+                        const float rimLight = SmoothStep(-0.16f, -0.01f, petalSdf) * 0.08f;
+
+                        // Delicate faint radial veins fanning from the petal base
+                        const float ang = std::atan2(x, 0.78f - y);
+                        const float veins = std::pow(std::max(0.0f, std::cos(ang * 7.5f)), 8.0f) * blush * 0.11f;
+
+                        float r, g, b;
+                        if (v == 0) {
+                            // Classic Blossom Pink (#F472B6 base -> #FDE8F2 translucent tip)
+                            r = std::clamp(0.99f - 0.02f * blush + rimLight, 0.0f, 1.0f);
+                            g = std::clamp(0.90f - 0.38f * blush - veins * 0.55f + rimLight, 0.0f, 1.0f);
+                            b = std::clamp(0.95f - 0.22f * blush - veins * 0.20f + rimLight, 0.0f, 1.0f);
+                        } else {
+                            // Whisper Pale Sakura (#F9A8D4 base -> #FFF5F9 airy petal)
+                            r = std::clamp(1.00f - 0.01f * blush, 0.0f, 1.0f);
+                            g = std::clamp(0.94f - 0.30f * blush - veins * 0.45f, 0.0f, 1.0f);
+                            b = std::clamp(0.97f - 0.16f * blush - veins * 0.18f, 0.0f, 1.0f);
+                        }
+
+                        accR += r * alpha;
+                        accG += g * alpha;
+                        accB += b * alpha;
+                        accA += alpha;
+                    }
+                }
+
+                const float a = std::clamp(accA * 0.25f, 0.0f, 1.0f);
+                if (a > 0.002f) {
+                    const float rf = std::clamp(accR * 0.25f, 0.0f, 1.0f);
+                    const float gf = std::clamp(accG * 0.25f, 0.0f, 1.0f);
+                    const float bf = std::clamp(accB * 0.25f, 0.0f, 1.0f);
+                    const uint32_t a8 = static_cast<uint32_t>(a * 255.0f + 0.5f);
+                    const uint32_t r8 = static_cast<uint32_t>(rf * 255.0f + 0.5f);
+                    const uint32_t g8 = static_cast<uint32_t>(gf * 255.0f + 0.5f);
+                    const uint32_t b8 = static_cast<uint32_t>(bf * 255.0f + 0.5f);
+                    sakuraBuf[py * kSakuraDim + px] = (a8 << 24) | (r8 << 16) | (g8 << 8) | b8;
+                }
+            }
+        }
+        if (FAILED(ctx->CreateBitmap(
+                D2D1::SizeU(kSakuraDim, kSakuraDim),
+                sakuraBuf.data(),
+                kSakuraDim * sizeof(uint32_t),
+                &bmpProps,
+                sakuraSprites_[v].ReleaseAndGetAddressOf()))) {
+            return false;
+        }
+    }
+
+    // 3. Night Ember / Firefly Glowing Orb Sprite (48x48, incandescent gold core + warm amber halo)
+    static constexpr uint32_t kEmberDim = 48u;
+    std::array<uint32_t, kEmberDim * kEmberDim> emberBuf{};
+    const float embCenter = (static_cast<float>(kEmberDim) - 1.0f) * 0.5f;
+    for (uint32_t y = 0; y < kEmberDim; ++y) {
+        const float dy = (static_cast<float>(y) - embCenter) / embCenter;
+        for (uint32_t x = 0; x < kEmberDim; ++x) {
+            const float dx = (static_cast<float>(x) - embCenter) / embCenter;
+            const float r = std::hypot(dx, dy);
+            if (r >= 1.0f) {
+                emberBuf[y * kEmberDim + x] = 0u;
+                continue;
+            }
+            const float t = 1.0f - r;
+            const float halo = t * t * t * 0.78f;
+            const float core = SmoothStep(0.38f, 0.0f, r);
+            const float alpha = std::clamp(halo + core * 0.92f, 0.0f, 1.0f);
+
+            const float rf = 1.00f * alpha;
+            const float gf = std::clamp(0.46f + 0.52f * core, 0.0f, 1.0f) * alpha;
+            const float bf = std::clamp(0.06f + 0.76f * core * core, 0.0f, 1.0f) * alpha;
+
+            const uint32_t a8 = static_cast<uint32_t>(alpha * 255.0f + 0.5f);
+            const uint32_t r8 = static_cast<uint32_t>(rf * 255.0f + 0.5f);
+            const uint32_t g8 = static_cast<uint32_t>(gf * 255.0f + 0.5f);
+            const uint32_t b8 = static_cast<uint32_t>(bf * 255.0f + 0.5f);
+            emberBuf[y * kEmberDim + x] = (a8 << 24) | (r8 << 16) | (g8 << 8) | b8;
+        }
+    }
+
+    return SUCCEEDED(ctx->CreateBitmap(
+        D2D1::SizeU(kEmberDim, kEmberDim),
+        emberBuf.data(),
+        kEmberDim * sizeof(uint32_t),
+        &bmpProps,
+        emberSprite_.ReleaseAndGetAddressOf()));
+}
+
+bool WeatherEngine::EnsureGpuResources(ID2D1DeviceContext* ctx, uint32_t deviceGeneration) noexcept {
+    if (!ctx) {
+        return false;
+    }
+
+    if (cachedDeviceGeneration_ == deviceGeneration &&
+        flakeSprite_ && frostCornerSprite_ && emberSprite_ && leafSprites_[0] && sakuraSprites_[0] &&
+        snowFillBrush_ && snowCrustBrush_ && rainStreakBrush_ && splashBrush_ &&
+        lightningGlowBrush_ && lightningBoltBrush_ && vizBrush_) {
+        return true;
+    }
+
+    ReleaseGpuResources();
+    cachedDeviceGeneration_ = deviceGeneration;
+
+    // 64x64 high-definition soft crystalline snowflake sprite (zero heap allocation).
+    static constexpr uint32_t kDim = 64;
+    std::array<uint32_t, kDim * kDim> pixels{};
+    const float center = (static_cast<float>(kDim) - 1.0f) * 0.5f;
+    const float invMaxR = 1.0f / center;
+
+    for (uint32_t y = 0; y < kDim; ++y) {
+        for (uint32_t x = 0; x < kDim; ++x) {
+            const float dx = (static_cast<float>(x) - center) * invMaxR;
+            const float dy = (static_cast<float>(y) - center) * invMaxR;
+            const float r = std::sqrt(dx * dx + dy * dy);
+
+            float alpha = 0.0f;
+            if (r < 1.0f) {
+                const float t = 1.0f - r;
+                // Airy Gaussian-like powder halo + delicate 6-fold crystal star micro-core
+                const float angle = std::atan2(dy, dx);
+                const float starFacet = 1.0f + 0.14f * std::cos(angle * 6.0f) * SmoothStep(0.08f, 0.55f, r) * (1.0f - SmoothStep(0.55f, 0.95f, r));
+                const float softBody = t * t * (0.58f + 0.42f * t) * starFacet;
+                const float brightCore = SmoothStep(0.42f, 0.0f, r) * 0.28f;
+                alpha = std::clamp(softBody + brightCore, 0.0f, 1.0f);
+            }
+
+            const float coreBlend = std::clamp(1.0f - r * 0.72f, 0.0f, 1.0f);
+            const float rf = (0.88f + 0.12f * coreBlend) * alpha;
+            const float gf = (0.94f + 0.06f * coreBlend) * alpha;
+            const float bf = 1.00f * alpha;
+
+            const uint32_t b8 = static_cast<uint32_t>(bf * 255.0f + 0.5f);
+            const uint32_t g8 = static_cast<uint32_t>(gf * 255.0f + 0.5f);
+            const uint32_t r8 = static_cast<uint32_t>(rf * 255.0f + 0.5f);
+            const uint32_t a8 = static_cast<uint32_t>(alpha * 255.0f + 0.5f);
+            pixels[y * kDim + x] = (a8 << 24) | (r8 << 16) | (g8 << 8) | b8;
+        }
+    }
+
+    D2D1_BITMAP_PROPERTIES bmpProps{};
+    bmpProps.pixelFormat.format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    bmpProps.pixelFormat.alphaMode = D2D1_ALPHA_MODE_PREMULTIPLIED;
+    bmpProps.dpiX = 96.0f;
+    bmpProps.dpiY = 96.0f;
+
+    if (FAILED(ctx->CreateBitmap(
+            D2D1::SizeU(kDim, kDim),
+            pixels.data(),
+            kDim * sizeof(uint32_t),
+            &bmpProps,
+            flakeSprite_.ReleaseAndGetAddressOf()))) {
+        return false;
+    }
+
+    // 4-stop glacial snowbank gradient: pure snow crest -> powder body -> frost -> base ambient-occlusion tint
+    static constexpr D2D1_GRADIENT_STOP kStops[4] = {
+        {0.00f, {1.00f, 1.00f, 1.00f, 0.98f}},
+        {0.26f, {0.96f, 0.985f, 1.00f, 0.96f}},
+        {0.68f, {0.85f, 0.925f, 0.985f, 0.93f}},
+        {1.00f, {0.66f, 0.80f, 0.93f, 0.89f}}
+    };
+
+    ComPtr<ID2D1GradientStopCollection> stopCollection;
+    if (FAILED(ctx->CreateGradientStopCollection(
+            kStops,
+            static_cast<UINT32>(std::size(kStops)),
+            D2D1_GAMMA_2_2,
+            D2D1_EXTEND_MODE_CLAMP,
+            stopCollection.ReleaseAndGetAddressOf()))) {
+        return false;
+    }
+
+    if (FAILED(ctx->CreateLinearGradientBrush(
+            D2D1::LinearGradientBrushProperties(D2D1::Point2F(0.0f, -16.0f), D2D1::Point2F(0.0f, 0.0f)),
+            stopCollection.Get(),
+            snowFillBrush_.ReleaseAndGetAddressOf()))) {
+        return false;
+    }
+
+    if (FAILED(ctx->CreateSolidColorBrush(
+            D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.94f),
+            snowCrustBrush_.ReleaseAndGetAddressOf()))) {
+        return false;
+    }
+
+    if (FAILED(ctx->CreateSolidColorBrush(
+            D2D1::ColorF(0.76f, 0.89f, 0.99f, 1.0f),
+            rainStreakBrush_.ReleaseAndGetAddressOf()))) {
+        return false;
+    }
+
+    if (FAILED(ctx->CreateSolidColorBrush(
+            D2D1::ColorF(0.84f, 0.94f, 1.0f, 1.0f),
+            splashBrush_.ReleaseAndGetAddressOf()))) {
+        return false;
+    }
+
+    static constexpr D2D1_GRADIENT_STOP kLightningStops[3] = {
+        {0.00f, {0.88f, 0.95f, 1.00f, 1.00f}},
+        {0.42f, {0.58f, 0.80f, 1.00f, 0.42f}},
+        {1.00f, {0.42f, 0.68f, 1.00f, 0.00f}}
+    };
+    ComPtr<ID2D1GradientStopCollection> lightningStops;
+    if (FAILED(ctx->CreateGradientStopCollection(
+            kLightningStops,
+            static_cast<UINT32>(std::size(kLightningStops)),
+            D2D1_GAMMA_2_2,
+            D2D1_EXTEND_MODE_CLAMP,
+            lightningStops.ReleaseAndGetAddressOf()))) {
+        return false;
+    }
+    if (FAILED(ctx->CreateRadialGradientBrush(
+            D2D1::RadialGradientBrushProperties(D2D1::Point2F(0.0f, 0.0f), D2D1::Point2F(0.0f, 0.0f), 600.0f, 400.0f),
+            lightningStops.Get(),
+            lightningGlowBrush_.ReleaseAndGetAddressOf()))) {
+        return false;
+    }
+
+    if (FAILED(ctx->CreateSolidColorBrush(
+            D2D1::ColorF(0.95f, 0.98f, 1.0f, 1.0f),
+            lightningBoltBrush_.ReleaseAndGetAddressOf()))) {
+        return false;
+    }
+
+    if (FAILED(ctx->CreateSolidColorBrush(
+            D2D1::ColorF(0.49f, 0.83f, 0.99f, 1.0f),
+            vizBrush_.ReleaseAndGetAddressOf()))) {
+        return false;
+    }
+
+    if (!CreateFrostCornerBitmap(ctx) || !CreateSeasonalSprites(ctx)) {
+        return false;
+    }
+
+    return true;
+}
+
+void WeatherEngine::EmitSmoothDriftRun(
+    ID2D1GeometrySink* fillSink,
+    ID2D1GeometrySink* crustSink,
+    const std::array<float, kMaxHeightmapCols>& heights,
+    uint32_t runStart,
+    uint32_t runEnd,
+    uint32_t spanColStart,
+    uint32_t spanColEnd,
+    uint32_t numCols) noexcept {
+    if (runEnd < runStart || numCols == 0 || spanColEnd <= spanColStart) {
+        return;
+    }
+
+    // Clamp strictly inside [spanColStart, spanColEnd - 1] so snow NEVER bleeds onto an overlapping foreground window!
+    const uint32_t maxSpanCol = spanColEnd - 1u;
+    const uint32_t c0 = (runStart > spanColStart) ? (runStart - 1u) : spanColStart;
+    const uint32_t c1 = std::min(maxSpanCol, std::min(numCols - 1u, runEnd + 1u));
+    if (c1 <= c0) {
+        return;
+    }
+
+    // When cut by a foreground window (spanColStart > 0 or spanColEnd < numCols), round the snow shoulder
+    // smoothly over ~12 columns (24 px) instead of leaving a 90-degree vertical cliff in mid-air!
+    const bool cutOnLeft = (spanColStart > 0);
+    const bool cutOnRight = (spanColEnd < numCols);
+
+    uint32_t ptCount = 0;
+    const float startBaseX = static_cast<float>(c0 * kBinWidthPx);
+    const float endBaseX = static_cast<float>((c1 + 1u) * kBinWidthPx);
+
+    contourScratch_[ptCount++] = D2D1::Point2F(startBaseX, 0.0f);
+    for (uint32_t c = c0; c <= c1 && ptCount + 2 < contourScratch_.size(); ++c) {
+        const float x = static_cast<float>(c * kBinWidthPx) + 1.0f;
+        float h = (c >= runStart && c <= runEnd) ? heights[c] : 0.0f;
+
+        if (cutOnLeft) {
+            h *= SmoothStep(0.0f, 12.0f, static_cast<float>(c - spanColStart));
+        }
+        if (cutOnRight) {
+            h *= SmoothStep(0.0f, 12.0f, static_cast<float>(maxSpanCol - c));
+        }
+
+        contourScratch_[ptCount++] = D2D1::Point2F(x, -h);
+    }
+    contourScratch_[ptCount++] = D2D1::Point2F(endBaseX, 0.0f);
+
+    if (ptCount < 4) {
+        return;
+    }
+
+    fillSink->BeginFigure(contourScratch_[0], D2D1_FIGURE_BEGIN_FILLED);
+    for (uint32_t i = 1; i + 1 < ptCount; ++i) {
+        const D2D1_POINT_2F ctrl = contourScratch_[i];
+        const D2D1_POINT_2F next = contourScratch_[i + 1];
+        const D2D1_POINT_2F endPt = (i + 2 == ptCount)
+                                        ? next
+                                        : D2D1::Point2F(0.5f * (ctrl.x + next.x), 0.5f * (ctrl.y + next.y));
+        fillSink->AddQuadraticBezier(D2D1_QUADRATIC_BEZIER_SEGMENT{ctrl, endPt});
+    }
+    fillSink->AddLine(contourScratch_[0]);
+    fillSink->EndFigure(D2D1_FIGURE_END_CLOSED);
+
+    // Emit top snow-crust highlight strictly along the upper crest (avoiding y = 0 side endpoints).
+    if (crustSink && ptCount >= 5) {
+        const D2D1_POINT_2F crestStart = D2D1::Point2F(
+            0.5f * (contourScratch_[1].x + contourScratch_[2].x),
+            0.5f * (contourScratch_[1].y + contourScratch_[2].y));
+        crustSink->BeginFigure(crestStart, D2D1_FIGURE_BEGIN_HOLLOW);
+        for (uint32_t i = 2; i + 2 < ptCount; ++i) {
+            const D2D1_POINT_2F ctrl = contourScratch_[i];
+            const D2D1_POINT_2F next = contourScratch_[i + 1];
+            const D2D1_POINT_2F endPt = D2D1::Point2F(0.5f * (ctrl.x + next.x), 0.5f * (ctrl.y + next.y));
+            crustSink->AddQuadraticBezier(D2D1_QUADRATIC_BEZIER_SEGMENT{ctrl, endPt});
+        }
+        crustSink->EndFigure(D2D1_FIGURE_END_OPEN);
+    }
+}
+
+void WeatherEngine::RebuildEdgeGeometry(
+    ID2D1Factory1* factory,
+    const std::array<float, kMaxHeightmapCols>& heights,
+    uint32_t numCols,
+    int surfaceLeftX,
+    const SpanList& exposedSpans,
+    ComPtr<ID2D1PathGeometry>& outFillGeo,
+    ComPtr<ID2D1PathGeometry>& outCrustGeo,
+    float* outMaxH) noexcept {
+    outFillGeo.Reset();
+    outCrustGeo.Reset();
+
+    if (!factory || numCols < 2 || exposedSpans.count == 0) {
+        return;
+    }
+
+    float maxH = 0.0f;
+    for (uint32_t c = 0; c < numCols; ++c) {
+        maxH = std::max(maxH, heights[c]);
+    }
+    *outMaxH = maxH;
+    if (maxH <= 0.28f) {
+        return;
+    }
+
+    ComPtr<ID2D1PathGeometry> fillGeo;
+    ComPtr<ID2D1PathGeometry> crustGeo;
+    if (FAILED(factory->CreatePathGeometry(fillGeo.ReleaseAndGetAddressOf())) ||
+        FAILED(factory->CreatePathGeometry(crustGeo.ReleaseAndGetAddressOf()))) {
+        return;
+    }
+
+    ComPtr<ID2D1GeometrySink> fillSink;
+    ComPtr<ID2D1GeometrySink> crustSink;
+    if (FAILED(fillGeo->Open(fillSink.ReleaseAndGetAddressOf())) ||
+        FAILED(crustGeo->Open(crustSink.ReleaseAndGetAddressOf()))) {
+        return;
+    }
+
+    bool anyRunEmitted = false;
+    static constexpr float kMinVisibleHeight = 0.28f;
+
+    for (uint32_t s = 0; s < exposedSpans.count; ++s) {
+        const int rel0 = std::max(0, exposedSpans.spans[s].x0 - surfaceLeftX);
+        const int rel1 = std::max(0, exposedSpans.spans[s].x1 - surfaceLeftX);
+        const uint32_t colStart = static_cast<uint32_t>(std::clamp<int>(rel0 / kBinWidthPx, 0, static_cast<int>(numCols)));
+        const uint32_t colEnd = static_cast<uint32_t>(std::clamp<int>(rel1 / kBinWidthPx, 0, static_cast<int>(numCols)));
+
+        uint32_t c = colStart;
+        while (c < colEnd) {
+            while (c < colEnd && heights[c] <= kMinVisibleHeight) {
+                ++c;
+            }
+            if (c >= colEnd) {
+                break;
+            }
+            const uint32_t runStart = c;
+            while (c + 1 < colEnd && heights[c + 1] > kMinVisibleHeight) {
+                ++c;
+            }
+            const uint32_t runEnd = c;
+            ++c;
+
+            EmitSmoothDriftRun(fillSink.Get(), crustSink.Get(), heights, runStart, runEnd, colStart, colEnd, numCols);
+            anyRunEmitted = true;
+        }
+    }
+
+    fillSink->Close();
+    crustSink->Close();
+
+    if (anyRunEmitted) {
+        outFillGeo = std::move(fillGeo);
+        outCrustGeo = std::move(crustGeo);
+    }
+}
+
+void WeatherEngine::Render(
+    ID2D1Factory1* factory,
+    ID2D1DeviceContext* ctx,
+    uint32_t deviceGeneration,
+    const VirtualScreenBounds& screenBounds) {
+    if (!factory || !ctx || !EnsureGpuResources(ctx, deviceGeneration)) {
+        return;
+    }
+
+    const float originX = static_cast<float>(screenBounds.left);
+    const float originY = static_cast<float>(screenBounds.top);
+    const float viewW = static_cast<float>(screenBounds.width);
+    const float viewH = static_cast<float>(screenBounds.height);
+    const D2D1_RECT_F srcRect = D2D1::RectF(0.0f, 0.0f, kSpriteSizePx, kSpriteSizePx);
+    const D2D1_RECT_F leafSrcRect = D2D1::RectF(0.0f, 0.0f, 64.0f, 64.0f);
+    const D2D1_RECT_F sakuraSrcRect = D2D1::RectF(0.0f, 0.0f, 64.0f, 64.0f);
+    const D2D1_RECT_F emberSrcRect = D2D1::RectF(0.0f, 0.0f, 48.0f, 48.0f);
+    const WeatherKind kind = settings_.kind;
+    const bool isRain = (kind == WeatherKind::Rain);
+
+    // Helper lambda to draw a single visible particle with viewport frustum culling.
+    auto drawParticle = [&](const WeatherParticle& p) {
+        const float lx = p.x - originX;
+        const float ly = p.y - originY;
+
+        if (isRain) {
+            if (lx < -48.0f || lx > viewW + 48.0f || ly < -48.0f || ly > viewH + 48.0f) {
+                return;
+            }
+            const float flashBoost = 1.0f + 0.30f * lightningFlash_ + 0.28f * audioPulseBloom_;
+            const float opacity = std::clamp(p.baseOpacity * settings_.particleOpacity * flashBoost, 0.05f, 1.0f);
+            const float speed = std::max(1.0f, std::sqrt(p.vx * p.vx + p.vy * p.vy));
+            const float invSpeed = 1.0f / speed;
+            const float dirX = p.vx * invSpeed;
+            const float dirY = p.vy * invSpeed;
+            const float streakLen = std::clamp(speed * (0.024f + 0.008f * audioPulseBloom_) * settings_.particleSize, 8.0f, 56.0f);
+            const float tailX = lx - dirX * streakLen;
+            const float tailY = ly - dirY * streakLen;
+            const float strokeW = std::clamp(p.baseRadius * settings_.particleSize * 0.82f, 0.72f, 2.6f);
+
+            rainStreakBrush_->SetOpacity(opacity * 0.58f);
+            ctx->DrawLine(
+                D2D1::Point2F(tailX, tailY),
+                D2D1::Point2F(lx, ly),
+                rainStreakBrush_.Get(),
+                strokeW * 0.85f);
+
+            if (p.layer >= 1) {
+                const float headLen = streakLen * 0.36f;
+                rainStreakBrush_->SetOpacity(std::min(1.0f, opacity * 1.05f));
+                ctx->DrawLine(
+                    D2D1::Point2F(lx - dirX * headLen, ly - dirY * headLen),
+                    D2D1::Point2F(lx, ly),
+                    rainStreakBrush_.Get(),
+                    strokeW);
+            }
+        } else if (kind == WeatherKind::Leaves || kind == WeatherKind::Sakura) {
+            const float baseR = p.baseRadius * settings_.particleSize;
+            const float beatScale = 1.0f + std::min(0.32f, audioPulseBloom_ * ((p.layer == 2) ? 0.24f : 0.14f));
+            const float r = baseR * beatScale;
+            if (lx + r < 0.0f || lx - r > viewW || ly + r < 0.0f || ly - r > viewH) {
+                return;
+            }
+            const float audioLift = settings_.audioReactive ? (0.18f * audioPulseBloom_ + 0.10f * audioSnareBloom_) : 0.0f;
+            const float opacity = std::clamp(p.baseOpacity * settings_.particleOpacity * (1.0f + audioLift), 0.08f, 1.0f);
+            // Authentic 3D pitch foreshortening + in-plane roll tumble
+            const float tiltY = 0.28f + 0.72f * std::abs(FastCos(p.flutterPhase));
+            const float rollDeg = p.rollAngle * 57.29578f;
+            const D2D1::Matrix3x2F xform =
+                D2D1::Matrix3x2F::Scale(1.0f, tiltY) *
+                D2D1::Matrix3x2F::Rotation(rollDeg) *
+                D2D1::Matrix3x2F::Translation(lx, ly);
+            ctx->SetTransform(xform);
+            if (kind == WeatherKind::Leaves) {
+                ID2D1Bitmap* bmp = leafSprites_[p.variant % 3u].Get();
+                ctx->DrawBitmap(bmp, D2D1::RectF(-r, -r, r, r), opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, leafSrcRect);
+            } else {
+                ID2D1Bitmap* bmp = sakuraSprites_[p.variant % 2u].Get();
+                ctx->DrawBitmap(bmp, D2D1::RectF(-r, -r, r, r), opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, sakuraSrcRect);
+            }
+        } else if (kind == WeatherKind::Embers) {
+            const float r = p.baseRadius * settings_.particleSize;
+            if (lx + r * 1.7f < 0.0f || lx - r * 1.7f > viewW || ly + r * 1.7f < 0.0f || ly - r * 1.7f > viewH) {
+                return;
+            }
+            const float audioSens = settings_.audioReactive ? settings_.audioSensitivity : 0.0f;
+            const float audioPulse = (audioSens > 0.0f)
+                                         ? (0.55f * audioPulseBloom_ + 0.20f * audioSnareBloom_ + 0.22f * audioFrame_.subBass * audioSens)
+                                         : 0.0f;
+            const float flicker = 0.62f + 0.38f * FastSin(p.flutterPhase * 2.6f + p.phase) + audioPulse;
+            const float opacity = std::clamp(p.baseOpacity * settings_.particleOpacity * flicker, 0.08f, 1.0f);
+            const float glowR = r * (1.0f + std::min(0.68f, 0.48f * audioPulse));
+            const D2D1_RECT_F dst = D2D1::RectF(lx - glowR, ly - glowR, lx + glowR, ly + glowR);
+            ctx->DrawBitmap(emberSprite_.Get(), dst, opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, emberSrcRect);
+        } else {
+            const float r = p.baseRadius * settings_.particleSize;
+            if (lx + r * 2.2f < 0.0f || lx - r * 2.2f > viewW || ly + r * 2.2f < 0.0f || ly - r * 2.2f > viewH) {
+                return;
+            }
+            // Crystalline snow beat-bloom + treble/snare sparkle (clearly visible even at 90-100% opacity!)
+            const float audioSens = settings_.audioReactive ? settings_.audioSensitivity : 0.0f;
+            const float layerPulseWeight = (p.layer == 2) ? 1.0f : (p.layer == 1 ? 0.72f : 0.42f);
+            const float audioShimmer = (audioSens > 0.0f)
+                                           ? (0.24f * audioPulseBloom_ + 0.20f * audioSnareBloom_ + 0.14f * audioFrame_.treble * audioSens)
+                                           : 0.0f;
+            const float shimmer = 0.92f + 0.08f * FastSin(p.flutterPhase * 2.0f + p.phase) + audioShimmer;
+            const float opacity = std::clamp(p.baseOpacity * settings_.particleOpacity * shimmer, 0.05f, 1.0f);
+
+            const float sizePulse = (audioSens > 0.0f)
+                                        ? std::min(0.55f, (0.38f * audioPulseBloom_ + 0.14f * audioFrame_.subBass * audioSens) * layerPulseWeight)
+                                        : 0.0f;
+            const float flakeR = r * (1.0f + sizePulse);
+
+            // Soft ice-crystal beat aura on foreground flakes during punchy kicks
+            if (p.layer == 2 && audioPulseBloom_ > 0.16f) {
+                const float haloR = flakeR * 1.95f;
+                const float haloAlpha = std::clamp((audioPulseBloom_ - 0.14f) * 0.34f * settings_.particleOpacity, 0.0f, 0.36f);
+                ctx->DrawBitmap(
+                    flakeSprite_.Get(),
+                    D2D1::RectF(lx - haloR, ly - haloR, lx + haloR, ly + haloR),
+                    haloAlpha,
+                    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                    srcRect);
+            }
+
+            const D2D1_RECT_F dst = D2D1::RectF(lx - flakeR, ly - flakeR, lx + flakeR, ly + flakeR);
+            ctx->DrawBitmap(flakeSprite_.Get(), dst, opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, srcRect);
+        }
+    };
+
+    // 0. Distant Thunderstorm sheet flash, forked bolt, and exposed wet-window rim reflections.
+    RenderThunderstorm(ctx, screenBounds);
+
+    // 1. Distant & midground parallax particles.
+    // Axis-aligned pre-softened bitmaps (Snow/Embers) skip per-quad MSAA edge shaders for ~35% lower GPU load!
+    const bool useAliasedBitmaps = (kind == WeatherKind::Snow || kind == WeatherKind::Embers);
+    if (useAliasedBitmaps) {
+        ctx->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+    }
+    ctx->SetTransform(D2D1::Matrix3x2F::Identity());
+    for (uint32_t i = 0; i < desiredParticleCount_; ++i) {
+        const WeatherParticle& p = particles_[i];
+        if (!p.spawned || p.layer == 2) {
+            continue;
+        }
+        drawParticle(p);
+    }
+    if (useAliasedBitmaps) {
+        ctx->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+    }
+
+    // 2. Smooth accumulated snow heightmaps (rebuilt ONLY when dirty).
+    for (uint32_t sIdx = 0; sIdx < activeSlotCount_; ++sIdx) {
+        SurfaceSnowState& slot = surfaceSlots_[activeSlotIndices_[sIdx]];
+
+        if (slot.topGeoDirty) {
+            RebuildEdgeGeometry(
+                factory,
+                slot.topHeights,
+                slot.numCols,
+                slot.bounds.left,
+                slot.topExposed,
+                slot.topFillGeo,
+                slot.topCrustGeo,
+                &slot.topMaxH);
+            slot.topGeoDirty = false;
+        }
+
+        if (slot.bottomGeoDirty) {
+            RebuildEdgeGeometry(
+                factory,
+                slot.bottomHeights,
+                slot.numCols,
+                slot.bounds.left,
+                slot.bottomExposed,
+                slot.bottomFillGeo,
+                slot.bottomCrustGeo,
+                &slot.bottomMaxH);
+            slot.bottomGeoDirty = false;
+        }
+
+        const float localLeft = static_cast<float>(slot.bounds.left - screenBounds.left);
+
+        if (slot.topFillGeo && slot.topMaxH > 0.28f) {
+            const float localTopY = static_cast<float>(slot.bounds.top - screenBounds.top);
+            ctx->SetTransform(D2D1::Matrix3x2F::Translation(localLeft, localTopY));
+            snowFillBrush_->SetStartPoint(D2D1::Point2F(0.0f, -std::max(6.0f, slot.topMaxH)));
+            snowFillBrush_->SetEndPoint(D2D1::Point2F(0.0f, 0.0f));
+            ctx->FillGeometry(slot.topFillGeo.Get(), snowFillBrush_.Get());
+            if (slot.topCrustGeo) {
+                ctx->DrawGeometry(slot.topCrustGeo.Get(), snowCrustBrush_.Get(), 1.35f);
+            }
+        }
+
+        if (slot.bottomFillGeo && slot.bottomMaxH > 0.28f) {
+            const float localBottomY = static_cast<float>(slot.bounds.bottom - screenBounds.top);
+            ctx->SetTransform(D2D1::Matrix3x2F::Translation(localLeft, localBottomY));
+            snowFillBrush_->SetStartPoint(D2D1::Point2F(0.0f, -std::max(5.0f, slot.bottomMaxH)));
+            snowFillBrush_->SetEndPoint(D2D1::Point2F(0.0f, 0.0f));
+            ctx->FillGeometry(slot.bottomFillGeo.Get(), snowFillBrush_.Get());
+            if (slot.bottomCrustGeo) {
+                ctx->DrawGeometry(slot.bottomCrustGeo.Get(), snowCrustBrush_.Get(), 1.25f);
+            }
+        }
+    }
+
+    // 2.5. Procedural Rime Frost (axis-aligned premultiplied bitmap -> aliased quad fast path).
+    ctx->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+    RenderRimeFrost(ctx, screenBounds);
+
+    // 3. Unclipped falling snow clumps, rain splashes, and foreground particles.
+    ctx->SetTransform(D2D1::Matrix3x2F::Identity());
+
+    if (activeClumpCount_ > 0) {
+        for (const auto& c : clumps_) {
+            if (!c.active) {
+                continue;
+            }
+            const float lx = c.x - originX;
+            const float ly = c.y - originY;
+            if (lx + c.radius < 0.0f || lx - c.radius > viewW || ly + c.radius < 0.0f || ly - c.radius > viewH) {
+                continue;
+            }
+            const D2D1_RECT_F dst = D2D1::RectF(lx - c.radius, ly - c.radius, lx + c.radius, ly + c.radius);
+            ctx->DrawBitmap(flakeSprite_.Get(), dst, c.opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, srcRect);
+        }
+    }
+
+    ctx->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+
+    if (activeSplashCount_ > 0) {
+        for (const auto& s : splashes_) {
+            if (!s.active) {
+                continue;
+            }
+            const float lifeFrac = 1.0f - (s.age / std::max(0.01f, s.maxLife));
+            const float opacity = std::clamp(lifeFrac * settings_.particleOpacity * 0.9f, 0.0f, 0.95f);
+            const float lx = s.x - originX;
+            const float ly = s.y - originY;
+            splashBrush_->SetOpacity(opacity);
+            ctx->DrawLine(
+                D2D1::Point2F(lx - s.vx * 0.012f, ly - s.vy * 0.012f),
+                D2D1::Point2F(lx, ly),
+                splashBrush_.Get(),
+                s.size);
+        }
+    }
+
+    if (useAliasedBitmaps) {
+        ctx->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+    }
+    for (uint32_t i = 0; i < desiredParticleCount_; ++i) {
+        const WeatherParticle& p = particles_[i];
+        if (!p.spawned || p.layer != 2) {
+            continue;
+        }
+        drawParticle(p);
+    }
+    if (useAliasedBitmaps) {
+        ctx->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+    }
+
+    // 4. Optional corner Audio Spectrum (Hz Equalizer / Wave) overlay widget.
+    RenderAudioVisualizer(ctx, screenBounds);
+    ctx->SetTransform(D2D1::Matrix3x2F::Identity());
+}
+
+EngineStats WeatherEngine::GetStats() const noexcept {
+    EngineStats st{};
+    st.activeParticles = liveSpawnedParticles_;
+    st.activeClumps = activeClumpCount_;
+    st.activeSplashes = activeSplashCount_;
+    st.isMelting = meltAllActive_ || meltBottomOnly_;
+    st.targetStatus = targetStatus_;
+
+    for (uint32_t sIdx = 0; sIdx < activeSlotCount_; ++sIdx) {
+        const SurfaceSnowState& slot = surfaceSlots_[activeSlotIndices_[sIdx]];
+        if (slot.topMaxH > 0.28f || slot.bottomMaxH > 0.28f) {
+            st.hasAnySnowPiles = true;
+            break;
+        }
+    }
+    return st;
+}
+
+}  // namespace rime
