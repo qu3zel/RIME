@@ -18,14 +18,18 @@ bool HttpGetUtf8(
     char* outBuf,
     size_t outBufSize,
     SRWLOCK* sessionLock,
-    void** activeSessionSlot) noexcept {
+    void** activeSessionSlot,
+    HANDLE stopEvent) noexcept {
     if (!outBuf || outBufSize < 2) {
         return false;
     }
     outBuf[0] = '\0';
+    if (stopEvent && WaitForSingleObject(stopEvent, 0) == WAIT_OBJECT_0) {
+        return false;
+    }
 
     HINTERNET hSession = WinHttpOpen(
-        L"RimeDesktopWeather/1.0",
+        L"RimeDesktopWeather/1.1",
         WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
         WINHTTP_NO_PROXY_NAME,
         WINHTTP_NO_PROXY_BYPASS,
@@ -36,6 +40,11 @@ bool HttpGetUtf8(
 
     if (sessionLock && activeSessionSlot) {
         AcquireSRWLockExclusive(sessionLock);
+        if (stopEvent && WaitForSingleObject(stopEvent, 0) == WAIT_OBJECT_0) {
+            ReleaseSRWLockExclusive(sessionLock);
+            WinHttpCloseHandle(hSession);
+            return false;
+        }
         *activeSessionSlot = hSession;
         ReleaseSRWLockExclusive(sessionLock);
     }
@@ -206,27 +215,62 @@ void LiveWeatherClient::SetEnabled(bool enabled, const wchar_t* optionalCity) no
         wcsncpy_s(newCity, optionalCity, _TRUNCATE);
     }
 
-    const bool cityChanged = (std::wcscmp(newCity, configuredCity_) != 0);
-    if (enabled == enabled_ && (!enabled || !cityChanged)) {
+    if (!enabled) {
+        if (enabled_) {
+            Shutdown();
+        }
+        AcquireSRWLockExclusive(&lock_);
+        wcsncpy_s(configuredCity_, newCity, _TRUNCATE);
+        ReleaseSRWLockExclusive(&lock_);
+        return;
+    }
+
+    // If the worker is already running and the user cycled cities in the UI,
+    // update the city atomically and wake the worker with ZERO UI thread blocking!
+    if (enabled_ && threadHandle_ && wakeupEvent_) {
+        HINTERNET abortSession = nullptr;
+        bool changed = false;
+        AcquireSRWLockExclusive(&lock_);
+        if (std::wcscmp(newCity, configuredCity_) != 0) {
+            wcsncpy_s(configuredCity_, newCity, _TRUNCATE);
+            ++cityGeneration_;
+            hasPendingUpdate_ = false;
+            wcsncpy_s(statusText_, L"Live: Syncing weather...", _TRUNCATE);
+            abortSession = static_cast<HINTERNET>(activeHttpSession_);
+            activeHttpSession_ = nullptr;
+            changed = true;
+        }
+        ReleaseSRWLockExclusive(&lock_);
+
+        if (changed) {
+            if (abortSession) {
+                WinHttpCloseHandle(abortSession);
+            }
+            SetEvent(wakeupEvent_.Get());
+        }
         return;
     }
 
     Shutdown();
+    AcquireSRWLockExclusive(&lock_);
     wcsncpy_s(configuredCity_, newCity, _TRUNCATE);
+    ++cityGeneration_;
+    wcsncpy_s(statusText_, L"Live: Syncing weather...", _TRUNCATE);
+    ReleaseSRWLockExclusive(&lock_);
 
-    if (!enabled) {
-        return;
-    }
-
-    SetStatusText(L"Live: Syncing weather...");
     stopEvent_.Reset(CreateEventW(nullptr, TRUE, FALSE, nullptr));
-    if (!stopEvent_) {
+    wakeupEvent_.Reset(CreateEventW(nullptr, FALSE, FALSE, nullptr));
+    if (!stopEvent_ || !wakeupEvent_) {
+        stopEvent_.Reset();
+        wakeupEvent_.Reset();
+        SetStatusText(L"");
         return;
     }
 
     HANDLE hThread = CreateThread(nullptr, 0, &LiveWeatherClient::ThreadProc, this, 0, nullptr);
     if (!hThread) {
         stopEvent_.Reset();
+        wakeupEvent_.Reset();
         SetStatusText(L"");
         return;
     }
@@ -255,6 +299,7 @@ void LiveWeatherClient::Shutdown() noexcept {
         threadHandle_.Reset();
     }
     stopEvent_.Reset();
+    wakeupEvent_.Reset();
     enabled_ = false;
 
     AcquireSRWLockExclusive(&lock_);
@@ -308,13 +353,18 @@ bool LiveWeatherClient::FetchAndBuildSnapshot(LiveWeatherSnapshot& outSnap) noex
 
     bool haveCoords = false;
 
+    wchar_t cityQuery[64]{};
+    AcquireSRWLockShared(&lock_);
+    wcsncpy_s(cityQuery, configuredCity_, _TRUNCATE);
+    ReleaseSRWLockShared(&lock_);
+
     // 1. Optional custom city geocoding via Open-Meteo Geocoding API
-    if (configuredCity_[0] != L'\0') {
+    if (cityQuery[0] != L'\0') {
         wchar_t encodedCity[192]{};
-        UrlEncodeAsciiQuery(configuredCity_, encodedCity, std::size(encodedCity));
+        UrlEncodeAsciiQuery(cityQuery, encodedCity, std::size(encodedCity));
         wchar_t geoPath[320]{};
         swprintf_s(geoPath, L"/v1/search?name=%s&count=1&format=json", encodedCity);
-        if (HttpGetUtf8(L"geocoding-api.open-meteo.com", geoPath, buf, sizeof(buf), &lock_, &activeHttpSession_)) {
+        if (HttpGetUtf8(L"geocoding-api.open-meteo.com", geoPath, buf, sizeof(buf), &lock_, &activeHttpSession_, stopEvent_.Get())) {
             if (ExtractJsonDouble(buf, "latitude", &lat) && ExtractJsonDouble(buf, "longitude", &lon)) {
                 ExtractJsonString(buf, "name", cityUtf8, sizeof(cityUtf8));
                 haveCoords = true;
@@ -324,7 +374,7 @@ bool LiveWeatherClient::FetchAndBuildSnapshot(LiveWeatherSnapshot& outSnap) noex
 
     // 2. Automatic IP geolocation fallback (HTTPS, no API key)
     if (!haveCoords) {
-        if (HttpGetUtf8(L"get.geojs.io", L"/v1/ip/geo.json", buf, sizeof(buf), &lock_, &activeHttpSession_)) {
+        if (HttpGetUtf8(L"get.geojs.io", L"/v1/ip/geo.json", buf, sizeof(buf), &lock_, &activeHttpSession_, stopEvent_.Get())) {
             if (ExtractJsonDouble(buf, "latitude", &lat) && ExtractJsonDouble(buf, "longitude", &lon)) {
                 ExtractJsonString(buf, "city", cityUtf8, sizeof(cityUtf8));
                 haveCoords = true;
@@ -348,7 +398,7 @@ bool LiveWeatherClient::FetchAndBuildSnapshot(LiveWeatherSnapshot& outSnap) noex
         lat,
         lon);
 
-    if (!HttpGetUtf8(L"api.open-meteo.com", wxPath, buf, sizeof(buf), &lock_, &activeHttpSession_)) {
+    if (!HttpGetUtf8(L"api.open-meteo.com", wxPath, buf, sizeof(buf), &lock_, &activeHttpSession_, stopEvent_.Get())) {
         return false;
     }
 
@@ -455,22 +505,41 @@ bool LiveWeatherClient::FetchAndBuildSnapshot(LiveWeatherSnapshot& outSnap) noex
 }
 
 void LiveWeatherClient::WorkerLoop() noexcept {
+    HANDLE waitHandles[2] = {stopEvent_.Get(), wakeupEvent_.Get()};
     while (stopEvent_ && WaitForSingleObject(stopEvent_.Get(), 0) != WAIT_OBJECT_0) {
+        AcquireSRWLockShared(&lock_);
+        const uint32_t startGen = cityGeneration_;
+        ReleaseSRWLockShared(&lock_);
+
         LiveWeatherSnapshot snap{};
         DWORD waitMs = 15u * 60u * 1000u;  // 15-minute refresh on success
 
-        if (FetchAndBuildSnapshot(snap)) {
-            AcquireSRWLockExclusive(&lock_);
-            latestSnap_ = snap;
-            hasPendingUpdate_ = true;
-            wcsncpy_s(statusText_, snap.statusText, _TRUNCATE);
-            ReleaseSRWLockExclusive(&lock_);
-        } else {
-            SetStatusText(L"Live: Offline (retrying)");
-            waitMs = 60u * 1000u;  // Retry after 60 seconds if offline
+        const bool ok = FetchAndBuildSnapshot(snap);
+
+        bool cityChangedMidFlight = false;
+        AcquireSRWLockExclusive(&lock_);
+        cityChangedMidFlight = (cityGeneration_ != startGen);
+        if (!cityChangedMidFlight) {
+            if (ok) {
+                latestSnap_ = snap;
+                hasPendingUpdate_ = true;
+                wcsncpy_s(statusText_, snap.statusText, _TRUNCATE);
+            } else {
+                wcsncpy_s(statusText_, L"Live: Offline (retrying)", _TRUNCATE);
+                waitMs = 60u * 1000u;  // Retry after 60 seconds if offline
+            }
+        }
+        ReleaseSRWLockExclusive(&lock_);
+
+        if (cityChangedMidFlight) {
+            continue;
         }
 
-        if (!stopEvent_ || WaitForSingleObject(stopEvent_.Get(), waitMs) == WAIT_OBJECT_0) {
+        if (!stopEvent_ || !wakeupEvent_) {
+            break;
+        }
+        const DWORD waitRes = WaitForMultipleObjects(2, waitHandles, FALSE, waitMs);
+        if (waitRes == WAIT_OBJECT_0) {
             break;
         }
     }

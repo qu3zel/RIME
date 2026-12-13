@@ -11,6 +11,7 @@ public:
     static constexpr size_t kMaxSurfaces = kMaxTrackedWindows + kMaxMonitors;
     static constexpr size_t kMaxDiffs = 64;
     static constexpr size_t kMaxSelectableWindows = 36;
+    static constexpr size_t kMaxShellOccluders = 16;
 
     WindowTracker() noexcept = default;
     ~WindowTracker() noexcept;
@@ -54,6 +55,22 @@ public:
         return v;
     }
 
+    uint32_t GetMonitorCount() const noexcept { return monitorCount_; }
+    bool GetMonitorBoundsByIndex(int32_t monitorIndex, RECT* outMonRect, RECT* outWorkRect) const noexcept;
+    void QueryForegroundExeName(wchar_t* outExe, size_t outCount) const noexcept;
+
+    // Refreshes currently visible shell popups/flyouts (System Tray overflow, Quick Settings,
+    // Calendar, Start, Search, Context Menus, and Rime's Settings Flyout) for pixel-perfect
+    // Direct2D occlusion and Z-order layering. Returns true if occluders changed.
+    bool RefreshShellOccluders(const VirtualScreenBounds& screenBounds) noexcept;
+    const RECT* GetShellOccluders() const noexcept { return shellOccluders_.data(); }
+    uint32_t GetShellOccluderCount() const noexcept { return shellOccluderCount_; }
+    const RECT* GetTaskbarRects() const noexcept { return taskbarRects_.data(); }
+    uint32_t GetTaskbarRectCount() const noexcept { return taskbarRectCount_; }
+
+    // Returns the topmost visible external shell flyout that must stay ABOVE the weather overlay.
+    HWND QueryShellFlyout() const noexcept { return topShellFlyoutHwnd_; }
+
 private:
     struct RawWindowEntry {
         HWND hwnd = nullptr;
@@ -66,6 +83,7 @@ private:
         RECT monitorRect{0, 0, 0, 0};
         RECT workRect{0, 0, 0, 0};
         int floorY = 0;
+        bool isPrimary = false;
     };
 
     static void CALLBACK StaticWinEventProc(
@@ -78,6 +96,7 @@ private:
         DWORD dwmsEventTime) noexcept;
 
     static BOOL CALLBACK StaticEnumWindowsProc(HWND hwnd, LPARAM lParam) noexcept;
+    static BOOL CALLBACK StaticEnumShellOccludersProc(HWND hwnd, LPARAM lParam) noexcept;
     static BOOL CALLBACK StaticEnumSelectableProc(HWND hwnd, LPARAM lParam) noexcept;
     static BOOL CALLBACK StaticEnumMonitorsProc(
         HMONITOR hMonitor,
@@ -88,6 +107,8 @@ private:
     void OnWinEvent(DWORD event, HWND hwnd, LONG idObject, LONG idChild) noexcept;
     bool IsOwnWindow(HWND hwnd) const noexcept;
     bool IsTrackableWindow(HWND hwnd, RECT* outBounds, bool* outMaximized) const noexcept;
+    bool IsShellPopupOccluder(HWND hwnd, RECT* outBounds, bool* outIsExternalFlyout) const noexcept;
+    bool IsNearlyFullMonitor(const RECT& r) const noexcept;
     void QueryMonitors() noexcept;
     bool IsPointInAnyMonitor(int x, int y) const noexcept;
     int FindFloorYForWindow(const RECT& winBounds) const noexcept;
@@ -130,6 +151,16 @@ private:
 
     std::array<SelectableWindowEntry, kMaxSelectableWindows> selectableWindows_{};
     uint32_t selectableCount_ = 0;
+
+    std::array<RECT, kMaxShellOccluders> shellOccluders_{};
+    uint32_t shellOccluderCount_ = 0;
+    std::array<RECT, kMaxShellOccluders> pendingShellOccluders_{};
+    uint32_t pendingShellOccluderCount_ = 0;
+    HWND topShellFlyoutHwnd_ = nullptr;
+    HWND pendingTopShellFlyoutHwnd_ = nullptr;
+
+    std::array<RECT, kMaxMonitors> taskbarRects_{};
+    uint32_t taskbarRectCount_ = 0;
 };
 
 }  // namespace rime

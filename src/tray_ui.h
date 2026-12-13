@@ -5,10 +5,11 @@
 #include <d2d1_1.h>
 #include <dwrite.h>
 #include <shellapi.h>
+#include <array>
 
 namespace rime {
 
-// Host callbacks invoked by TrayUI on live slider/toggle/menu interactions.
+// Host callbacks invoked by TrayUI on live slider/toggle/menu/hotkey interactions.
 class ITrayUIHost {
 public:
     virtual ~ITrayUIHost() = default;
@@ -20,8 +21,25 @@ public:
     virtual bool IsBatteryEcoPaused() const noexcept { return false; }
     virtual const wchar_t* GetLiveWeatherStatus() const noexcept { return L""; }
 
+    virtual uint32_t GetMonitorCount() const noexcept { return 1; }
+    virtual uint32_t GetNativeRefreshHz() const noexcept { return 60; }
+    virtual uint32_t GetWindowsAccentRgb() const noexcept { return 0x7DD3FCu; }
+    virtual void GetLiveAudioMeter(float* outEnergy, float* outBeat, bool* outSignal) const noexcept {
+        if (outEnergy) *outEnergy = 0.0f;
+        if (outBeat) *outBeat = 0.0f;
+        if (outSignal) *outSignal = false;
+    }
+    virtual const wchar_t* GetLastExternalAppExe() const noexcept { return L""; }
+    virtual AppRuleAction GetActiveAppRuleAction() const noexcept { return AppRuleAction::None; }
+
     virtual void OnSettingsChanged(const AppSettings& updated, bool immediateSave) noexcept = 0;
     virtual void OnMeltSnowRequested() noexcept = 0;
+    virtual void OnNextPresetRequested() noexcept {}
+    virtual void OnSaveUserPreset(int slotIndex) noexcept { (void)slotIndex; }
+    virtual void OnAddAppRule(const wchar_t* exeName, AppRuleAction action) noexcept { (void)exeName; (void)action; }
+    virtual void OnClearAppRules() noexcept {}
+    virtual void OnTypingKeyActivity() noexcept {}
+    virtual void OnFlyoutBoundsChanged() noexcept {}
     virtual void OnFlyoutClosed() noexcept {}
     virtual void OnExitRequested() noexcept = 0;
 
@@ -31,8 +49,8 @@ public:
 
 class TrayUI {
 public:
-    static constexpr float kFlyoutWidthDip = 352.0f;
-    static constexpr float kFlyoutHeightDip = 726.0f;
+    static constexpr float kFlyoutWidthDip = 388.0f;
+    static constexpr float kFlyoutHeightDip = 668.0f;
 
     TrayUI() noexcept = default;
     ~TrayUI() noexcept;
@@ -45,14 +63,34 @@ public:
 
     HWND GetTrayHwnd() const noexcept { return trayHwnd_; }
     HWND GetFlyoutHwnd() const noexcept { return flyoutHwnd_; }
+    bool IsTrayInstalled() const noexcept { return trayInstalled_; }
+    bool EnsureTrayIconInstalled() noexcept { return trayInstalled_ ? true : InstallTrayIcon(); }
     bool IsFlyoutVisible() const noexcept { return flyoutVisible_; }
+    bool IsFlyoutAnimating() const noexcept { return flyoutVisible_ || closingAnim_; }
+
+    // Synchronizes global Win32 hotkeys (Ctrl+Alt+P/M/N) and privacy-safe Raw Input typing pulse.
+    void UpdateGlobalHotkeys(bool enabled) noexcept;
+    void UpdateTypingRawInput(bool enabled) noexcept;
 
     void ShowFlyout() noexcept;
     void HideFlyout() noexcept;
     void ToggleFlyout() noexcept;
     void RequestFlyoutRedraw() noexcept;
+    void UpdateTrayTooltip() noexcept;
+
+    // Steps all UI spring transitions, open/close fade-slide, and live Hero Header atmosphere
+    // at the user's exact Native monitor refresh rate (60/120/144/165/240/360 Hz).
+    // Returns true if the flyout needs immediate redraw on this refresh tick.
+    bool StepAnimation(float dt) noexcept;
 
 private:
+    enum class FlyoutTab : uint8_t {
+        Weather = 0,
+        Effects = 1,
+        Scene = 2,
+        System = 3
+    };
+
     enum class SliderId : int {
         None = -1,
         Density = 0,
@@ -67,6 +105,16 @@ private:
         Count = 9
     };
 
+    struct HeaderParticle {
+        float x = 0.0f;
+        float y = 0.0f;
+        float vx = 0.0f;
+        float vy = 0.0f;
+        float size = 1.5f;
+        float phase = 0.0f;
+        float alpha = 0.5f;
+    };
+
     static HICON CreateCrispWeatherTrayIcon() noexcept;
 
     bool CreateTrayWindow() noexcept;
@@ -78,7 +126,12 @@ private:
     bool EnsureFlyoutRenderResources() noexcept;
     void ReleaseFlyoutRenderResources() noexcept;
     void PositionFlyoutNearTray() noexcept;
+    void FinalizeClose() noexcept;
+    void SyncAnimationTargetsImmediate() noexcept;
+    void InitHeaderParticles() noexcept;
     void RenderFlyout() noexcept;
+    void RenderFlyoutTo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) noexcept;
+    void DrawWeatherHeroIcon(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br, float cx, float cy, WeatherKind kind, bool lightning, D2D1_COLOR_F col) noexcept;
 
     // Mouse / keyboard interaction helpers (in DIP space)
     D2D1_POINT_2F ClientPxToDip(int pxX, int pxY) const noexcept;
@@ -109,13 +162,20 @@ private:
     HICON trayIcon_ = nullptr;
     HICON appLargeIcon_ = nullptr;
     bool trayInstalled_ = false;
+    bool hotkeysRegistered_ = false;
+    bool rawTypingRegistered_ = false;
+    bool hasSystemBackdrop_ = false;
 
     // Flyout state
+    FlyoutTab activeTab_ = FlyoutTab::Weather;
     bool flyoutVisible_ = false;
+    bool closingAnim_ = false;
     bool pinned_ = false;
     bool trackingMouseLeave_ = false;
     bool startWithWindowsCached_ = false;
     float dpiScale_ = 1.0f;
+    int flyoutRestX_ = 0;
+    int flyoutRestY_ = 0;
 
     D2D1_POINT_2F hoverDip_{-100.0f, -100.0f};
     int hoveredControlId_ = -1;
@@ -125,16 +185,43 @@ private:
     int dropdownScrollOffset_ = 0;
     wchar_t selectedWindowLabel_[152]{};
 
-    // DirectWrite (device-independent, tiny footprint) & lazy Flyout D2D render resources
+    // Native-Hz Spring & Easing Animation State (zero heap allocations)
+    float animClock_ = 0.0f;
+    float openAnim_ = 0.0f;           // 0 -> 1 cubic/spring fade + subtle rise
+    float tabIndicatorPos_ = 0.0f;    // Continuous [0..3] liquid sliding tab pill
+    float tabSlideOffset_ = 0.0f;     // Horizontal slide offset on tab switch
+    float tabFadeAlpha_ = 1.0f;       // Crossfade alpha on tab switch
+    float accentR_ = 0.49f;
+    float accentG_ = 0.83f;
+    float accentB_ = 0.99f;
+    float moodTopR_ = 0.12f;
+    float moodTopG_ = 0.17f;
+    float moodTopB_ = 0.25f;
+    std::array<float, 18> toggleAnim_{};
+    std::array<float, 9> sliderVisual_{};
+    std::array<float, 9> sliderHoverAnim_{};
+    std::array<HeaderParticle, 24> headerParticles_{};
+    float audioUiLevel_ = 0.0f;
+    float audioUiBeat_ = 0.0f;
+    bool audioUiSignal_ = false;
+    bool animInitialized_ = false;
+
+    // DirectWrite (Segoe UI Variable on Win11, graceful fallback to Segoe UI on Win10)
     ComPtr<IDWriteFactory> dwriteFactory_;
-    ComPtr<IDWriteTextFormat> fmtTitle_;
+    ComPtr<IDWriteTextFormat> fmtHero_;
+    ComPtr<IDWriteTextFormat> fmtSection_;
     ComPtr<IDWriteTextFormat> fmtBody_;
+    ComPtr<IDWriteTextFormat> fmtBodyMed_;
     ComPtr<IDWriteTextFormat> fmtCenter_;
     ComPtr<IDWriteTextFormat> fmtRight_;
-    ComPtr<IDWriteTextFormat> fmtSmall_;
+    ComPtr<IDWriteTextFormat> fmtCaption_;
 
     ComPtr<ID2D1HwndRenderTarget> renderTarget_;
     ComPtr<ID2D1SolidColorBrush> brush_;
+    ComPtr<ID2D1LinearGradientBrush> heroGradBrush_;
+    float heroGradR_ = -1.0f;
+    float heroGradG_ = -1.0f;
+    float heroGradB_ = -1.0f;
 };
 
 }  // namespace rime

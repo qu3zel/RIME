@@ -10,8 +10,8 @@ namespace rime {
 
 namespace {
 constexpr uintptr_t kDesktopFloorBaseId = 0xF0000001u;
-constexpr int kTopSnowOcclusionBandPx = 34;
-constexpr int kBottomSnowOcclusionBandPx = 22;
+constexpr int kTopSnowOcclusionBandPx = 14;
+constexpr int kBottomSnowOcclusionBandPx = 12;
 
 bool EqualsLiteral(const wchar_t* a, const wchar_t* b) noexcept {
     return std::wcscmp(a, b) == 0;
@@ -24,12 +24,28 @@ bool IsDesktopShellOrTrayClass(const wchar_t* className) noexcept {
            EqualsLiteral(className, L"Shell_SecondaryTrayWnd");
 }
 
+bool IsShellPopupClass(const wchar_t* className) noexcept {
+    return EqualsLiteral(className, L"NotifyIconOverflowWindow") ||
+           EqualsLiteral(className, L"TopLevelWindowForOverflowXamlIsland") ||
+           EqualsLiteral(className, L"ControlCenterWindow") ||
+           EqualsLiteral(className, L"XamlExplorerHostIslandWindow") ||
+           EqualsLiteral(className, L"Xaml_WindowedPopupClass") ||
+           EqualsLiteral(className, L"TaskListThumbnailWnd") ||
+           EqualsLiteral(className, L"Shell_InputSwitchTopLevelWindow") ||
+           EqualsLiteral(className, L"#32768");
+}
+
 bool IsIgnoredWindowClass(const wchar_t* className) noexcept {
     return IsDesktopShellOrTrayClass(className) ||
-           EqualsLiteral(className, L"NotifyIconOverflowWindow") ||
-           EqualsLiteral(className, L"TopLevelWindowForOverflowXamlIsland") ||
-           EqualsLiteral(className, L"XamlExplorerHostIslandWindow") ||
-           EqualsLiteral(className, L"#32768") ||
+           IsShellPopupClass(className) ||
+           EqualsLiteral(className, L"Windows.UI.Core.CoreWindow") ||
+           EqualsLiteral(className, L"ApplicationFrameInputSinkWindow") ||
+           EqualsLiteral(className, L"ForegroundStaging") ||
+           EqualsLiteral(className, L"MultitaskingViewFrame") ||
+           EqualsLiteral(className, L"EdgeUiInputTopWndClass") ||
+           EqualsLiteral(className, L"EdgeUiInputWndClass") ||
+           EqualsLiteral(className, L"Shell_InputSwitchDismissOverlay") ||
+           EqualsLiteral(className, L"DummyDWMListenerWindow") ||
            EqualsLiteral(className, L"SysShadow") ||
            EqualsLiteral(className, L"tooltips_class32") ||
            EqualsLiteral(className, L"IME") ||
@@ -249,9 +265,17 @@ bool WindowTracker::IsTrackableWindow(HWND hwnd, RECT* outBounds, bool* outMaxim
         return false;
     }
 
-    // Ignore click-through transparent overlays.
+    // Ignore click-through transparent overlays and invisible 0-alpha layered helper windows.
     if ((exStyle & (WS_EX_LAYERED | WS_EX_TRANSPARENT)) == (WS_EX_LAYERED | WS_EX_TRANSPARENT)) {
         return false;
+    }
+    if ((exStyle & WS_EX_LAYERED) != 0) {
+        BYTE alpha = 255;
+        DWORD lwaFlags = 0;
+        if (GetLayeredWindowAttributes(hwnd, nullptr, &alpha, &lwaFlags) &&
+            (lwaFlags & LWA_ALPHA) != 0 && alpha < 8u) {
+            return false;
+        }
     }
 
     if ((exStyle & WS_EX_TOOLWINDOW) != 0 && (exStyle & WS_EX_APPWINDOW) == 0) {
@@ -296,16 +320,153 @@ bool WindowTracker::IsTrackableWindow(HWND hwnd, RECT* outBounds, bool* outMaxim
     return true;
 }
 
+bool WindowTracker::IsNearlyFullMonitor(const RECT& r) const noexcept {
+    const int rw = r.right - r.left;
+    const int rh = r.bottom - r.top;
+    if (rw <= 0 || rh <= 0) {
+        return false;
+    }
+    const int midX = (r.left + r.right) / 2;
+    const int midY = (r.top + r.bottom) / 2;
+    for (uint32_t m = 0; m < monitorCount_; ++m) {
+        const RECT& mr = monitors_[m].monitorRect;
+        if (midX >= mr.left && midX < mr.right && midY >= mr.top && midY < mr.bottom) {
+            const int mw = mr.right - mr.left;
+            const int mh = mr.bottom - mr.top;
+            return (mw > 0 && mh > 0 && rw >= (mw * 92) / 100 && rh >= (mh * 92) / 100);
+        }
+    }
+    return false;
+}
+
+bool WindowTracker::IsShellPopupOccluder(HWND hwnd, RECT* outBounds, bool* outIsExternalFlyout) const noexcept {
+    if (!hwnd || hwnd == overlayHwnd_ || hwnd == trayHwnd_) {
+        return false;
+    }
+    if (!IsWindowVisible(hwnd) || IsIconic(hwnd)) {
+        return false;
+    }
+
+    // Include Rime's own Settings Flyout when open so snow & audio visualizer never obscure our settings UI.
+    if (settingsHwnd_ != nullptr && hwnd == settingsHwnd_) {
+        RECT r{};
+        if (GetDwmFrameBounds(hwnd, &r) && (r.right - r.left) > 32 && (r.bottom - r.top) > 32) {
+            if (outBounds) *outBounds = r;
+            if (outIsExternalFlyout) *outIsExternalFlyout = false;
+            return true;
+        }
+        return false;
+    }
+
+    DWORD cloaked = 0;
+    if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked != 0) {
+        return false;
+    }
+
+    const LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+    if ((style & WS_CHILD) != 0) {
+        return false;
+    }
+
+    const LONG_PTR exStyle = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    if ((exStyle & (WS_EX_LAYERED | WS_EX_TRANSPARENT)) == (WS_EX_LAYERED | WS_EX_TRANSPARENT)) {
+        return false;
+    }
+    if ((exStyle & WS_EX_LAYERED) != 0) {
+        BYTE alpha = 255;
+        DWORD lwaFlags = 0;
+        if (GetLayeredWindowAttributes(hwnd, nullptr, &alpha, &lwaFlags) &&
+            (lwaFlags & LWA_ALPHA) != 0 && alpha < 16u) {
+            return false;
+        }
+    }
+
+    wchar_t className[64]{};
+    if (GetClassNameW(hwnd, className, static_cast<int>(std::size(className))) <= 0) {
+        return false;
+    }
+
+    bool matched = IsShellPopupClass(className);
+    if (!matched && EqualsLiteral(className, L"Windows.UI.Core.CoreWindow")) {
+        wchar_t exe[64]{};
+        QueryProcessExeBaseName(hwnd, exe, std::size(exe));
+        matched = (_wcsicmp(exe, L"ShellExperienceHost.exe") == 0 ||
+                   _wcsicmp(exe, L"ShellHost.exe") == 0 ||
+                   _wcsicmp(exe, L"StartMenuExperienceHost.exe") == 0 ||
+                   _wcsicmp(exe, L"SearchHost.exe") == 0 ||
+                   _wcsicmp(exe, L"SearchApp.exe") == 0 ||
+                   _wcsicmp(exe, L"Widgets.exe") == 0 ||
+                   _wcsicmp(exe, L"TextInputHost.exe") == 0);
+    }
+    if (!matched) {
+        return false;
+    }
+
+    RECT r{};
+    if (!GetDwmFrameBounds(hwnd, &r)) {
+        return false;
+    }
+    const int w = r.right - r.left;
+    const int h = r.bottom - r.top;
+    if (w < 16 || h < 16) {
+        return false;
+    }
+
+    if (cachedScreenBounds_.width > 0 && cachedScreenBounds_.height > 0) {
+        if (r.right <= cachedScreenBounds_.left || r.left >= cachedScreenBounds_.Right() ||
+            r.bottom <= cachedScreenBounds_.top || r.top >= cachedScreenBounds_.Bottom()) {
+            return false;
+        }
+    }
+
+    // Guard against full-monitor transparent shell input-host windows that would blank out the whole screen.
+    if (IsNearlyFullMonitor(r)) {
+        return false;
+    }
+
+    if (outBounds) *outBounds = r;
+    if (outIsExternalFlyout) *outIsExternalFlyout = true;
+    return true;
+}
+
 BOOL CALLBACK WindowTracker::StaticEnumWindowsProc(HWND hwnd, LPARAM lParam) noexcept {
     auto* self = reinterpret_cast<WindowTracker*>(lParam);
+
+    RECT shellBounds{};
+    bool isExternalFlyout = false;
+    if (self->pendingShellOccluderCount_ < kMaxShellOccluders &&
+        self->IsShellPopupOccluder(hwnd, &shellBounds, &isExternalFlyout)) {
+        self->pendingShellOccluders_[self->pendingShellOccluderCount_++] = shellBounds;
+        if (isExternalFlyout && self->pendingTopShellFlyoutHwnd_ == nullptr) {
+            self->pendingTopShellFlyoutHwnd_ = hwnd;
+        }
+        return TRUE;
+    }
+
     if (self->currWindowCount_ >= kMaxTrackedWindows) {
-        return FALSE;
+        return TRUE;
     }
 
     RECT bounds{};
     bool isMaximized = false;
     if (self->IsTrackableWindow(hwnd, &bounds, &isMaximized)) {
         self->currWindows_[self->currWindowCount_++] = {hwnd, bounds, isMaximized};
+    }
+    return TRUE;
+}
+
+BOOL CALLBACK WindowTracker::StaticEnumShellOccludersProc(HWND hwnd, LPARAM lParam) noexcept {
+    auto* self = reinterpret_cast<WindowTracker*>(lParam);
+    if (self->pendingShellOccluderCount_ >= kMaxShellOccluders) {
+        return FALSE;
+    }
+    RECT shellBounds{};
+    bool isExternalFlyout = false;
+    if (self->IsShellPopupOccluder(hwnd, &shellBounds, &isExternalFlyout)) {
+        self->pendingShellOccluders_[self->pendingShellOccluderCount_++] = shellBounds;
+        if (isExternalFlyout && self->pendingTopShellFlyoutHwnd_ == nullptr) {
+            self->pendingTopShellFlyoutHwnd_ = hwnd;
+        }
     }
     return TRUE;
 }
@@ -457,9 +618,77 @@ BOOL CALLBACK WindowTracker::StaticEnumMonitorsProc(
         info.monitorRect = mi.rcMonitor;
         info.workRect = mi.rcWork;
         info.floorY = mi.rcWork.bottom;
+        info.isPrimary = (mi.dwFlags & MONITORINFOF_PRIMARY) != 0;
         self->monitors_[self->monitorCount_++] = info;
     }
     return TRUE;
+}
+
+bool WindowTracker::GetMonitorBoundsByIndex(int32_t monitorIndex, RECT* outMonRect, RECT* outWorkRect) const noexcept {
+    if (monitorIndex < 0 || monitorCount_ == 0 || !outMonRect || !outWorkRect) {
+        return false;
+    }
+    if (monitorIndex == 0) {
+        for (uint32_t m = 0; m < monitorCount_; ++m) {
+            if (monitors_[m].isPrimary) {
+                *outMonRect = monitors_[m].monitorRect;
+                *outWorkRect = monitors_[m].workRect;
+                return true;
+            }
+        }
+        *outMonRect = monitors_[0].monitorRect;
+        *outWorkRect = monitors_[0].workRect;
+        return true;
+    }
+    const uint32_t idx = std::min<uint32_t>(static_cast<uint32_t>(monitorIndex - 1), monitorCount_ - 1u);
+    *outMonRect = monitors_[idx].monitorRect;
+    *outWorkRect = monitors_[idx].workRect;
+    return true;
+}
+
+bool WindowTracker::RefreshShellOccluders(const VirtualScreenBounds& screenBounds) noexcept {
+    cachedScreenBounds_ = screenBounds;
+    pendingShellOccluderCount_ = 0;
+    pendingTopShellFlyoutHwnd_ = nullptr;
+    EnumWindows(&WindowTracker::StaticEnumShellOccludersProc, reinterpret_cast<LPARAM>(this));
+
+    bool changed = (pendingShellOccluderCount_ != shellOccluderCount_) ||
+                   (pendingTopShellFlyoutHwnd_ != topShellFlyoutHwnd_);
+    if (!changed) {
+        for (uint32_t i = 0; i < pendingShellOccluderCount_; ++i) {
+            if (pendingShellOccluders_[i].left != shellOccluders_[i].left ||
+                pendingShellOccluders_[i].top != shellOccluders_[i].top ||
+                pendingShellOccluders_[i].right != shellOccluders_[i].right ||
+                pendingShellOccluders_[i].bottom != shellOccluders_[i].bottom) {
+                changed = true;
+                break;
+            }
+        }
+    }
+    if (changed) {
+        shellOccluders_ = pendingShellOccluders_;
+        shellOccluderCount_ = pendingShellOccluderCount_;
+        topShellFlyoutHwnd_ = pendingTopShellFlyoutHwnd_;
+    }
+    return changed;
+}
+
+void WindowTracker::QueryForegroundExeName(wchar_t* outExe, size_t outCount) const noexcept {
+    if (!outExe || outCount == 0) {
+        return;
+    }
+    outExe[0] = L'\0';
+    const HWND fg = GetForegroundWindow();
+    if (!fg || IsOwnWindow(fg)) {
+        return;
+    }
+    wchar_t className[64]{};
+    if (GetClassNameW(fg, className, static_cast<int>(std::size(className))) > 0) {
+        if (IsDesktopShellOrTrayClass(className) || IsIgnoredWindowClass(className)) {
+            return;
+        }
+    }
+    QueryProcessExeBaseName(fg, outExe, outCount);
 }
 
 void WindowTracker::QueryMonitors() noexcept {
@@ -488,6 +717,7 @@ void WindowTracker::QueryMonitors() noexcept {
         monitors_[monitorCount_++] = fallback;
     }
 
+    taskbarRectCount_ = 0;
     const wchar_t* trayClasses[] = {L"Shell_TrayWnd", L"Shell_SecondaryTrayWnd"};
     for (const wchar_t* trayClass : trayClasses) {
         HWND trayHwnd = nullptr;
@@ -499,15 +729,37 @@ void WindowTracker::QueryMonitors() noexcept {
             if (!GetDwmFrameBounds(trayHwnd, &trayRect)) {
                 continue;
             }
+            const int trayW = trayRect.right - trayRect.left;
+            const int trayH = trayRect.bottom - trayRect.top;
             const int trayMidX = (trayRect.left + trayRect.right) / 2;
+            const int trayMidY = (trayRect.top + trayRect.bottom) / 2;
             for (uint32_t m = 0; m < monitorCount_; ++m) {
                 auto& mon = monitors_[m];
+                const int monWidth = mon.monitorRect.right - mon.monitorRect.left;
                 const int monHeight = mon.monitorRect.bottom - mon.monitorRect.top;
-                if (trayMidX >= mon.monitorRect.left && trayMidX < mon.monitorRect.right) {
+                if (trayMidX >= mon.monitorRect.left && trayMidX < mon.monitorRect.right &&
+                    trayMidY >= mon.monitorRect.top && trayMidY < mon.monitorRect.bottom) {
                     if (trayRect.top >= mon.monitorRect.top + (monHeight * 2) / 3 &&
                         trayRect.bottom >= mon.monitorRect.bottom - 4 &&
                         trayRect.top < mon.monitorRect.bottom) {
                         mon.floorY = std::min<int>(mon.floorY, trayRect.top);
+                    }
+                    // Record visible non-auto-hidden taskbar strip (inset 1px on the inner edge so snow &
+                    // diorama sitting right ON TOP of the taskbar stay 100% visible, while nothing falls through it!).
+                    if (trayW >= 24 && trayH >= 16 && taskbarRectCount_ < kMaxMonitors) {
+                        RECT clipR = trayRect;
+                        if (trayRect.top >= mon.monitorRect.top + (monHeight * 2) / 3) {
+                            clipR.top = std::min<LONG>(clipR.bottom, clipR.top + 1);
+                        } else if (trayRect.bottom <= mon.monitorRect.top + (monHeight / 3)) {
+                            clipR.bottom = std::max<LONG>(clipR.top, clipR.bottom - 1);
+                        } else if (trayRect.left <= mon.monitorRect.left + (monWidth / 3)) {
+                            clipR.right = std::max<LONG>(clipR.left, clipR.right - 1);
+                        } else {
+                            clipR.left = std::min<LONG>(clipR.right, clipR.left + 1);
+                        }
+                        if (clipR.right > clipR.left && clipR.bottom > clipR.top) {
+                            taskbarRects_[taskbarRectCount_++] = clipR;
+                        }
                     }
                 }
             }
@@ -543,7 +795,12 @@ void WindowTracker::RebuildSnapshot(const VirtualScreenBounds& screenBounds) noe
     prevWindowCount_ = currWindowCount_;
 
     currWindowCount_ = 0;
+    pendingShellOccluderCount_ = 0;
+    pendingTopShellFlyoutHwnd_ = nullptr;
     EnumWindows(&WindowTracker::StaticEnumWindowsProc, reinterpret_cast<LPARAM>(this));
+    shellOccluders_ = pendingShellOccluders_;
+    shellOccluderCount_ = pendingShellOccluderCount_;
+    topShellFlyoutHwnd_ = pendingTopShellFlyoutHwnd_;
 
     ComputeDiffs();
 
@@ -570,8 +827,10 @@ void WindowTracker::RebuildSnapshot(const VirtualScreenBounds& screenBounds) noe
                 surf.topExposed.ResetSingle(clampedLeft, clampedRight);
                 for (uint32_t j = 0; j < i; ++j) {
                     const RECT& occ = currWindows_[j].bounds;
+                    // Only occlude background top snow when a foreground window's solid body actually
+                    // covers the top edge (occ.top < entry.top) and reaches into the snowband (occ.bottom > entry.top - 14).
                     if (occ.bottom > entry.bounds.top - kTopSnowOcclusionBandPx &&
-                        occ.top <= entry.bounds.top + 4) {
+                        occ.top < entry.bounds.top) {
                         surf.topExposed.Subtract(occ.left, occ.right);
                     }
                 }
@@ -585,7 +844,7 @@ void WindowTracker::RebuildSnapshot(const VirtualScreenBounds& screenBounds) noe
                 for (uint32_t j = 0; j < i; ++j) {
                     const RECT& occ = currWindows_[j].bounds;
                     if (occ.bottom > entry.bounds.bottom - kBottomSnowOcclusionBandPx &&
-                        occ.top <= entry.bounds.bottom + 2) {
+                        occ.top < entry.bounds.bottom) {
                         surf.bottomExposed.Subtract(occ.left, occ.right);
                     }
                 }

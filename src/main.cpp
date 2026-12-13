@@ -7,7 +7,9 @@
 #include "weather_engine.h"
 #include "window_tracker.h"
 
+#include <dwmapi.h>
 #include <algorithm>
+#include <cwchar>
 #include <memory>
 
 namespace rime {
@@ -15,6 +17,67 @@ namespace rime {
 namespace {
 constexpr wchar_t kMutexNameGlobal[] = L"Global\\RimeDesktopWeatherMutex";
 constexpr wchar_t kMutexNameLocal[] = L"Local\\RimeDesktopWeatherMutex";
+
+bool MatchCsvExeName(const wchar_t* csv, const wchar_t* targetExe) noexcept {
+    if (!csv || csv[0] == L'\0' || !targetExe || targetExe[0] == L'\0') {
+        return false;
+    }
+    const wchar_t* p = csv;
+    while (*p != L'\0') {
+        while (*p == L' ' || *p == L'\t' || *p == L',' || *p == L';') {
+            ++p;
+        }
+        if (*p == L'\0') {
+            break;
+        }
+        const wchar_t* start = p;
+        while (*p != L'\0' && *p != L',' && *p != L';') {
+            ++p;
+        }
+        const wchar_t* end = p;
+        while (end > start && (*(end - 1) == L' ' || *(end - 1) == L'\t')) {
+            --end;
+        }
+        const size_t len = static_cast<size_t>(end - start);
+        if (len > 0 && len < 64) {
+            wchar_t token[64]{};
+            std::wmemcpy(token, start, len);
+            token[len] = L'\0';
+            if (_wcsicmp(token, targetExe) == 0) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+void AppendCsvExeName(wchar_t* csv, size_t cap, const wchar_t* exeName) noexcept {
+    if (!csv || cap < 8 || !exeName || exeName[0] == L'\0') {
+        return;
+    }
+    if (MatchCsvExeName(csv, exeName)) {
+        return;
+    }
+    const size_t curLen = std::wcslen(csv);
+    const size_t addLen = std::wcslen(exeName);
+    const size_t sepLen = (curLen > 0) ? 1u : 0u;
+    if (curLen + sepLen + addLen + 1u >= cap) {
+        return;
+    }
+    if (curLen > 0) {
+        wcscat_s(csv, cap, L",");
+    }
+    wcscat_s(csv, cap, exeName);
+}
+
+uint32_t QueryWindowsAccentColorRgb() noexcept {
+    DWORD argb = 0;
+    BOOL opaque = FALSE;
+    if (SUCCEEDED(DwmGetColorizationColor(&argb, &opaque)) && (argb & 0x00FFFFFFu) != 0u) {
+        return static_cast<uint32_t>(argb & 0x00FFFFFFu);
+    }
+    return 0x7DD3FCu;
+}
 }  // namespace
 
 class RimeApplication final : public ITrayUIHost {
@@ -49,6 +112,9 @@ public:
         overlay_.SetFramePacing(settings_.fpsCap);
         overlay_.SetExcludeFromCapture(settings_.hideInCapture);
 
+        windowsAccentRgb_ = QueryWindowsAccentColorRgb();
+        engine_.SetWindowsAccentRgb(windowsAccentRgb_);
+
         if (!trayUi_.Initialize(hInstance_, overlay_.GetD2DFactory(), this)) {
             Shutdown();
             return false;
@@ -60,14 +126,8 @@ public:
         }
         tracker_.SetSettingsHwnd(trayUi_.GetFlyoutHwnd());
 
-        engine_.ApplySettings(settings_);
+        ApplyEffectiveEngineSettings();
         engine_.Initialize(overlay_.GetBounds());
-        RECT primaryWork{};
-        if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &primaryWork, 0)) {
-            engine_.SetPrimaryWorkArea(primaryWork);
-        }
-        audioReactor_.SetEnabled(settings_.audioReactive);
-        liveWeather_.SetEnabled(settings_.liveWeather, settings_.weatherCity);
 
         LARGE_INTEGER now{};
         QueryPerformanceCounter(&now);
@@ -79,8 +139,22 @@ public:
                 tracker_.GetDiffs(),
                 tracker_.GetDiffCount(),
                 1.0f / 60.0f);
+            engine_.SyncShellAndTaskbarOccluders(
+                tracker_.GetShellOccluders(),
+                tracker_.GetShellOccluderCount(),
+                tracker_.GetTaskbarRects(),
+                tracker_.GetTaskbarRectCount());
             tracker_.ClearDiffs();
         }
+        SyncMonitorClipAndWorkArea();
+        UpdateForegroundAppRule();
+
+        audioReactor_.SetEnabled(settings_.audioReactive);
+        liveWeather_.SetEnabled(settings_.liveWeather, settings_.weatherCity);
+        trayUi_.UpdateGlobalHotkeys(settings_.globalHotkeys);
+        trayUi_.UpdateTypingRawInput(settings_.typingBreeze);
+        trayUi_.UpdateTrayTooltip();
+        lastAutoCycleQpc_ = now.QuadPart;
 
         return true;
     }
@@ -89,8 +163,6 @@ public:
         MSG msg{};
 
         while (running_) {
-            // Bound per-iteration message draining so high-rate mouse movement over the Settings Flyout
-            // can never starve scheduled 60 FPS overlay simulation & rendering!
             int msgBudget = 64;
             while (msgBudget-- > 0 && PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
                 if (msg.message == WM_QUIT) {
@@ -111,6 +183,27 @@ public:
             // Flush debounced rime.ini writes (500 ms after last slider adjustment).
             config_.FlushIfDue(now.QuadPart, qpcFreq_);
 
+            // Retry tray icon install every 2s if Windows was booting or screen was locked on launch.
+            if (!trayUi_.IsTrayInstalled() &&
+                qpcFreq_ > 0 && (now.QuadPart - lastTrayRetryQpc_) >= (qpcFreq_ * 2)) {
+                lastTrayRetryQpc_ = now.QuadPart;
+                if (trayUi_.EnsureTrayIconInstalled()) {
+                    trayUi_.UpdateTrayTooltip();
+                }
+            }
+
+            // Refresh Windows Accent color every 5 seconds when WindowsAccent theme is active.
+            if (settings_.themePalette == ThemePalette::WindowsAccent &&
+                qpcFreq_ > 0 && (now.QuadPart - lastAccentPollQpc_) >= (qpcFreq_ * 5)) {
+                lastAccentPollQpc_ = now.QuadPart;
+                const uint32_t fresh = QueryWindowsAccentColorRgb();
+                if (fresh != windowsAccentRgb_) {
+                    windowsAccentRgb_ = fresh;
+                    engine_.SetWindowsAccentRgb(windowsAccentRgb_);
+                    trayUi_.RequestFlyoutRedraw();
+                }
+            }
+
             // Evaluate Fullscreen Auto-Pause when enabled and not manually paused.
             const bool prevAutoPaused = fullscreenAutoPaused_;
             if (settings_.autoPauseFullscreen && !settings_.manualPaused) {
@@ -119,6 +212,51 @@ public:
                 fullscreenAutoPaused_ = false;
             }
             forceFullscreenReeval_ = false;
+
+            // Evaluate foreground window changes + shell popups/flyouts (System Tray overflow, Quick Settings,
+            // Calendar, Start, Search, Context Menus, Rime Settings Flyout) in lockstep with zero Z-order race!
+            const bool fgChanged = tracker_.ConsumeForegroundChangeFlag();
+            const bool flyoutPollDue = (qpcFreq_ > 0 && (now.QuadPart - lastFlyoutPollQpc_) >= (qpcFreq_ / 12));
+            if (fgChanged || flyoutPollDue) {
+                lastFlyoutPollQpc_ = now.QuadPart;
+                if (tracker_.RefreshShellOccluders(overlay_.GetBounds())) {
+                    engine_.SyncShellAndTaskbarOccluders(
+                        tracker_.GetShellOccluders(),
+                        tracker_.GetShellOccluderCount(),
+                        tracker_.GetTaskbarRects(),
+                        tracker_.GetTaskbarRectCount());
+                }
+                const HWND flyout = tracker_.QueryShellFlyout();
+                if (flyout != shellFlyoutHwnd_) {
+                    shellFlyoutHwnd_ = flyout;
+                    if (flyout) {
+                        overlay_.PlaceBelow(flyout);
+                    } else {
+                        overlay_.EnsureTopmost();
+                    }
+                } else if (flyout) {
+                    overlay_.PlaceBelow(flyout);
+                }
+            }
+
+            // Evaluate Per-App Rules strictly on foreground window changes (zero idle CPU!).
+            if (fgChanged) {
+                UpdateForegroundAppRule();
+                if (!shellFlyoutHwnd_) {
+                    overlay_.EnsureTopmost();
+                }
+                if (trayUi_.IsFlyoutVisible()) {
+                    SetWindowPos(trayUi_.GetFlyoutHwnd(), HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                }
+            }
+
+            // Auto-Cycle Atmosphere every 10 minutes (smoothly crossfades presets when enabled & not paused)
+            if (settings_.autoCyclePresets && !settings_.liveWeather &&
+                !settings_.manualPaused && !fullscreenAutoPaused_ && !batteryEcoPaused_ &&
+                qpcFreq_ > 0 && (now.QuadPart - lastAutoCycleQpc_) >= (qpcFreq_ * 600)) {
+                lastAutoCycleQpc_ = now.QuadPart;
+                OnNextPresetRequested();
+            }
 
             // Evaluate Laptop Battery Auto-Throttle / Power Saver every 4 seconds.
             UpdateBatteryPowerState(now.QuadPart);
@@ -135,7 +273,7 @@ public:
                     settings_.gustiness = snap.gustiness;
                     settings_.stormLightning = snap.stormLightning;
                     settings_.ClampRanges();
-                    engine_.ApplySettings(settings_);
+                    ApplyEffectiveEngineSettings();
                     trayUi_.RequestFlyoutRedraw();
                 }
             }
@@ -144,25 +282,48 @@ public:
                 trayUi_.RequestFlyoutRedraw();
             }
 
-            const bool effectivelyPaused = settings_.manualPaused || fullscreenAutoPaused_ || batteryEcoPaused_;
+            const bool flyoutAnimating = trayUi_.IsFlyoutAnimating();
+            if (flyoutAnimating) {
+                const int64_t nativePeriod = std::max<int64_t>(1, overlay_.GetNativeRefreshPeriodQpc());
+                const int64_t stepThreshold = std::max<int64_t>(1, (nativePeriod * 85) / 100);
+                if (lastFlyoutAnimQpc_ == 0 || (now.QuadPart - lastFlyoutAnimQpc_) >= stepThreshold) {
+                    const float flyDt = (lastFlyoutAnimQpc_ > 0 && qpcFreq_ > 0)
+                                            ? std::clamp(static_cast<float>(now.QuadPart - lastFlyoutAnimQpc_) / static_cast<float>(qpcFreq_), 0.001f, 0.05f)
+                                            : (1.0f / static_cast<float>(std::max<uint32_t>(30u, overlay_.GetNativeRefreshHz())));
+                    lastFlyoutAnimQpc_ = now.QuadPart;
+                    trayUi_.StepAnimation(flyDt);
+                }
+            } else {
+                lastFlyoutAnimQpc_ = 0;
+            }
+
+            const bool appRulePaused = (activeAppRule_ == AppRuleAction::Pause);
+            const bool effectivelyPaused = settings_.manualPaused || fullscreenAutoPaused_ || batteryEcoPaused_ || appRulePaused;
 
             if (effectivelyPaused) {
                 if (!overlayClearedForPause_) {
-                    // Clear DirectComposition swap chain to 100% transparent, halt frame timer,
-                    // AND suspend WASAPI audio capture for true 0% CPU / 0% GPU during fullscreen games or pause!
                     overlay_.ClearAndHaltForPause();
                     if (audioReactor_.IsEnabled()) {
                         audioReactor_.SetEnabled(false);
                         engine_.SetAudioFrame(AudioFrameData{});
                     }
+                    lastAudioEnergy_ = 0.0f;
+                    lastAudioBeat_ = 0.0f;
+                    lastAudioSignal_ = false;
                     overlayClearedForPause_ = true;
                 }
 
-                // Zero-overhead sleep: 0% GPU, ~0% CPU.
-                if (fullscreenAutoPaused_ && !settings_.manualPaused) {
-                    MsgWaitForMultipleObjectsEx(0, nullptr, 450, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+                if (trayUi_.IsFlyoutAnimating()) {
+                    LARGE_INTEGER postUiNow{};
+                    QueryPerformanceCounter(&postUiNow);
+                    HANDLE timerHandle = overlay_.ArmWaitTimerForNextFrame(postUiNow.QuadPart, true, true);
+                    if (timerHandle) {
+                        MsgWaitForMultipleObjectsEx(1, &timerHandle, 16, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+                    } else {
+                        MsgWaitForMultipleObjectsEx(0, nullptr, 8, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+                    }
                 } else {
-                    MsgWaitForMultipleObjectsEx(0, nullptr, 500, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+                    MsgWaitForMultipleObjectsEx(0, nullptr, (fullscreenAutoPaused_ || appRulePaused) ? 400 : 500, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
                 }
 
                 LARGE_INTEGER wakeQpc{};
@@ -177,20 +338,12 @@ public:
                 audioReactor_.SetEnabled(true);
             }
 
-            // Only step & render the weather overlay when the scheduled frame deadline is actually due
-            // (prevents UI mouse messages from either over-rendering or drifting nextFrameQpc_ forward!).
             if (justResumed || overlay_.IsFrameDue(now.QuadPart)) {
                 float dt = static_cast<float>(now.QuadPart - lastFrameQpc_) / static_cast<float>(qpcFreq_);
                 lastFrameQpc_ = now.QuadPart;
                 dt = std::clamp(dt, 0.001f, 0.05f);
 
                 const bool displayChanged = overlay_.HandlePendingDisplayChanges();
-                if (displayChanged) {
-                    RECT primaryWork{};
-                    if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &primaryWork, 0)) {
-                        engine_.SetPrimaryWorkArea(primaryWork);
-                    }
-                }
 
                 if (tracker_.Update(now.QuadPart, qpcFreq_, overlay_.GetBounds(), displayChanged || justResumed)) {
                     engine_.SyncSurfaces(
@@ -199,28 +352,30 @@ public:
                         tracker_.GetDiffs(),
                         tracker_.GetDiffCount(),
                         tracker_.GetLastSnapshotDeltaSec());
+                    engine_.SyncShellAndTaskbarOccluders(
+                        tracker_.GetShellOccluders(),
+                        tracker_.GetShellOccluderCount(),
+                        tracker_.GetTaskbarRects(),
+                        tracker_.GetTaskbarRectCount());
                     tracker_.ClearDiffs();
-                }
-
-                if (tracker_.ConsumeForegroundChangeFlag()) {
-                    overlay_.EnsureTopmost();
-                    if (trayUi_.IsFlyoutVisible()) {
-                        SetWindowPos(
-                            trayUi_.GetFlyoutHwnd(),
-                            HWND_TOPMOST,
-                            0,
-                            0,
-                            0,
-                            0,
-                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                    if (displayChanged) {
+                        SyncMonitorClipAndWorkArea();
                     }
+                } else if (displayChanged) {
+                    SyncMonitorClipAndWorkArea();
                 }
 
                 if (settings_.audioReactive) {
                     AudioFrameData af{};
                     audioReactor_.CopyAudioFrame(&af);
+                    lastAudioEnergy_ = af.energy;
+                    lastAudioBeat_ = std::max(af.beat, af.kickBass);
+                    lastAudioSignal_ = af.signalPresent;
                     engine_.SetAudioFrame(af);
                 } else {
+                    lastAudioEnergy_ = 0.0f;
+                    lastAudioBeat_ = 0.0f;
+                    lastAudioSignal_ = false;
                     engine_.SetAudioFrame(AudioFrameData{});
                 }
 
@@ -240,17 +395,11 @@ public:
                 }
             }
 
-            // Re-query QPC after rendering so wait timer waits strictly for the remaining slice until next frame.
             LARGE_INTEGER postRenderNow{};
             QueryPerformanceCounter(&postRenderNow);
-            HANDLE timerHandle = overlay_.ArmWaitTimerForNextFrame(postRenderNow.QuadPart);
+            HANDLE timerHandle = overlay_.ArmWaitTimerForNextFrame(postRenderNow.QuadPart, trayUi_.IsFlyoutAnimating());
             if (timerHandle) {
-                MsgWaitForMultipleObjectsEx(
-                    1,
-                    &timerHandle,
-                    25,
-                    QS_ALLINPUT,
-                    MWMO_INPUTAVAILABLE);
+                MsgWaitForMultipleObjectsEx(1, &timerHandle, 25, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
             } else {
                 MsgWaitForMultipleObjectsEx(0, nullptr, 16, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
             }
@@ -272,25 +421,22 @@ public:
     // -------------------------------------------------------------------------
     // ITrayUIHost implementation
     // -------------------------------------------------------------------------
-    const AppSettings& GetAppSettings() const noexcept override {
-        return settings_;
+    const AppSettings& GetAppSettings() const noexcept override { return settings_; }
+    EngineStats GetEngineStats() const noexcept override { return engine_.GetStats(); }
+    bool IsFullscreenAutoPaused() const noexcept override { return fullscreenAutoPaused_; }
+    bool IsBatteryThrottled() const noexcept override { return batteryThrottled_; }
+    bool IsBatteryEcoPaused() const noexcept override { return batteryEcoPaused_; }
+    uint32_t GetMonitorCount() const noexcept override { return std::max<uint32_t>(1u, tracker_.GetMonitorCount()); }
+    uint32_t GetNativeRefreshHz() const noexcept override { return overlay_.GetNativeRefreshHz(); }
+    uint32_t GetWindowsAccentRgb() const noexcept override { return windowsAccentRgb_; }
+    void GetLiveAudioMeter(float* outEnergy, float* outBeat, bool* outSignal) const noexcept override {
+        const bool active = settings_.audioReactive && !overlayClearedForPause_;
+        if (outEnergy) *outEnergy = active ? lastAudioEnergy_ : 0.0f;
+        if (outBeat) *outBeat = active ? lastAudioBeat_ : 0.0f;
+        if (outSignal) *outSignal = active && lastAudioSignal_;
     }
-
-    EngineStats GetEngineStats() const noexcept override {
-        return engine_.GetStats();
-    }
-
-    bool IsFullscreenAutoPaused() const noexcept override {
-        return fullscreenAutoPaused_;
-    }
-
-    bool IsBatteryThrottled() const noexcept override {
-        return batteryThrottled_;
-    }
-
-    bool IsBatteryEcoPaused() const noexcept override {
-        return batteryEcoPaused_;
-    }
+    const wchar_t* GetLastExternalAppExe() const noexcept override { return lastExternalAppExe_; }
+    AppRuleAction GetActiveAppRuleAction() const noexcept override { return activeAppRule_; }
 
     const wchar_t* GetLiveWeatherStatus() const noexcept override {
         if (!settings_.liveWeather) {
@@ -301,29 +447,50 @@ public:
     }
 
     void OnSettingsChanged(const AppSettings& updated, bool immediateSave) noexcept override {
+        const PresetId prevPreset = settings_.preset;
+        const bool prevAutoCycle = settings_.autoCyclePresets;
         const FramePacingMode prevFps = settings_.fpsCap;
         const bool prevAutoFs = settings_.autoPauseFullscreen;
         const bool prevHideCapture = settings_.hideInCapture;
         const bool prevBatterySaver = settings_.batterySaver;
         const bool prevAudioReactive = settings_.audioReactive;
         const bool prevLiveWeather = settings_.liveWeather;
+        wchar_t prevCity[64]{};
+        wcsncpy_s(prevCity, settings_.weatherCity, _TRUNCATE);
+        const bool prevHotkeys = settings_.globalHotkeys;
+        const bool prevTyping = settings_.typingBreeze;
+        const int32_t prevMonitorIdx = settings_.monitorIndex;
+        const ThemePalette prevTheme = settings_.themePalette;
 
         settings_ = updated;
         settings_.ClampRanges();
 
+        if (settings_.themePalette == ThemePalette::WindowsAccent && prevTheme != ThemePalette::WindowsAccent) {
+            windowsAccentRgb_ = QueryWindowsAccentColorRgb();
+            engine_.SetWindowsAccentRgb(windowsAccentRgb_);
+        }
+        if (settings_.globalHotkeys != prevHotkeys) {
+            trayUi_.UpdateGlobalHotkeys(settings_.globalHotkeys);
+        }
+        if (settings_.typingBreeze != prevTyping) {
+            trayUi_.UpdateTypingRawInput(settings_.typingBreeze);
+        }
+        if (settings_.monitorIndex != prevMonitorIdx) {
+            SyncMonitorClipAndWorkArea();
+        }
         if (settings_.audioReactive != prevAudioReactive) {
             const bool allowAudioNow =
                 settings_.audioReactive && !overlayClearedForPause_ && !settings_.manualPaused &&
-                !fullscreenAutoPaused_ && !batteryEcoPaused_;
+                !fullscreenAutoPaused_ && !batteryEcoPaused_ && (activeAppRule_ != AppRuleAction::Pause);
             audioReactor_.SetEnabled(allowAudioNow);
             if (!allowAudioNow) {
                 engine_.SetAudioFrame(AudioFrameData{});
             }
         }
-        if (settings_.liveWeather != prevLiveWeather) {
+        if (settings_.liveWeather != prevLiveWeather ||
+            (settings_.liveWeather && _wcsicmp(settings_.weatherCity, prevCity) != 0)) {
             liveWeather_.SetEnabled(settings_.liveWeather, settings_.weatherCity);
         }
-
         if (settings_.batterySaver != prevBatterySaver) {
             forceBatteryReeval_ = true;
             LARGE_INTEGER now{};
@@ -340,10 +507,15 @@ public:
             overlay_.SetExcludeFromCapture(settings_.hideInCapture);
         }
 
-        engine_.ApplySettings(settings_);
+        UpdateForegroundAppRule();
+        ApplyEffectiveEngineSettings();
+        trayUi_.UpdateTrayTooltip();
 
         LARGE_INTEGER now{};
         QueryPerformanceCounter(&now);
+        if (settings_.autoCyclePresets && (!prevAutoCycle || settings_.preset != prevPreset)) {
+            lastAutoCycleQpc_ = now.QuadPart;
+        }
         if (immediateSave) {
             config_.SaveImmediate(settings_);
         } else {
@@ -352,7 +524,7 @@ public:
     }
 
     void OnMeltSnowRequested() noexcept override {
-        if (settings_.manualPaused || fullscreenAutoPaused_ || batteryEcoPaused_) {
+        if (settings_.manualPaused || fullscreenAutoPaused_ || batteryEcoPaused_ || activeAppRule_ == AppRuleAction::Pause) {
             engine_.ClearSnowImmediate();
             overlay_.ClearAndHaltForPause();
         } else {
@@ -360,7 +532,76 @@ public:
         }
     }
 
+    void OnNextPresetRequested() noexcept override {
+        static constexpr PresetId kCycle[10] = {
+            PresetId::GentleSnow, PresetId::HeavySnow, PresetId::Blizzard, PresetId::LightRain,
+            PresetId::HeavyStorm, PresetId::AutumnLeaves, PresetId::Sakura, PresetId::NightEmbers,
+            PresetId::Starfall, PresetId::Aurora
+        };
+        size_t nextIdx = 0;
+        for (size_t i = 0; i < std::size(kCycle); ++i) {
+            if (kCycle[i] == settings_.preset) {
+                nextIdx = (i + 1u) % std::size(kCycle);
+                break;
+            }
+        }
+        AppSettings next = settings_;
+        ApplyPresetToSettings(kCycle[nextIdx], next);
+        OnSettingsChanged(next, true);
+    }
+
+    void OnSaveUserPreset(int slotIndex) noexcept override {
+        SaveCurrentToUserPreset(settings_, slotIndex);
+        ApplyEffectiveEngineSettings();
+        config_.SaveImmediate(settings_);
+        trayUi_.RequestFlyoutRedraw();
+    }
+
+    void OnAddAppRule(const wchar_t* exeName, AppRuleAction action) noexcept override {
+        if (!exeName || exeName[0] == L'\0') {
+            return;
+        }
+        if (action == AppRuleAction::Pause) {
+            AppendCsvExeName(settings_.appPauseExes, std::size(settings_.appPauseExes), exeName);
+        } else if (action == AppRuleAction::Gentle) {
+            AppendCsvExeName(settings_.appGentleExes, std::size(settings_.appGentleExes), exeName);
+        }
+        settings_.perAppRules = true;
+        UpdateForegroundAppRule();
+        ApplyEffectiveEngineSettings();
+        config_.SaveImmediate(settings_);
+    }
+
+    void OnClearAppRules() noexcept override {
+        settings_.appPauseExes[0] = L'\0';
+        settings_.appGentleExes[0] = L'\0';
+        activeAppRule_ = AppRuleAction::None;
+        ApplyEffectiveEngineSettings();
+        config_.SaveImmediate(settings_);
+    }
+
+    void OnTypingKeyActivity() noexcept override {
+        if (settings_.typingBreeze && !overlayClearedForPause_) {
+            engine_.NotifyTypingPulse();
+        }
+    }
+
+    void OnFlyoutBoundsChanged() noexcept override {
+        tracker_.RefreshShellOccluders(overlay_.GetBounds());
+        engine_.SyncShellAndTaskbarOccluders(
+            tracker_.GetShellOccluders(),
+            tracker_.GetShellOccluderCount(),
+            tracker_.GetTaskbarRects(),
+            tracker_.GetTaskbarRectCount());
+    }
+
     void OnFlyoutClosed() noexcept override {
+        tracker_.RefreshShellOccluders(overlay_.GetBounds());
+        engine_.SyncShellAndTaskbarOccluders(
+            tracker_.GetShellOccluders(),
+            tracker_.GetShellOccluderCount(),
+            tracker_.GetTaskbarRects(),
+            tracker_.GetTaskbarRectCount());
         overlay_.TrimDxgiMemory();
     }
 
@@ -381,6 +622,56 @@ public:
     }
 
 private:
+    void SyncMonitorClipAndWorkArea() noexcept {
+        RECT monRect{};
+        RECT workRect{};
+        if (settings_.monitorIndex >= 0 && tracker_.GetMonitorBoundsByIndex(settings_.monitorIndex, &monRect, &workRect)) {
+            engine_.SetActiveMonitorClip(true, monRect, workRect);
+        } else {
+            engine_.SetActiveMonitorClip(false, RECT{0, 0, 0, 0}, RECT{0, 0, 0, 0});
+            RECT primaryWork{};
+            if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &primaryWork, 0)) {
+                engine_.SetPrimaryWorkArea(primaryWork);
+            }
+        }
+    }
+
+    void UpdateForegroundAppRule() noexcept {
+        wchar_t fgExe[64]{};
+        tracker_.QueryForegroundExeName(fgExe, std::size(fgExe));
+        if (fgExe[0] != L'\0') {
+            wcsncpy_s(lastExternalAppExe_, fgExe, _TRUNCATE);
+        }
+
+        AppRuleAction newAction = AppRuleAction::None;
+        if (settings_.perAppRules && fgExe[0] != L'\0') {
+            if (MatchCsvExeName(settings_.appPauseExes, fgExe)) {
+                newAction = AppRuleAction::Pause;
+            } else if (MatchCsvExeName(settings_.appGentleExes, fgExe)) {
+                newAction = AppRuleAction::Gentle;
+            }
+        }
+
+        if (newAction != activeAppRule_) {
+            activeAppRule_ = newAction;
+            ApplyEffectiveEngineSettings();
+            trayUi_.RequestFlyoutRedraw();
+        }
+    }
+
+    void ApplyEffectiveEngineSettings() noexcept {
+        if (activeAppRule_ == AppRuleAction::Gentle) {
+            AppSettings gentle = settings_;
+            gentle.particleCount = std::max<uint32_t>(75u, (settings_.particleCount * 35u) / 100u);
+            gentle.fallSpeed = std::min(settings_.fallSpeed, 0.72f);
+            gentle.gustiness = std::min(settings_.gustiness, 0.25f);
+            gentle.stormLightning = false;
+            engine_.ApplySettings(gentle);
+        } else {
+            engine_.ApplySettings(settings_);
+        }
+    }
+
     void UpdateBatteryPowerState(int64_t nowQpc) noexcept {
         if (!forceBatteryReeval_ && qpcFreq_ > 0 && (nowQpc - lastBatteryCheckQpc_) < (qpcFreq_ * 4)) {
             return;
@@ -397,7 +688,6 @@ private:
                 const bool onDcBattery = hasBattery && (sps.ACLineStatus == 0u);
                 if (onDcBattery) {
                     newThrottled = true;
-                    // Windows Energy/Battery Saver active -> pause cleanly at 0% GPU.
                     if (sps.SystemStatusFlag == 1u) {
                         newEcoPaused = true;
                     }
@@ -421,6 +711,18 @@ private:
     bool batteryEcoPaused_ = false;
     bool forceBatteryReeval_ = true;
     int64_t lastBatteryCheckQpc_ = 0;
+    int64_t lastAccentPollQpc_ = 0;
+    int64_t lastTrayRetryQpc_ = 0;
+    int64_t lastFlyoutPollQpc_ = 0;
+    int64_t lastFlyoutAnimQpc_ = 0;
+    int64_t lastAutoCycleQpc_ = 0;
+    float lastAudioEnergy_ = 0.0f;
+    float lastAudioBeat_ = 0.0f;
+    bool lastAudioSignal_ = false;
+    HWND shellFlyoutHwnd_ = nullptr;
+    uint32_t windowsAccentRgb_ = 0x7DD3FCu;
+    AppRuleAction activeAppRule_ = AppRuleAction::None;
+    wchar_t lastExternalAppExe_[64]{};
     bool overlayClearedForPause_ = false;
     bool initialDxgiTrimDone_ = false;
 
@@ -445,10 +747,8 @@ int WINAPI wWinMain(
     HINSTANCE /*hPrevInstance*/,
     PWSTR /*pCmdLine*/,
     int /*nCmdShow*/) {
-    // Enable Per-Monitor V2 DPI awareness first so DWM physical bounds and Direct2D align 1:1.
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
-    // Enforce single-instance execution via named Mutex.
     HANDLE rawMutex = CreateMutexW(nullptr, FALSE, rime::kMutexNameGlobal);
     if (!rawMutex && GetLastError() == ERROR_ACCESS_DENIED) {
         rawMutex = CreateMutexW(nullptr, FALSE, rime::kMutexNameLocal);
@@ -458,7 +758,6 @@ int WINAPI wWinMain(
         return 0;
     }
 
-    // Single up-front heap allocation keeps fixed particle/heightmap pools off the 1 MB Win32 stack.
     auto app = std::make_unique<rime::RimeApplication>();
     if (!app->Initialize(hInstance)) {
         return 1;

@@ -47,8 +47,10 @@ private:
 
     bool enabled_ = false;
     wchar_t configuredCity_[64]{};
+    uint32_t cityGeneration_ = 0;
 
     UniqueHandle stopEvent_;
+    UniqueHandle wakeupEvent_;
     UniqueHandle threadHandle_;
 
     mutable SRWLOCK lock_ = SRWLOCK_INIT;

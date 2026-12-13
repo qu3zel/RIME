@@ -38,16 +38,21 @@ public:
 
     // Keeps the overlay above other windows without stealing focus.
     void EnsureTopmost() noexcept;
+    void PlaceBelow(HWND flyout) noexcept;
 
     // Excludes the overlay from screenshots and screen-sharing (Discord/Zoom/OBS/Teams) on Windows 10 2004+.
     bool SetExcludeFromCapture(bool exclude) noexcept;
     bool IsExcludedFromCapture() const noexcept { return excludeFromCapture_; }
 
-    // Frame pacing via high-resolution waitable timer.
+    // Frame pacing via high-resolution waitable timer synced to Native monitor refresh rate.
     void SetFramePacing(FramePacingMode mode) noexcept;
     FramePacingMode GetFramePacing() const noexcept { return pacingMode_; }
     bool IsFrameDue(int64_t nowQpc) noexcept;
-    HANDLE ArmWaitTimerForNextFrame(int64_t nowQpc) noexcept;
+    HANDLE ArmWaitTimerForNextFrame(int64_t nowQpc, bool boostToNativeHz = false, bool pausedOverlay = false) noexcept;
+
+    // Detected hardware display refresh rate (e.g. 60, 120, 144, 165, 240, 360 Hz).
+    uint32_t GetNativeRefreshHz() const noexcept { return nativeRefreshHz_; }
+    int64_t GetNativeRefreshPeriodQpc() const noexcept { return nativeRefreshPeriodQpc_; }
 
     HWND GetHwnd() const noexcept { return hwnd_; }
     ID2D1Factory1* GetD2DFactory() const noexcept { return d2dFactory_.Get(); }
@@ -68,6 +73,7 @@ private:
     bool CreateSwapChainTargetBitmap() noexcept;
     bool ResizeSwapChainBuffers() noexcept;
     void ReleaseDeviceResources() noexcept;
+    void QueryNativeRefreshTiming() noexcept;
 
     HINSTANCE hInstance_ = nullptr;
     HWND hwnd_ = nullptr;
@@ -92,10 +98,12 @@ private:
 
     uint32_t deviceGeneration_ = 0;
 
-    FramePacingMode pacingMode_ = FramePacingMode::Fps60;
+    FramePacingMode pacingMode_ = FramePacingMode::Native;
     UniqueHandle frameTimer_;
     int64_t qpcFreq_ = 0;
     int64_t nextFrameQpc_ = 0;
+    uint32_t nativeRefreshHz_ = 60;
+    int64_t nativeRefreshPeriodQpc_ = 0;
 };
 
 }  // namespace rime

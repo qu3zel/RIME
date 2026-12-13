@@ -52,6 +52,7 @@ bool OverlayWindow::Initialize(HINSTANCE hInstance) {
     LARGE_INTEGER freq{};
     QueryPerformanceFrequency(&freq);
     qpcFreq_ = freq.QuadPart;
+    QueryNativeRefreshTiming();
 
     HANDLE timer = CreateWaitableTimerExW(
         nullptr,
@@ -379,6 +380,7 @@ bool OverlayWindow::HandlePendingDisplayChanges() {
     const bool sizeChanged = (updated.width != screenBounds_.width || updated.height != screenBounds_.height);
     const bool posChanged = (updated.left != screenBounds_.left || updated.top != screenBounds_.top);
     screenBounds_ = updated;
+    QueryNativeRefreshTiming();
 
     if (hwnd_ && (sizeChanged || posChanged)) {
         SetWindowPos(
@@ -407,6 +409,12 @@ void OverlayWindow::EnsureTopmost() noexcept {
             0,
             0,
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING);
+    }
+}
+
+void OverlayWindow::PlaceBelow(HWND flyout) noexcept {
+    if (hwnd_ && flyout) {
+        SetWindowPos(hwnd_, flyout, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING);
     }
 }
 
@@ -442,9 +450,10 @@ bool OverlayWindow::EndFrame() {
         return CreateDeviceResources();
     }
 
-    const UINT syncInterval = (pacingMode_ == FramePacingMode::Native) ? 1u : 0u;
+    // Present immediately on our high-resolution QPC schedule locked to the monitor's exact refresh period.
+    // Avoids DirectComposition Present1(1, 0) queue jitter on 144Hz/165Hz/240Hz displays.
     DXGI_PRESENT_PARAMETERS presentParams{};
-    hr = swapChain_->Present1(syncInterval, 0, &presentParams);
+    hr = swapChain_->Present1(0, 0, &presentParams);
 
     if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
         return CreateDeviceResources();
@@ -477,18 +486,68 @@ void OverlayWindow::TrimDxgiMemory() noexcept {
     }
 }
 
+void OverlayWindow::QueryNativeRefreshTiming() noexcept {
+    double bestHz = 60.0;
+    int64_t dwmPeriodQpc = 0;
+
+    DWM_TIMING_INFO timing{};
+    timing.cbSize = sizeof(timing);
+    if (SUCCEEDED(DwmGetCompositionTimingInfo(nullptr, &timing))) {
+        if (timing.rateRefresh.uiDenominator > 0 && timing.rateRefresh.uiNumerator > 0) {
+            const double dwmHz = static_cast<double>(timing.rateRefresh.uiNumerator) /
+                                 static_cast<double>(timing.rateRefresh.uiDenominator);
+            if (dwmHz >= 30.0 && dwmHz <= 360.0) {
+                bestHz = dwmHz;
+            }
+        }
+        if (timing.qpcRefreshPeriod > 0 && qpcFreq_ > 0) {
+            const double periodHz = static_cast<double>(qpcFreq_) / static_cast<double>(timing.qpcRefreshPeriod);
+            if (periodHz >= 30.0 && periodHz <= 360.0) {
+                dwmPeriodQpc = static_cast<int64_t>(timing.qpcRefreshPeriod);
+                bestHz = periodHz;
+            }
+        }
+    }
+
+    // Also inspect primary display mode frequency as a sanity/fallback check.
+    DEVMODEW dm{};
+    dm.dmSize = sizeof(dm);
+    if (EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &dm) &&
+        dm.dmDisplayFrequency >= 30u && dm.dmDisplayFrequency <= 360u) {
+        if (dwmPeriodQpc <= 0) {
+            bestHz = static_cast<double>(dm.dmDisplayFrequency);
+        }
+    }
+
+    nativeRefreshHz_ = static_cast<uint32_t>(std::clamp(static_cast<int>(bestHz + 0.5), 30, 360));
+    if (dwmPeriodQpc > 0) {
+        nativeRefreshPeriodQpc_ = dwmPeriodQpc;
+    } else if (qpcFreq_ > 0) {
+        nativeRefreshPeriodQpc_ = std::max<int64_t>(1, qpcFreq_ / static_cast<int64_t>(nativeRefreshHz_));
+    } else {
+        nativeRefreshPeriodQpc_ = 0;
+    }
+}
+
 void OverlayWindow::SetFramePacing(FramePacingMode mode) noexcept {
     pacingMode_ = mode;
     nextFrameQpc_ = 0;
 }
 
 bool OverlayWindow::IsFrameDue(int64_t nowQpc) noexcept {
-    if (pacingMode_ == FramePacingMode::Native || qpcFreq_ <= 0) {
+    if (qpcFreq_ <= 0) {
         return true;
     }
 
-    const uint32_t targetFps = (pacingMode_ == FramePacingMode::Fps30) ? 30u : 60u;
-    const int64_t intervalQpc = qpcFreq_ / static_cast<int64_t>(targetFps);
+    int64_t intervalQpc = 0;
+    if (pacingMode_ == FramePacingMode::Native) {
+        intervalQpc = (nativeRefreshPeriodQpc_ > 0)
+                          ? nativeRefreshPeriodQpc_
+                          : std::max<int64_t>(1, qpcFreq_ / static_cast<int64_t>(std::max<uint32_t>(30u, nativeRefreshHz_)));
+    } else {
+        const uint32_t targetFps = (pacingMode_ == FramePacingMode::Fps30) ? 30u : 60u;
+        intervalQpc = std::max<int64_t>(1, qpcFreq_ / static_cast<int64_t>(targetFps));
+    }
 
     if (nextFrameQpc_ <= 0) {
         nextFrameQpc_ = nowQpc + intervalQpc;
@@ -507,29 +566,40 @@ bool OverlayWindow::IsFrameDue(int64_t nowQpc) noexcept {
     return true;
 }
 
-HANDLE OverlayWindow::ArmWaitTimerForNextFrame(int64_t nowQpc) noexcept {
+HANDLE OverlayWindow::ArmWaitTimerForNextFrame(int64_t nowQpc, bool boostToNativeHz, bool pausedOverlay) noexcept {
     if (!frameTimer_ || qpcFreq_ <= 0) {
         return nullptr;
     }
 
-    if (pacingMode_ == FramePacingMode::Native) {
-        LARGE_INTEGER immediate{};
-        immediate.QuadPart = -1000;  // 0.1 ms; Present1(1, 0) paces Native refresh
-        SetWaitableTimer(frameTimer_.Get(), &immediate, 0, nullptr, nullptr, FALSE);
-        return frameTimer_.Get();
+    const int64_t nativeInterval = (nativeRefreshPeriodQpc_ > 0)
+                                       ? nativeRefreshPeriodQpc_
+                                       : std::max<int64_t>(1, qpcFreq_ / static_cast<int64_t>(std::max<uint32_t>(30u, nativeRefreshHz_)));
+
+    int64_t remainingQpc = nativeInterval;
+    if (!pausedOverlay) {
+        int64_t overlayInterval = nativeInterval;
+        if (pacingMode_ != FramePacingMode::Native) {
+            const uint32_t targetFps = (pacingMode_ == FramePacingMode::Fps30) ? 30u : 60u;
+            overlayInterval = std::max<int64_t>(1, qpcFreq_ / static_cast<int64_t>(targetFps));
+        }
+
+        if (nextFrameQpc_ <= 0) {
+            nextFrameQpc_ = nowQpc + overlayInterval;
+        }
+
+        remainingQpc = std::max<int64_t>(0, nextFrameQpc_ - nowQpc);
+        // When the Settings Flyout is actively animating (spring transitions / live header preview),
+        // wake at the user's exact Native Hz even if the desktop overlay is capped to 30/60 FPS!
+        if (boostToNativeHz && remainingQpc > nativeInterval) {
+            remainingQpc = nativeInterval;
+        }
     }
 
-    if (nextFrameQpc_ <= 0) {
-        const uint32_t targetFps = (pacingMode_ == FramePacingMode::Fps30) ? 30u : 60u;
-        nextFrameQpc_ = nowQpc + (qpcFreq_ / static_cast<int64_t>(targetFps));
-    }
-
-    const int64_t remainingQpc = std::max<int64_t>(0, nextFrameQpc_ - nowQpc);
     // Relative WaitableTimer due time in negative 100-nanosecond intervals.
     const int64_t dueTime100ns = -((remainingQpc * 10000000LL) / qpcFreq_);
 
     LARGE_INTEGER due{};
-    due.QuadPart = std::min<int64_t>(-1LL, dueTime100ns);
+    due.QuadPart = std::min<int64_t>(-1000LL, dueTime100ns);
     SetWaitableTimer(frameTimer_.Get(), &due, 0, nullptr, nullptr, FALSE);
     return frameTimer_.Get();
 }

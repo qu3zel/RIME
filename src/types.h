@@ -172,12 +172,15 @@ enum class WeatherKind : uint8_t {
     Rain = 1,
     Leaves = 2,
     Sakura = 3,
-    Embers = 4
+    Embers = 4,
+    Starfall = 5,
+    Aurora = 6
 };
 
 enum class TargetMode : uint8_t {
     DesktopWide = 0,
-    SingleWindow = 1
+    SingleWindow = 1,
+    DesktopOnly = 2
 };
 
 enum class PresetId : uint8_t {
@@ -189,7 +192,32 @@ enum class PresetId : uint8_t {
     AutumnLeaves = 5,
     Sakura = 6,
     NightEmbers = 7,
-    Custom = 8
+    Starfall = 8,
+    Aurora = 9,
+    UserSlot1 = 10,
+    UserSlot2 = 11,
+    Custom = 12
+};
+
+enum class ThemePalette : uint8_t {
+    Default = 0,
+    WindowsAccent = 1,
+    Glacier = 2,
+    CyberNeon = 3,
+    BloodMoon = 4,
+    Gold = 5
+};
+
+enum class AudioProfile : uint8_t {
+    Balanced = 0,
+    BassFocus = 1,
+    Chill = 2
+};
+
+enum class AppRuleAction : uint8_t {
+    None = 0,
+    Pause = 1,
+    Gentle = 2
 };
 
 enum class TargetWindowStatus : uint8_t {
@@ -209,8 +237,68 @@ enum class AudioVizPosition : uint8_t {
 
 enum class AudioVizStyle : uint8_t {
     Bars = 0,
-    Wave = 1
+    Wave = 1,
+    EdgeGlow = 2
 };
+
+enum class DioramaScene : uint8_t {
+    Off = 0,
+    Auto = 1,
+    Campfire = 2,
+    WinterCabin = 3,
+    RainyLamp = 4,
+    SakuraShrine = 5,
+    Stargazer = 6,
+    RamenStall = 7
+};
+
+enum class DioramaPosition : uint8_t {
+    BottomLeft = 0,
+    BottomCenter = 1,
+    BottomRight = 2
+};
+
+struct UserPresetSlot {
+    bool valid = false;
+    WeatherKind kind = WeatherKind::Snow;
+    uint32_t particleCount = 850;
+    float fallSpeed = 1.00f;
+    float windDirection = 0.16f;
+    float gustiness = 0.30f;
+    float particleSize = 1.00f;
+    float particleOpacity = 0.90f;
+    float accumSpeed = 1.00f;
+    float maxPileScale = 1.00f;
+    bool stormLightning = false;
+    bool rimeFrost = true;
+    bool icicles = true;
+    bool windowDroplets = true;
+};
+
+struct MonitorBoundsEntry {
+    RECT monitorRect{0, 0, 1920, 1080};
+    RECT workRect{0, 0, 1920, 1040};
+    int floorY = 1040;
+    bool isPrimary = false;
+};
+
+inline uint32_t ResolveThemeAccentRgb(ThemePalette palette, uint32_t winAccentRgb) noexcept {
+    switch (palette) {
+        case ThemePalette::WindowsAccent:
+            return (winAccentRgb != 0u) ? (winAccentRgb & 0x00FFFFFFu) : 0x7DD3FCu;
+        case ThemePalette::Glacier:
+            return 0x67E8F9u;
+        case ThemePalette::CyberNeon:
+            return 0xE879F9u;
+        case ThemePalette::BloodMoon:
+            return 0xFB7185u;
+        case ThemePalette::Gold:
+            return 0xFCD34Du;
+        case ThemePalette::Default:
+        default:
+            return 0x7DD3FCu;
+    }
+}
 
 // Real-time 28-band perceptual frequency spectrum + split time-domain bass & transient metrics.
 struct AudioFrameData {
@@ -250,15 +338,32 @@ struct AppSettings {
     bool autoPauseFullscreen = true;
     bool hideInCapture = false;
     bool rimeFrost = true;
+    bool icicles = true;
+    bool windowDroplets = true;
+    bool dayNightTint = false;
+    bool clickRipple = true;
+    bool typingBreeze = false;
     bool stormLightning = false;
     bool batterySaver = true;
+    bool globalHotkeys = true;
+    bool autoCyclePresets = false;
+    bool perAppRules = true;
     bool audioReactive = false;
+    AudioProfile audioProfile = AudioProfile::Balanced;
     float audioSensitivity = 1.00f;    // 0.25 .. 2.50
     AudioVizPosition audioVizPos = AudioVizPosition::BottomRight;
     AudioVizStyle audioVizStyle = AudioVizStyle::Bars;
+    DioramaScene dioramaScene = DioramaScene::Auto;
+    DioramaPosition dioramaPos = DioramaPosition::BottomLeft;
+    uint32_t dioramaScale = 3;         // 2 = Small (192x128), 3 = Medium (288x192), 4 = Large (384x256)
+    ThemePalette themePalette = ThemePalette::Default;
+    int32_t monitorIndex = -1;         // -1 = All Monitors, 0 = Primary Only, 1..4 = Specific Monitor
     bool liveWeather = false;
     wchar_t weatherCity[64]{};
-    FramePacingMode fpsCap = FramePacingMode::Fps60;
+    wchar_t appPauseExes[256]{};       // Comma-separated exe names that auto-pause Rime (0% GPU/CPU)
+    wchar_t appGentleExes[256]{};      // Comma-separated exe names that auto-throttle to light mode
+    std::array<UserPresetSlot, 2> userPresets{};
+    FramePacingMode fpsCap = FramePacingMode::Native;
 
     bool manualPaused = false;
     HWND targetWindow = nullptr;       // Runtime-selected target HWND (not persisted across reboots as raw pointer)
@@ -267,6 +372,12 @@ struct AppSettings {
         auto clampFinite = [](float v, float lo, float hi, float fallback) noexcept -> float {
             return std::isfinite(v) ? std::clamp(v, lo, hi) : fallback;
         };
+        if (static_cast<uint8_t>(kind) > static_cast<uint8_t>(WeatherKind::Aurora)) {
+            kind = WeatherKind::Snow;
+        }
+        if (static_cast<uint8_t>(preset) > static_cast<uint8_t>(PresetId::Custom)) {
+            preset = PresetId::Custom;
+        }
         particleCount = std::clamp<uint32_t>(particleCount, 50u, 1500u);
         fallSpeed = clampFinite(fallSpeed, 0.30f, 2.50f, 1.00f);
         windDirection = clampFinite(windDirection, -1.00f, 1.00f, 0.16f);
@@ -276,19 +387,74 @@ struct AppSettings {
         accumSpeed = clampFinite(accumSpeed, 0.20f, 2.50f, 1.00f);
         maxPileScale = clampFinite(maxPileScale, 0.40f, 1.80f, 1.00f);
         audioSensitivity = clampFinite(audioSensitivity, 0.25f, 2.50f, 1.00f);
+        if (static_cast<uint8_t>(audioProfile) > static_cast<uint8_t>(AudioProfile::Chill)) {
+            audioProfile = AudioProfile::Balanced;
+        }
         if (static_cast<uint8_t>(audioVizPos) > static_cast<uint8_t>(AudioVizPosition::BottomRight)) {
             audioVizPos = AudioVizPosition::BottomRight;
         }
-        if (audioVizStyle != AudioVizStyle::Bars && audioVizStyle != AudioVizStyle::Wave) {
+        if (static_cast<uint8_t>(audioVizStyle) > static_cast<uint8_t>(AudioVizStyle::EdgeGlow)) {
             audioVizStyle = AudioVizStyle::Bars;
+        }
+        if (static_cast<uint8_t>(dioramaScene) > static_cast<uint8_t>(DioramaScene::RamenStall)) {
+            dioramaScene = DioramaScene::Auto;
+        }
+        if (static_cast<uint8_t>(dioramaPos) > static_cast<uint8_t>(DioramaPosition::BottomRight)) {
+            dioramaPos = DioramaPosition::BottomLeft;
+        }
+        dioramaScale = std::clamp<uint32_t>(dioramaScale, 2u, 4u);
+        if (static_cast<uint8_t>(themePalette) > static_cast<uint8_t>(ThemePalette::Gold)) {
+            themePalette = ThemePalette::Default;
+        }
+        monitorIndex = std::clamp<int32_t>(monitorIndex, -1, 4);
+        if (targetMode != TargetMode::DesktopWide &&
+            targetMode != TargetMode::SingleWindow &&
+            targetMode != TargetMode::DesktopOnly) {
+            targetMode = TargetMode::DesktopWide;
         }
         if (fpsCap != FramePacingMode::Fps30 &&
             fpsCap != FramePacingMode::Fps60 &&
             fpsCap != FramePacingMode::Native) {
-            fpsCap = FramePacingMode::Fps60;
+            fpsCap = FramePacingMode::Native;
+        }
+        for (auto& up : userPresets) {
+            if (static_cast<uint8_t>(up.kind) > static_cast<uint8_t>(WeatherKind::Aurora)) {
+                up.kind = WeatherKind::Snow;
+            }
+            up.particleCount = std::clamp<uint32_t>(up.particleCount, 50u, 1500u);
+            up.fallSpeed = clampFinite(up.fallSpeed, 0.30f, 2.50f, 1.00f);
+            up.windDirection = clampFinite(up.windDirection, -1.00f, 1.00f, 0.16f);
+            up.gustiness = clampFinite(up.gustiness, 0.00f, 1.00f, 0.30f);
+            up.particleSize = clampFinite(up.particleSize, 0.50f, 1.80f, 1.00f);
+            up.particleOpacity = clampFinite(up.particleOpacity, 0.25f, 1.00f, 0.90f);
+            up.accumSpeed = clampFinite(up.accumSpeed, 0.20f, 2.50f, 1.00f);
+            up.maxPileScale = clampFinite(up.maxPileScale, 0.40f, 1.80f, 1.00f);
         }
     }
 };
+
+// Saves current weather physics & atmosphere parameters into User Preset Slot 0 or 1.
+inline void SaveCurrentToUserPreset(AppSettings& s, int slotIndex) noexcept {
+    if (slotIndex < 0 || slotIndex >= static_cast<int>(s.userPresets.size())) {
+        return;
+    }
+    UserPresetSlot& dst = s.userPresets[static_cast<size_t>(slotIndex)];
+    dst.valid = true;
+    dst.kind = s.kind;
+    dst.particleCount = s.particleCount;
+    dst.fallSpeed = s.fallSpeed;
+    dst.windDirection = s.windDirection;
+    dst.gustiness = s.gustiness;
+    dst.particleSize = s.particleSize;
+    dst.particleOpacity = s.particleOpacity;
+    dst.accumSpeed = s.accumSpeed;
+    dst.maxPileScale = s.maxPileScale;
+    dst.stormLightning = s.stormLightning;
+    dst.rimeFrost = s.rimeFrost;
+    dst.icicles = s.icicles;
+    dst.windowDroplets = s.windowDroplets;
+    s.preset = (slotIndex == 0) ? PresetId::UserSlot1 : PresetId::UserSlot2;
+}
 
 // Applies one of the 5 built-in presets while preserving non-weather system preferences (FPS, fullscreen pause, etc.).
 inline void ApplyPresetToSettings(PresetId preset, AppSettings& s) noexcept {
@@ -387,6 +553,50 @@ inline void ApplyPresetToSettings(PresetId preset, AppSettings& s) noexcept {
             s.particleSize = 1.00f;
             s.particleOpacity = 0.92f;
             break;
+
+        case PresetId::Starfall:
+            s.kind = WeatherKind::Starfall;
+            s.stormLightning = false;
+            s.particleCount = 260;
+            s.fallSpeed = 0.95f;
+            s.windDirection = 0.22f;
+            s.gustiness = 0.35f;
+            s.particleSize = 1.00f;
+            s.particleOpacity = 0.92f;
+            break;
+
+        case PresetId::Aurora:
+            s.kind = WeatherKind::Aurora;
+            s.stormLightning = false;
+            s.particleCount = 160;
+            s.fallSpeed = 0.78f;
+            s.windDirection = 0.25f;
+            s.gustiness = 0.50f;
+            s.particleSize = 1.00f;
+            s.particleOpacity = 0.88f;
+            break;
+
+        case PresetId::UserSlot1:
+        case PresetId::UserSlot2: {
+            const size_t idx = (preset == PresetId::UserSlot1) ? 0u : 1u;
+            const UserPresetSlot& up = s.userPresets[idx];
+            if (up.valid) {
+                s.kind = up.kind;
+                s.particleCount = up.particleCount;
+                s.fallSpeed = up.fallSpeed;
+                s.windDirection = up.windDirection;
+                s.gustiness = up.gustiness;
+                s.particleSize = up.particleSize;
+                s.particleOpacity = up.particleOpacity;
+                s.accumSpeed = up.accumSpeed;
+                s.maxPileScale = up.maxPileScale;
+                s.stormLightning = up.stormLightning;
+                s.rimeFrost = up.rimeFrost;
+                s.icicles = up.icicles;
+                s.windowDroplets = up.windowDroplets;
+            }
+            break;
+        }
 
         case PresetId::Custom:
         default:

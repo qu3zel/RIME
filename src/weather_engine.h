@@ -1,5 +1,6 @@
 #pragma once
 
+#include "desktop_diorama.h"
 #include "types.h"
 
 #include <d2d1_1.h>
@@ -44,6 +45,15 @@ public:
         uint32_t diffCount,
         float dt) noexcept;
 
+    // Syncs visible shell flyouts/popups (System Tray overflow, Quick Settings, Start, Context Menus,
+    // Rime Settings Flyout) and visible Windows Taskbar bounds so weather, snow, Audio Visualizer, and
+    // Desktop Dioramas never draw over them.
+    void SyncShellAndTaskbarOccluders(
+        const RECT* shellRects,
+        uint32_t shellCount,
+        const RECT* taskbarRects,
+        uint32_t taskbarCount) noexcept;
+
     // Feeds real-time 28-band WASAPI FFT spectrum & musical rhythm metrics.
     void SetAudioFrame(const AudioFrameData& frame) noexcept {
         audioFrame_ = frame;
@@ -53,6 +63,28 @@ public:
     void SetPrimaryWorkArea(const RECT& workArea) noexcept {
         primaryWorkArea_ = workArea;
         hasPrimaryWorkArea_ = (workArea.right > workArea.left && workArea.bottom > workArea.top);
+    }
+
+    // Optional per-monitor clip region (when monitorIndex >= 0 restricts simulation & rendering to one display).
+    void SetActiveMonitorClip(bool enabled, const RECT& monRect, const RECT& workRect) noexcept {
+        hasMonitorClip_ = enabled && (monRect.right > monRect.left && monRect.bottom > monRect.top);
+        monitorClipRect_ = monRect;
+        if (hasMonitorClip_ && workRect.right > workRect.left && workRect.bottom > workRect.top) {
+            primaryWorkArea_ = workRect;
+            hasPrimaryWorkArea_ = true;
+        }
+    }
+
+    // Feeds live Windows Accent RGB (0xRRGGBB) when ThemePalette::WindowsAccent is active.
+    void SetWindowsAccentRgb(uint32_t rgb) noexcept {
+        windowsAccentRgb_ = rgb & 0x00FFFFFFu;
+    }
+
+    // Queues a gentle typing rhythm pulse (never inspects keycodes; invoked only when typingBreeze is enabled).
+    void NotifyTypingPulse() noexcept {
+        if (pendingTypingPulses_ < 6u) {
+            ++pendingTypingPulses_;
+        }
     }
 
     // Advances particle simulation, cursor wind, gusts, splashes, melt, and repose relaxation.
@@ -122,6 +154,73 @@ private:
         float fade = 1.0f;
     };
 
+    struct Meteor {
+        bool active = false;
+        float x = 0.0f;
+        float y = 0.0f;
+        float vx = 0.0f;
+        float vy = 0.0f;
+        float age = 0.0f;
+        float maxLife = 0.7f;
+        float tailSec = 0.14f;
+        float width = 2.0f;
+    };
+
+    struct WindowDroplet {
+        bool active = false;
+        HWND hwnd = nullptr;
+        uint8_t side = 0;       // 0 = left edge, 1 = right edge
+        float yOff = 0.0f;      // Offset down from window top
+        float vy = 0.0f;
+        float radius = 2.2f;
+        float stickTimer = 0.0f;
+        float trailLen = 0.0f;
+        float opacity = 0.78f;
+    };
+
+    struct Icicle {
+        bool active = false;
+        float xRel = 0.0f;      // Offset from window left
+        float length = 0.0f;    // Current length [0..maxLen]
+        float maxLen = 18.0f;
+        float baseWidth = 4.0f;
+        bool onBottom = false;
+    };
+
+    struct IcicleShard {
+        bool active = false;
+        float x = 0.0f;
+        float y = 0.0f;
+        float vx = 0.0f;
+        float vy = 0.0f;
+        float length = 8.0f;
+        float width = 2.5f;
+        float angle = 0.0f;
+        float spin = 0.0f;
+        float opacity = 0.9f;
+    };
+
+    struct SettledLeaf {
+        bool active = false;
+        HWND hwnd = nullptr;
+        float xRel = 0.0f;      // Relative to window bounds.left
+        float yLift = 0.0f;     // Small stacking offset above window top
+        float radius = 8.0f;
+        float angle = 0.0f;
+        float opacity = 0.92f;
+        uint8_t kindTag = 0;    // Leaves or Sakura
+        uint8_t variant = 0;
+    };
+
+    struct ClickRipple {
+        bool active = false;
+        float x = 0.0f;
+        float y = 0.0f;
+        float age = 0.0f;
+        float maxLife = 0.45f;
+        float maxRadius = 115.0f;
+    };
+
     struct SurfaceSnowState {
         bool active = false;
         bool seenInSync = false;
@@ -146,6 +245,8 @@ private:
         float velY = 0.0f;         // Smoothed window drag velocity Y (px/s)
         float idleSec = 0.0f;      // Time since last move/resize (drives corner Rime Frost)
         std::array<float, 4> cornerFrost{};  // 0=TL, 1=TR, 2=BL, 3=BR frost level [0..1]
+        static constexpr size_t kMaxIciclesPerWindow = 10;
+        std::array<Icicle, kMaxIciclesPerWindow> icicles{};
         bool topNeedsRelax = false;
         bool bottomNeedsRelax = false;
         bool topGeoDirty = false;
@@ -174,6 +275,10 @@ private:
             velY = 0.0f;
             idleSec = 0.0f;
             cornerFrost.fill(0.0f);
+            for (auto& ic : icicles) {
+                ic.active = false;
+                ic.length = 0.0f;
+            }
             topNeedsRelax = false;
             bottomNeedsRelax = false;
             topGeoDirty = false;
@@ -219,7 +324,42 @@ private:
     void RenderThunderstorm(ID2D1DeviceContext* ctx, const VirtualScreenBounds& screenBounds) noexcept;
 
     void UpdateAudioVisualizer(float dt) noexcept;
-    void RenderAudioVisualizer(ID2D1DeviceContext* ctx, const VirtualScreenBounds& screenBounds) noexcept;
+    void RenderAudioVisualizer(ID2D1Factory1* factory, ID2D1DeviceContext* ctx, const VirtualScreenBounds& screenBounds) noexcept;
+
+    // Shared desktop-only 2D window occlusion (masks open app windows so audio visualizer & cozy
+    // pixel-art dioramas live strictly on the desktop wallpaper with 0% GPU when fully covered).
+    bool PushDesktopOnlyOcclusionLayer(
+        ID2D1Factory1* factory,
+        ID2D1DeviceContext* ctx,
+        const VirtualScreenBounds& screenBounds,
+        const D2D1_RECT_F& localBounds,
+        bool* outFullyOccluded) const noexcept;
+    D2D1_RECT_F ComputeDioramaLocalRect(const VirtualScreenBounds& screenBounds) const noexcept;
+    void RenderDesktopDiorama(
+        ID2D1Factory1* factory,
+        ID2D1DeviceContext* ctx,
+        uint32_t deviceGeneration,
+        const VirtualScreenBounds& screenBounds) noexcept;
+
+    // Phase 2-5 subsystems (zero-allocation fixed pools; 0% cost when disabled)
+    void UpdateDayNightTint(float dt) noexcept;
+    D2D1_COLOR_F ComputeThemeAccentColor(float alpha = 1.0f) const noexcept;
+    void UpdateStarfall(float dt, const VirtualScreenBounds& screenBounds, float frameKickHit) noexcept;
+    void RenderStarfallMeteors(ID2D1DeviceContext* ctx, const VirtualScreenBounds& screenBounds) noexcept;
+    void RenderAurora(ID2D1Factory1* factory, ID2D1DeviceContext* ctx, const VirtualScreenBounds& screenBounds) noexcept;
+    void UpdateWindowDroplets(float dt) noexcept;
+    void RenderWindowDroplets(ID2D1DeviceContext* ctx, const VirtualScreenBounds& screenBounds) noexcept;
+    void UpdateIcicles(float dt, float cursorSpeed) noexcept;
+    void RenderIciclesAndShards(ID2D1DeviceContext* ctx, const VirtualScreenBounds& screenBounds) noexcept;
+    void SpawnIcicleShard(float x, float y, float vx, float vy, float len, float w) noexcept;
+    void DetachWindowIcicles(SurfaceSnowState& state, float inheritVx, float inheritVy, bool detachAll) noexcept;
+    void TrySettleLeaf(const WeatherParticle& p, SurfaceSnowState& slot) noexcept;
+    void UpdateSettledLeaves(float dt, float cursorSpeed, float ambientWindX) noexcept;
+    void RenderSettledLeaves(ID2D1DeviceContext* ctx, const VirtualScreenBounds& screenBounds) noexcept;
+    void ReleaseWindowLeaves(HWND hwnd, float inheritVx, float inheritVy) noexcept;
+    void UpdateClickRipplesAndTyping(float dt, const VirtualScreenBounds& screenBounds) noexcept;
+    void RenderClickRipples(ID2D1DeviceContext* ctx, const VirtualScreenBounds& screenBounds) noexcept;
+    bool IsPointOccludedByForeground(int slotOrderIdx, float worldX, float worldY) const noexcept;
 
     SurfaceSnowState* FindSurfaceSlot(HWND hwnd) noexcept;
     const SurfaceSnowState* FindSurfaceSlotConst(HWND hwnd) const noexcept;
@@ -257,6 +397,8 @@ private:
 
     bool DepositSnowOnTop(SurfaceSnowState& state, int worldX, float amount, bool allowOverflow) noexcept;
     bool DepositSnowOnBottom(SurfaceSnowState& state, int worldX, float amount) noexcept;
+    bool IsPointInsideAnyOpenWindow(float worldX, float worldY) const noexcept;
+    void ClearWindowOnlyAccumulations() noexcept;
     void RebuildUnfilledFloorMask(const VirtualScreenBounds& screenBounds) noexcept;
     bool HasUnfilledWindowAboveFloorAtX(int worldX, int screenLeft) const noexcept;
 
@@ -277,8 +419,6 @@ private:
         ID2D1Factory1* factory,
         const std::array<float, kMaxHeightmapCols>& heights,
         uint32_t numCols,
-        int surfaceLeftX,
-        const SpanList& exposedSpans,
         ComPtr<ID2D1PathGeometry>& outFillGeo,
         ComPtr<ID2D1PathGeometry>& outCrustGeo,
         float* outMaxH) noexcept;
@@ -359,9 +499,62 @@ private:
     ComPtr<ID2D1RadialGradientBrush> lightningGlowBrush_;
     ComPtr<ID2D1SolidColorBrush> lightningBoltBrush_;
     ComPtr<ID2D1SolidColorBrush> vizBrush_;
+    ComPtr<ID2D1SolidColorBrush> fxBrush_;
 
     // Procedural Rime Frost state for the 4 virtual screen corners (TL, TR, BL, BR)
     std::array<float, 4> screenCornerFrost_{};
+
+    // Phase 2-5 fixed-size pools & theme/monitor state (zero per-frame heap allocations)
+    static constexpr size_t kMaxMeteors = 10;
+    static constexpr size_t kMaxDroplets = 96;
+    static constexpr size_t kMaxIcicleShards = 64;
+    static constexpr size_t kMaxSettledLeaves = 220;
+    static constexpr size_t kMaxClickRipples = 8;
+
+    std::array<Meteor, kMaxMeteors> meteors_{};
+    float meteorCooldown_ = 1.2f;
+    std::array<WindowDroplet, kMaxDroplets> droplets_{};
+    float dropletSpawnAccum_ = 0.0f;
+    std::array<IcicleShard, kMaxIcicleShards> icicleShards_{};
+    uint32_t activeShardCount_ = 0;
+    std::array<SettledLeaf, kMaxSettledLeaves> settledLeaves_{};
+    uint32_t activeSettledLeafCount_ = 0;
+    uint32_t settledLeafCursor_ = 0;
+    std::array<ClickRipple, kMaxClickRipples> clickRipples_{};
+    uint32_t activeRippleCount_ = 0;
+    bool prevLeftBtnDown_ = false;
+    uint32_t pendingTypingPulses_ = 0;
+
+    uint32_t windowsAccentRgb_ = 0x7DD3FCu;
+    D2D1_COLOR_F dayNightTint_{1.0f, 1.0f, 1.0f, 1.0f};
+    float dayNightPollAccum_ = 999.0f;
+
+    bool hasMonitorClip_ = false;
+    RECT monitorClipRect_{0, 0, 1920, 1080};
+
+    static constexpr size_t kMaxShellOccluders = 16;
+    static constexpr size_t kMaxTaskbarOccluders = 8;
+    static constexpr size_t kMaxFrameExcludes = kMaxSurfaceSlots + kMaxShellOccluders + kMaxTaskbarOccluders;
+    std::array<RECT, kMaxShellOccluders> shellOccluders_{};
+    uint32_t shellOccluderCount_ = 0;
+    std::array<RECT, kMaxTaskbarOccluders> taskbarOccluders_{};
+    uint32_t taskbarOccluderCount_ = 0;
+
+    // Cached global exclusion mask geometry (0 per-frame geometry rebuilds when windows are stationary!)
+    ComPtr<ID2D1Geometry> cachedFrameMaskGeo_;
+    D2D1_RECT_F cachedFrameMaskClip_{0.0f, 0.0f, 0.0f, 0.0f};
+    std::array<RECT, kMaxFrameExcludes> cachedFrameMaskRects_{};
+    uint32_t cachedFrameMaskRectCount_ = 0;
+    uint32_t cachedFrameMaskGen_ = 0;
+
+    // Cached gradient brushes for Aurora (3 curtains) & Edge Glow (3 edges) -> ZERO per-frame COM churn!
+    std::array<ComPtr<ID2D1LinearGradientBrush>, 3> auroraGradBrushes_{};
+    std::array<D2D1_COLOR_F, 3> auroraGradCols_{};
+    uint32_t auroraGradGen_ = 0;
+    std::array<ComPtr<ID2D1LinearGradientBrush>, 3> edgeGlowBrushes_{};
+    std::array<D2D1_COLOR_F, 3> edgeGlowCols_{};
+    uint32_t edgeGlowGen_ = 0;
+    bool desktopFullyCovered_ = false;
 
     // Thunderstorm lightning state (zero heap allocations)
     static constexpr size_t kMaxLightningSegs = 48;
@@ -377,6 +570,7 @@ private:
     // Multi-band Audio Sync & Hz Spectrum Visualizer state (zero heap allocations)
     AudioFrameData audioFrame_{};
     uint32_t lastConsumedBeatSerial_ = 0;
+    float prevAudioKick_ = 0.0f;
     float audioPulseBloom_ = 0.0f;
     float audioSnareBloom_ = 0.0f;
     std::array<float, AudioFrameData::kBandCount> audioVizBars_{};
@@ -386,6 +580,18 @@ private:
     float audioVizAlpha_ = 0.0f;
     RECT primaryWorkArea_{0, 0, 1920, 1040};
     bool hasPrimaryWorkArea_ = false;
+    DesktopDiorama diorama_{};
+    bool dioramaPrevLeftDown_ = false;
+    bool dioramaOccluded_ = false;
+
+    // Frame-rate-independent smoothed weather controls for silky Native-Hz slider/preset transitions
+    bool paramsSmoothedInit_ = false;
+    float smoothedWindDir_ = 0.08f;
+    float smoothedFallSpeed_ = 0.72f;
+    float smoothedParticleSize_ = 0.95f;
+    float smoothedParticleOpacity_ = 0.84f;
+    float weatherTransitionAlpha_ = 1.0f;
+    float auroraPhase_ = 0.0f;
 
     // Pre-allocated scratch contour buffer & O(1) per-frame floor occlusion mask
     std::array<D2D1_POINT_2F, kMaxHeightmapCols + 4> contourScratch_{};

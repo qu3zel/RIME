@@ -60,20 +60,24 @@ bool ParseBoolValue(const char* val, bool fallback) noexcept {
 
 const char* WeatherKindToName(WeatherKind k) noexcept {
     switch (k) {
-        case WeatherKind::Rain:   return "Rain";
-        case WeatherKind::Leaves: return "Leaves";
-        case WeatherKind::Sakura: return "Sakura";
-        case WeatherKind::Embers: return "Embers";
+        case WeatherKind::Rain:     return "Rain";
+        case WeatherKind::Leaves:   return "Leaves";
+        case WeatherKind::Sakura:   return "Sakura";
+        case WeatherKind::Embers:   return "Embers";
+        case WeatherKind::Starfall: return "Starfall";
+        case WeatherKind::Aurora:   return "Aurora";
         case WeatherKind::Snow:
-        default:                  return "Snow";
+        default:                    return "Snow";
     }
 }
 
 WeatherKind NameToWeatherKind(const char* val) noexcept {
-    if (EqualsIgnoreCaseAscii(val, "Rain"))   return WeatherKind::Rain;
-    if (EqualsIgnoreCaseAscii(val, "Leaves")) return WeatherKind::Leaves;
-    if (EqualsIgnoreCaseAscii(val, "Sakura")) return WeatherKind::Sakura;
-    if (EqualsIgnoreCaseAscii(val, "Embers")) return WeatherKind::Embers;
+    if (EqualsIgnoreCaseAscii(val, "Rain"))     return WeatherKind::Rain;
+    if (EqualsIgnoreCaseAscii(val, "Leaves"))   return WeatherKind::Leaves;
+    if (EqualsIgnoreCaseAscii(val, "Sakura"))   return WeatherKind::Sakura;
+    if (EqualsIgnoreCaseAscii(val, "Embers"))   return WeatherKind::Embers;
+    if (EqualsIgnoreCaseAscii(val, "Starfall")) return WeatherKind::Starfall;
+    if (EqualsIgnoreCaseAscii(val, "Aurora"))   return WeatherKind::Aurora;
     return WeatherKind::Snow;
 }
 
@@ -87,6 +91,10 @@ const char* PresetToName(PresetId p) noexcept {
         case PresetId::AutumnLeaves: return "AutumnLeaves";
         case PresetId::Sakura:       return "Sakura";
         case PresetId::NightEmbers:  return "NightEmbers";
+        case PresetId::Starfall:     return "Starfall";
+        case PresetId::Aurora:       return "Aurora";
+        case PresetId::UserSlot1:    return "UserSlot1";
+        case PresetId::UserSlot2:    return "UserSlot2";
         case PresetId::Custom:
         default:                     return "Custom";
     }
@@ -101,7 +109,129 @@ PresetId NameToPreset(const char* val) noexcept {
     if (EqualsIgnoreCaseAscii(val, "AutumnLeaves")) return PresetId::AutumnLeaves;
     if (EqualsIgnoreCaseAscii(val, "Sakura"))       return PresetId::Sakura;
     if (EqualsIgnoreCaseAscii(val, "NightEmbers"))  return PresetId::NightEmbers;
+    if (EqualsIgnoreCaseAscii(val, "Starfall"))     return PresetId::Starfall;
+    if (EqualsIgnoreCaseAscii(val, "Aurora"))       return PresetId::Aurora;
+    if (EqualsIgnoreCaseAscii(val, "UserSlot1"))    return PresetId::UserSlot1;
+    if (EqualsIgnoreCaseAscii(val, "UserSlot2"))    return PresetId::UserSlot2;
     return PresetId::Custom;
+}
+
+const char* ThemePaletteToName(ThemePalette t) noexcept {
+    switch (t) {
+        case ThemePalette::WindowsAccent: return "WindowsAccent";
+        case ThemePalette::Glacier:       return "Glacier";
+        case ThemePalette::CyberNeon:     return "CyberNeon";
+        case ThemePalette::BloodMoon:     return "BloodMoon";
+        case ThemePalette::Gold:          return "Gold";
+        case ThemePalette::Default:
+        default:                          return "Default";
+    }
+}
+
+ThemePalette NameToThemePalette(const char* val) noexcept {
+    if (EqualsIgnoreCaseAscii(val, "WindowsAccent")) return ThemePalette::WindowsAccent;
+    if (EqualsIgnoreCaseAscii(val, "Glacier"))       return ThemePalette::Glacier;
+    if (EqualsIgnoreCaseAscii(val, "CyberNeon"))     return ThemePalette::CyberNeon;
+    if (EqualsIgnoreCaseAscii(val, "BloodMoon"))     return ThemePalette::BloodMoon;
+    if (EqualsIgnoreCaseAscii(val, "Gold"))          return ThemePalette::Gold;
+    return ThemePalette::Default;
+}
+
+const char* AudioProfileToName(AudioProfile p) noexcept {
+    switch (p) {
+        case AudioProfile::BassFocus: return "BassFocus";
+        case AudioProfile::Chill:     return "Chill";
+        case AudioProfile::Balanced:
+        default:                      return "Balanced";
+    }
+}
+
+AudioProfile NameToAudioProfile(const char* val) noexcept {
+    if (EqualsIgnoreCaseAscii(val, "BassFocus")) return AudioProfile::BassFocus;
+    if (EqualsIgnoreCaseAscii(val, "Chill"))     return AudioProfile::Chill;
+    return AudioProfile::Balanced;
+}
+
+const char* AudioVizStyleToName(AudioVizStyle s) noexcept {
+    switch (s) {
+        case AudioVizStyle::Wave:     return "Wave";
+        case AudioVizStyle::EdgeGlow: return "EdgeGlow";
+        case AudioVizStyle::Bars:
+        default:                      return "Bars";
+    }
+}
+
+AudioVizStyle NameToAudioVizStyle(const char* val) noexcept {
+    if (EqualsIgnoreCaseAscii(val, "Wave"))     return AudioVizStyle::Wave;
+    if (EqualsIgnoreCaseAscii(val, "EdgeGlow")) return AudioVizStyle::EdgeGlow;
+    return AudioVizStyle::Bars;
+}
+
+void FormatUserPreset(const UserPresetSlot& up, char* outBuf, size_t outSize) noexcept {
+    if (!up.valid) {
+        outBuf[0] = '\0';
+        return;
+    }
+    std::snprintf(
+        outBuf,
+        outSize,
+        "%s|%u|%.3f|%.3f|%.3f|%.3f|%.3f|%.3f|%.3f|%d|%d|%d|%d",
+        WeatherKindToName(up.kind),
+        up.particleCount,
+        static_cast<double>(up.fallSpeed),
+        static_cast<double>(up.windDirection),
+        static_cast<double>(up.gustiness),
+        static_cast<double>(up.particleSize),
+        static_cast<double>(up.particleOpacity),
+        static_cast<double>(up.accumSpeed),
+        static_cast<double>(up.maxPileScale),
+        up.stormLightning ? 1 : 0,
+        up.rimeFrost ? 1 : 0,
+        up.icicles ? 1 : 0,
+        up.windowDroplets ? 1 : 0);
+}
+
+void ParseUserPreset(const char* val, UserPresetSlot& dst) noexcept {
+    if (!val || val[0] == '\0') {
+        dst.valid = false;
+        return;
+    }
+    char kindName[32]{};
+    unsigned count = 850u;
+    float fall = 1.0f, wind = 0.16f, gust = 0.30f, size = 1.0f, opa = 0.90f, acc = 1.0f, pile = 1.0f;
+    int lt = 0, fr = 1, ic = 1, dr = 1;
+    const int parsed = std::sscanf(
+        val,
+        "%31[^|]|%u|%f|%f|%f|%f|%f|%f|%f|%d|%d|%d|%d",
+        kindName,
+        &count,
+        &fall,
+        &wind,
+        &gust,
+        &size,
+        &opa,
+        &acc,
+        &pile,
+        &lt,
+        &fr,
+        &ic,
+        &dr);
+    if (parsed >= 9) {
+        dst.valid = true;
+        dst.kind = NameToWeatherKind(kindName);
+        dst.particleCount = count;
+        dst.fallSpeed = fall;
+        dst.windDirection = wind;
+        dst.gustiness = gust;
+        dst.particleSize = size;
+        dst.particleOpacity = opa;
+        dst.accumSpeed = acc;
+        dst.maxPileScale = pile;
+        dst.stormLightning = (lt != 0);
+        dst.rimeFrost = (fr != 0);
+        dst.icicles = (ic != 0);
+        dst.windowDroplets = (dr != 0);
+    }
 }
 
 const char* AudioVizPosToName(AudioVizPosition p) noexcept {
@@ -122,6 +252,46 @@ AudioVizPosition NameToAudioVizPos(const char* val) noexcept {
     if (EqualsIgnoreCaseAscii(val, "BottomLeft"))  return AudioVizPosition::BottomLeft;
     if (EqualsIgnoreCaseAscii(val, "BottomRight")) return AudioVizPosition::BottomRight;
     return AudioVizPosition::BottomRight;
+}
+
+const char* DioramaSceneToName(DioramaScene s) noexcept {
+    switch (s) {
+        case DioramaScene::Off:          return "Off";
+        case DioramaScene::Campfire:     return "Campfire";
+        case DioramaScene::WinterCabin:  return "WinterCabin";
+        case DioramaScene::RainyLamp:    return "RainyLamp";
+        case DioramaScene::SakuraShrine: return "SakuraShrine";
+        case DioramaScene::Stargazer:    return "Stargazer";
+        case DioramaScene::RamenStall:   return "RamenStall";
+        case DioramaScene::Auto:
+        default:                         return "Auto";
+    }
+}
+
+DioramaScene NameToDioramaScene(const char* val) noexcept {
+    if (EqualsIgnoreCaseAscii(val, "Off"))          return DioramaScene::Off;
+    if (EqualsIgnoreCaseAscii(val, "Campfire"))     return DioramaScene::Campfire;
+    if (EqualsIgnoreCaseAscii(val, "WinterCabin"))  return DioramaScene::WinterCabin;
+    if (EqualsIgnoreCaseAscii(val, "RainyLamp"))    return DioramaScene::RainyLamp;
+    if (EqualsIgnoreCaseAscii(val, "SakuraShrine")) return DioramaScene::SakuraShrine;
+    if (EqualsIgnoreCaseAscii(val, "Stargazer"))    return DioramaScene::Stargazer;
+    if (EqualsIgnoreCaseAscii(val, "RamenStall"))   return DioramaScene::RamenStall;
+    return DioramaScene::Auto;
+}
+
+const char* DioramaPosToName(DioramaPosition p) noexcept {
+    switch (p) {
+        case DioramaPosition::BottomCenter: return "BottomCenter";
+        case DioramaPosition::BottomRight:  return "BottomRight";
+        case DioramaPosition::BottomLeft:
+        default:                            return "BottomLeft";
+    }
+}
+
+DioramaPosition NameToDioramaPos(const char* val) noexcept {
+    if (EqualsIgnoreCaseAscii(val, "BottomCenter")) return DioramaPosition::BottomCenter;
+    if (EqualsIgnoreCaseAscii(val, "BottomRight"))  return DioramaPosition::BottomRight;
+    return DioramaPosition::BottomLeft;
 }
 }  // namespace
 
@@ -248,7 +418,7 @@ bool ConfigManager::LoadFromFile(const wchar_t* filePath, AppSettings& inOutSett
         return false;
     }
 
-    char buffer[4096]{};
+    char buffer[8192]{};
     DWORD bytesRead = 0;
     if (!ReadFile(file.Get(), buffer, static_cast<DWORD>(sizeof(buffer) - 1), &bytesRead, nullptr) || bytesRead == 0) {
         return false;
@@ -272,7 +442,7 @@ bool ConfigManager::LoadFromFile(const wchar_t* filePath, AppSettings& inOutSett
 
         const char* trimmed = TrimLeft(cursor);
         if (*trimmed != '\0' && *trimmed != ';' && *trimmed != '#' && *trimmed != '[') {
-            char lineCopy[256]{};
+            char lineCopy[512]{};
             strncpy_s(lineCopy, trimmed, _TRUNCATE);
             char* eq = std::strchr(lineCopy, '=');
             if (eq) {
@@ -280,7 +450,7 @@ bool ConfigManager::LoadFromFile(const wchar_t* filePath, AppSettings& inOutSett
                 char* key = lineCopy;
                 TrimRight(key);
                 const char* valStart = TrimLeft(eq + 1);
-                char val[128]{};
+                char val[384]{};
                 strncpy_s(val, valStart, _TRUNCATE);
                 TrimRight(val);
 
@@ -289,10 +459,13 @@ bool ConfigManager::LoadFromFile(const wchar_t* filePath, AppSettings& inOutSett
                 } else if (EqualsIgnoreCaseAscii(key, "preset")) {
                     inOutSettings.preset = NameToPreset(val);
                 } else if (EqualsIgnoreCaseAscii(key, "mode")) {
-                    // Always boot into DesktopWide if no runtime target HWND exists yet, unless user saved DesktopWide.
-                    inOutSettings.targetMode = EqualsIgnoreCaseAscii(val, "TargetWindow")
-                                                   ? TargetMode::SingleWindow
-                                                   : TargetMode::DesktopWide;
+                    if (EqualsIgnoreCaseAscii(val, "TargetWindow")) {
+                        inOutSettings.targetMode = TargetMode::SingleWindow;
+                    } else if (EqualsIgnoreCaseAscii(val, "DesktopOnly")) {
+                        inOutSettings.targetMode = TargetMode::DesktopOnly;
+                    } else {
+                        inOutSettings.targetMode = TargetMode::DesktopWide;
+                    }
                 } else if (EqualsIgnoreCaseAscii(key, "particle_count")) {
                     inOutSettings.particleCount = static_cast<uint32_t>(std::strtoul(val, nullptr, 10));
                 } else if (EqualsIgnoreCaseAscii(key, "fall_speed")) {
@@ -319,25 +492,61 @@ bool ConfigManager::LoadFromFile(const wchar_t* filePath, AppSettings& inOutSett
                     inOutSettings.hideInCapture = ParseBoolValue(val, inOutSettings.hideInCapture);
                 } else if (EqualsIgnoreCaseAscii(key, "rime_frost")) {
                     inOutSettings.rimeFrost = ParseBoolValue(val, inOutSettings.rimeFrost);
+                } else if (EqualsIgnoreCaseAscii(key, "icicles")) {
+                    inOutSettings.icicles = ParseBoolValue(val, inOutSettings.icicles);
+                } else if (EqualsIgnoreCaseAscii(key, "window_droplets")) {
+                    inOutSettings.windowDroplets = ParseBoolValue(val, inOutSettings.windowDroplets);
+                } else if (EqualsIgnoreCaseAscii(key, "day_night_tint")) {
+                    inOutSettings.dayNightTint = ParseBoolValue(val, inOutSettings.dayNightTint);
+                } else if (EqualsIgnoreCaseAscii(key, "click_ripple")) {
+                    inOutSettings.clickRipple = ParseBoolValue(val, inOutSettings.clickRipple);
+                } else if (EqualsIgnoreCaseAscii(key, "typing_breeze")) {
+                    inOutSettings.typingBreeze = ParseBoolValue(val, inOutSettings.typingBreeze);
                 } else if (EqualsIgnoreCaseAscii(key, "storm_lightning")) {
                     inOutSettings.stormLightning = ParseBoolValue(val, inOutSettings.stormLightning);
                 } else if (EqualsIgnoreCaseAscii(key, "battery_saver")) {
                     inOutSettings.batterySaver = ParseBoolValue(val, inOutSettings.batterySaver);
+                } else if (EqualsIgnoreCaseAscii(key, "global_hotkeys")) {
+                    inOutSettings.globalHotkeys = ParseBoolValue(val, inOutSettings.globalHotkeys);
+                } else if (EqualsIgnoreCaseAscii(key, "auto_cycle_presets")) {
+                    inOutSettings.autoCyclePresets = ParseBoolValue(val, inOutSettings.autoCyclePresets);
+                } else if (EqualsIgnoreCaseAscii(key, "per_app_rules")) {
+                    inOutSettings.perAppRules = ParseBoolValue(val, inOutSettings.perAppRules);
+                } else if (EqualsIgnoreCaseAscii(key, "theme_palette")) {
+                    inOutSettings.themePalette = NameToThemePalette(val);
+                } else if (EqualsIgnoreCaseAscii(key, "monitor_index")) {
+                    inOutSettings.monitorIndex = static_cast<int32_t>(std::strtol(val, nullptr, 10));
                 } else if (EqualsIgnoreCaseAscii(key, "audio_reactive")) {
                     inOutSettings.audioReactive = ParseBoolValue(val, inOutSettings.audioReactive);
+                } else if (EqualsIgnoreCaseAscii(key, "audio_profile")) {
+                    inOutSettings.audioProfile = NameToAudioProfile(val);
                 } else if (EqualsIgnoreCaseAscii(key, "audio_sensitivity")) {
                     inOutSettings.audioSensitivity = std::strtof(val, nullptr);
                 } else if (EqualsIgnoreCaseAscii(key, "audio_viz_pos")) {
                     inOutSettings.audioVizPos = NameToAudioVizPos(val);
                 } else if (EqualsIgnoreCaseAscii(key, "audio_viz_style")) {
-                    inOutSettings.audioVizStyle = EqualsIgnoreCaseAscii(val, "Wave")
-                                                      ? AudioVizStyle::Wave
-                                                      : AudioVizStyle::Bars;
+                    inOutSettings.audioVizStyle = NameToAudioVizStyle(val);
+                } else if (EqualsIgnoreCaseAscii(key, "diorama_scene")) {
+                    inOutSettings.dioramaScene = NameToDioramaScene(val);
+                } else if (EqualsIgnoreCaseAscii(key, "diorama_pos")) {
+                    inOutSettings.dioramaPos = NameToDioramaPos(val);
+                } else if (EqualsIgnoreCaseAscii(key, "diorama_scale")) {
+                    inOutSettings.dioramaScale = static_cast<uint32_t>(std::strtoul(val, nullptr, 10));
                 } else if (EqualsIgnoreCaseAscii(key, "live_weather")) {
                     inOutSettings.liveWeather = ParseBoolValue(val, inOutSettings.liveWeather);
                 } else if (EqualsIgnoreCaseAscii(key, "weather_city")) {
                     MultiByteToWideChar(CP_UTF8, 0, val, -1, inOutSettings.weatherCity, static_cast<int>(std::size(inOutSettings.weatherCity)));
                     inOutSettings.weatherCity[std::size(inOutSettings.weatherCity) - 1] = L'\0';
+                } else if (EqualsIgnoreCaseAscii(key, "app_pause_exes")) {
+                    MultiByteToWideChar(CP_UTF8, 0, val, -1, inOutSettings.appPauseExes, static_cast<int>(std::size(inOutSettings.appPauseExes)));
+                    inOutSettings.appPauseExes[std::size(inOutSettings.appPauseExes) - 1] = L'\0';
+                } else if (EqualsIgnoreCaseAscii(key, "app_gentle_exes")) {
+                    MultiByteToWideChar(CP_UTF8, 0, val, -1, inOutSettings.appGentleExes, static_cast<int>(std::size(inOutSettings.appGentleExes)));
+                    inOutSettings.appGentleExes[std::size(inOutSettings.appGentleExes) - 1] = L'\0';
+                } else if (EqualsIgnoreCaseAscii(key, "user_preset_1")) {
+                    ParseUserPreset(val, inOutSettings.userPresets[0]);
+                } else if (EqualsIgnoreCaseAscii(key, "user_preset_2")) {
+                    ParseUserPreset(val, inOutSettings.userPresets[1]);
                 } else if (EqualsIgnoreCaseAscii(key, "fps_cap")) {
                     if (EqualsIgnoreCaseAscii(val, "Native") || EqualsIgnoreCaseAscii(val, "0")) {
                         inOutSettings.fpsCap = FramePacingMode::Native;
@@ -400,8 +609,22 @@ bool ConfigManager::SaveImmediate(const AppSettings& settings) noexcept {
         WideCharToMultiByte(CP_UTF8, 0, clean.weatherCity, -1, cityUtf8, static_cast<int>(sizeof(cityUtf8)), nullptr, nullptr);
         cityUtf8[sizeof(cityUtf8) - 1] = '\0';
     }
+    char pauseExesUtf8[384]{};
+    if (clean.appPauseExes[0] != L'\0') {
+        WideCharToMultiByte(CP_UTF8, 0, clean.appPauseExes, -1, pauseExesUtf8, static_cast<int>(sizeof(pauseExesUtf8)), nullptr, nullptr);
+        pauseExesUtf8[sizeof(pauseExesUtf8) - 1] = '\0';
+    }
+    char gentleExesUtf8[384]{};
+    if (clean.appGentleExes[0] != L'\0') {
+        WideCharToMultiByte(CP_UTF8, 0, clean.appGentleExes, -1, gentleExesUtf8, static_cast<int>(sizeof(gentleExesUtf8)), nullptr, nullptr);
+        gentleExesUtf8[sizeof(gentleExesUtf8) - 1] = '\0';
+    }
+    char userPreset1Str[160]{};
+    char userPreset2Str[160]{};
+    FormatUserPreset(clean.userPresets[0], userPreset1Str, sizeof(userPreset1Str));
+    FormatUserPreset(clean.userPresets[1], userPreset2Str, sizeof(userPreset2Str));
 
-    char out[2048]{};
+    char out[4096]{};
     const int written = std::snprintf(
         out,
         sizeof(out),
@@ -410,6 +633,8 @@ bool ConfigManager::SaveImmediate(const AppSettings& settings) noexcept {
         "weather=%s\r\n"
         "preset=%s\r\n"
         "mode=%s\r\n"
+        "monitor_index=%d\r\n"
+        "theme_palette=%s\r\n"
         "particle_count=%u\r\n"
         "fall_speed=%.3f\r\n"
         "wind_direction=%.3f\r\n"
@@ -423,18 +648,37 @@ bool ConfigManager::SaveImmediate(const AppSettings& settings) noexcept {
         "auto_pause_fullscreen=%d\r\n"
         "hide_in_capture=%d\r\n"
         "rime_frost=%d\r\n"
+        "icicles=%d\r\n"
+        "window_droplets=%d\r\n"
+        "day_night_tint=%d\r\n"
+        "click_ripple=%d\r\n"
+        "typing_breeze=%d\r\n"
         "storm_lightning=%d\r\n"
         "battery_saver=%d\r\n"
+        "global_hotkeys=%d\r\n"
+        "auto_cycle_presets=%d\r\n"
+        "per_app_rules=%d\r\n"
         "audio_reactive=%d\r\n"
+        "audio_profile=%s\r\n"
         "audio_sensitivity=%.3f\r\n"
         "audio_viz_pos=%s\r\n"
         "audio_viz_style=%s\r\n"
+        "diorama_scene=%s\r\n"
+        "diorama_pos=%s\r\n"
+        "diorama_scale=%u\r\n"
         "live_weather=%d\r\n"
         "weather_city=%s\r\n"
+        "app_pause_exes=%s\r\n"
+        "app_gentle_exes=%s\r\n"
+        "user_preset_1=%s\r\n"
+        "user_preset_2=%s\r\n"
         "fps_cap=%s\r\n",
         WeatherKindToName(clean.kind),
         PresetToName(clean.preset),
-        (clean.targetMode == TargetMode::SingleWindow) ? "TargetWindow" : "DesktopWide",
+        (clean.targetMode == TargetMode::SingleWindow) ? "TargetWindow" :
+        (clean.targetMode == TargetMode::DesktopOnly)  ? "DesktopOnly"  : "DesktopWide",
+        static_cast<int>(clean.monitorIndex),
+        ThemePaletteToName(clean.themePalette),
         clean.particleCount,
         static_cast<double>(clean.fallSpeed),
         static_cast<double>(clean.windDirection),
@@ -448,14 +692,30 @@ bool ConfigManager::SaveImmediate(const AppSettings& settings) noexcept {
         clean.autoPauseFullscreen ? 1 : 0,
         clean.hideInCapture ? 1 : 0,
         clean.rimeFrost ? 1 : 0,
+        clean.icicles ? 1 : 0,
+        clean.windowDroplets ? 1 : 0,
+        clean.dayNightTint ? 1 : 0,
+        clean.clickRipple ? 1 : 0,
+        clean.typingBreeze ? 1 : 0,
         clean.stormLightning ? 1 : 0,
         clean.batterySaver ? 1 : 0,
+        clean.globalHotkeys ? 1 : 0,
+        clean.autoCyclePresets ? 1 : 0,
+        clean.perAppRules ? 1 : 0,
         clean.audioReactive ? 1 : 0,
+        AudioProfileToName(clean.audioProfile),
         static_cast<double>(clean.audioSensitivity),
         AudioVizPosToName(clean.audioVizPos),
-        (clean.audioVizStyle == AudioVizStyle::Wave) ? "Wave" : "Bars",
+        AudioVizStyleToName(clean.audioVizStyle),
+        DioramaSceneToName(clean.dioramaScene),
+        DioramaPosToName(clean.dioramaPos),
+        clean.dioramaScale,
         clean.liveWeather ? 1 : 0,
         cityUtf8,
+        pauseExesUtf8,
+        gentleExesUtf8,
+        userPreset1Str,
+        userPreset2Str,
         fpsStr);
 
     if (written <= 0 || static_cast<size_t>(written) >= sizeof(out)) {
