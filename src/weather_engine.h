@@ -4,9 +4,18 @@
 #include "types.h"
 
 #include <d2d1_1.h>
+#include <dwrite.h>
 #include <array>
 
 namespace rime {
+
+enum class ZenDockAction : uint8_t {
+    None = 0,
+    TogglePause = 1,
+    Reset = 2,
+    Skip = 3,
+    Exit = 4
+};
 
 class WeatherEngine {
 public:
@@ -99,6 +108,18 @@ public:
         celebrationTimer_ = 3.0f;
         celebrationPulseAccum_ = 0.35f;
     }
+
+    // Feeds live SMTC Now Playing, Live Weather summary, Pomodoro & Zen Fullscreen state.
+    void SetMediaNowPlaying(const MediaNowPlaying& np) noexcept { mediaNowPlaying_ = np; }
+    void SetLiveWeatherSummary(const wchar_t* text) noexcept;
+    void SetPomodoroState(const PomodoroState& st) noexcept { pomodoroState_ = st; }
+    void SetZenCursor(int localX, int localY, float idleSec) noexcept {
+        zenCursorX_ = localX;
+        zenCursorY_ = localY;
+        zenIdleSec_ = idleSec;
+    }
+    ZenDockAction HitTestZenDock(int localX, int localY, const VirtualScreenBounds& screenBounds) const noexcept;
+    void ReleaseWallpaperResource() noexcept;
 
     // Advances particle simulation, cursor wind, gusts, splashes, melt, and repose relaxation.
     // Zero heap allocations per frame.
@@ -428,6 +449,20 @@ private:
         float* outMaxH) noexcept;
 
     bool EnsureGpuResources(ID2D1DeviceContext* ctx, uint32_t deviceGeneration) noexcept;
+    bool EnsureHudTextResources() noexcept;
+    bool EnsureWallpaperBitmap(ID2D1DeviceContext* ctx, uint32_t deviceGeneration) noexcept;
+    void RenderDesktopWidget(
+        ID2D1Factory1* factory,
+        ID2D1DeviceContext* ctx,
+        const VirtualScreenBounds& screenBounds) noexcept;
+    void RenderZenWallpaperBackdrop(
+        ID2D1DeviceContext* ctx,
+        uint32_t deviceGeneration,
+        const VirtualScreenBounds& screenBounds) noexcept;
+    void RenderZenPomodoroHud(
+        ID2D1DeviceContext* ctx,
+        const VirtualScreenBounds& screenBounds) noexcept;
+    D2D1_RECT_F ComputeZenDockButtonRect(int btnIndex, const VirtualScreenBounds& screenBounds) const noexcept;
     void RebuildEdgeGeometry(
         ID2D1Factory1* factory,
         const std::array<float, kMaxHeightmapCols>& heights,
@@ -615,6 +650,29 @@ private:
     // Pre-allocated scratch contour buffer & O(1) per-frame floor occlusion mask
     std::array<D2D1_POINT_2F, kMaxHeightmapCols + 4> contourScratch_{};
     std::array<uint8_t, kMaxFloorMaskBins> unfilledFloorMask_{};
+
+    // Desktop Minimal Widget + Zen Fullscreen Pomodoro HUD state (lazy-loaded DirectWrite & WIC wallpaper)
+    MediaNowPlaying mediaNowPlaying_{};
+    wchar_t liveWeatherSummary_[96]{};
+    PomodoroState pomodoroState_{};
+    int zenCursorX_ = -1000;
+    int zenCursorY_ = -1000;
+    float zenIdleSec_ = 99.0f;
+    float zenDockAlpha_ = 0.0f;
+    float mediaFadeAlpha_ = 0.0f;
+
+    ComPtr<IDWriteFactory> hudDwriteFactory_;
+    ComPtr<IDWriteTextFormat> fmtWidgetTime_;
+    ComPtr<IDWriteTextFormat> fmtWidgetMeta_;
+    ComPtr<IDWriteTextFormat> fmtWidgetMedia_;
+    ComPtr<IDWriteTextFormat> fmtZenTime_;
+    ComPtr<IDWriteTextFormat> fmtZenPhase_;
+    ComPtr<IDWriteTextFormat> fmtZenMeta_;
+    ComPtr<IDWriteTextFormat> fmtZenDock_;
+
+    ComPtr<ID2D1Bitmap1> wallpaperBitmap_;
+    uint32_t wallpaperDeviceGen_ = 0;
+    bool wallpaperLoadAttempted_ = false;
 };
 
 }  // namespace rime

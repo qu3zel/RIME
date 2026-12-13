@@ -25,6 +25,8 @@ struct DioramaUpdateInput {
     float cursorY = -100.0f;
     bool clicked = false;     // Left-button press edge that happened on the desktop scene
     bool visible = true;      // false when the whole scene is hidden behind windows (skips rasterizing)
+    float lightningFlash = 0.0f;  // 0..1 active atmospheric lightning illumination from WeatherEngine
+    bool isRaining = false;       // true when active WeatherKind::Rain (adds roof/scene micro-glints)
 };
 
 // Self-contained procedural pixel-art desktop diorama renderer.
@@ -167,6 +169,8 @@ private:
     float glowCenterNormX_ = 0.50f;
     float glowCenterNormY_ = 0.72f;
     float glowStrength_ = 0.0f;
+    float lightningFlash_ = 0.0f;
+    bool weatherRaining_ = false;
     bool bitmapDirty_ = true;
     uint32_t rngState_ = 0x5EED1234u;
 };

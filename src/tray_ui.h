@@ -34,9 +34,14 @@ public:
     virtual AppRuleAction GetActiveAppRuleAction() const noexcept { return AppRuleAction::None; }
 
     virtual void TogglePomodoro() noexcept {}
+    virtual void ResetPomodoro() noexcept {}
+    virtual void SkipPomodoroPhase() noexcept {}
+    virtual void SetZenFullscreen(bool enter) noexcept { (void)enter; }
+    virtual PomodoroState GetPomodoroState() const noexcept { return PomodoroState{}; }
     virtual int GetPomodoroRemainingSec() const noexcept { return 0; }
     virtual void OnCheckUpdatesRequested() noexcept {}
     virtual UpdateCheckState GetUpdateCheckState() const noexcept { return UpdateCheckState::Idle; }
+    virtual int GetUpdateDownloadProgress() const noexcept { return 0; }
     virtual const wchar_t* GetUpdateLatestTag() const noexcept { return L""; }
 
     virtual void OnSettingsChanged(const AppSettings& updated, bool immediateSave) noexcept = 0;
@@ -96,7 +101,8 @@ private:
         Weather = 0,
         Effects = 1,
         Scene = 2,
-        System = 3
+        Focus = 3,
+        System = 4
     };
 
     enum class SliderId : int {
@@ -112,7 +118,11 @@ private:
         AudioGain = 8,
         AmbientVol = 9,
         DioramaOffset = 10,
-        Count = 11
+        MixRain = 11,
+        MixFire = 12,
+        MixWind = 13,
+        MixCrickets = 14,
+        Count = 15
     };
 
     struct HeaderParticle {
@@ -214,9 +224,9 @@ private:
     float moodTopR_ = 0.12f;
     float moodTopG_ = 0.17f;
     float moodTopB_ = 0.25f;
-    std::array<float, 18> toggleAnim_{};
-    std::array<float, 11> sliderVisual_{};
-    std::array<float, 11> sliderHoverAnim_{};
+    std::array<float, 24> toggleAnim_{};
+    std::array<float, 15> sliderVisual_{};
+    std::array<float, 15> sliderHoverAnim_{};
     std::array<HeaderParticle, 24> headerParticles_{};
     float audioUiLevel_ = 0.0f;
     float audioUiBeat_ = 0.0f;
@@ -226,6 +236,7 @@ private:
     // DirectWrite (Segoe UI Variable on Win11, graceful fallback to Segoe UI on Win10)
     ComPtr<IDWriteFactory> dwriteFactory_;
     ComPtr<IDWriteTextFormat> fmtHero_;
+    ComPtr<IDWriteTextFormat> fmtFocusClock_;
     ComPtr<IDWriteTextFormat> fmtSection_;
     ComPtr<IDWriteTextFormat> fmtBody_;
     ComPtr<IDWriteTextFormat> fmtBodyMed_;

@@ -328,6 +328,7 @@ void WeatherEngine::ReleaseGpuResources() noexcept {
     for (auto& b : edgeGlowBrushes_) b.Reset();
     edgeGlowGen_ = 0;
     diorama_.ReleaseGpuResources();
+    ReleaseWallpaperResource();
     cachedDeviceGeneration_ = 0;
 
     for (auto& slot : surfaceSlots_) {
@@ -3053,10 +3054,21 @@ void WeatherEngine::Update(float dt, const VirtualScreenBounds& screenBounds) no
         di.audioReactive = settings_.audioReactive;
         di.audioSubBass = audioFrame_.subBass;
         di.audioPulse = audioPulseBloom_;
-        di.visible = !dioramaOccluded_;
+        di.visible = pomodoroState_.zenFullscreen ? settings_.zenShowDiorama : !dioramaOccluded_;
+        di.lightningFlash = lightningFlash_;
+        di.isRaining = (settings_.kind == WeatherKind::Rain);
         diorama_.Update(di);
     }
     dioramaPrevLeftDown_ = dioramaLeftDown;
+
+    // Smooth Ghost Dock fade (Zen Fullscreen) & SMTC Now Playing fade (Desktop Widget + Zen)
+    const float dockTarget = (pomodoroState_.zenFullscreen && zenIdleSec_ < 2.2f) ? 1.0f : 0.0f;
+    zenDockAlpha_ += (dockTarget - zenDockAlpha_) * std::min(1.0f, clampedDt * ((dockTarget > zenDockAlpha_) ? 12.0f : 3.6f));
+    if (zenDockAlpha_ < 0.004f) zenDockAlpha_ = 0.0f;
+
+    const float mediaTarget = (mediaNowPlaying_.hasSession && mediaNowPlaying_.title[0] != L'\0') ? 1.0f : 0.0f;
+    mediaFadeAlpha_ += (mediaTarget - mediaFadeAlpha_) * std::min(1.0f, clampedDt * 4.5f);
+    if (mediaFadeAlpha_ < 0.004f) mediaFadeAlpha_ = 0.0f;
 
     // Record exact end-of-step window bounds so next frame accurately distinguishes interior vs exterior particles.
     for (uint32_t sIdx = 0; sIdx < activeSlotCount_; ++sIdx) {
@@ -4856,11 +4868,16 @@ void WeatherEngine::Render(
     const bool isRain = (kind == WeatherKind::Rain);
     const bool isNightSky = (kind == WeatherKind::Starfall || kind == WeatherKind::Aurora);
 
+    // Release WIC wallpaper bitmap immediately when not in Zen Fullscreen (0 extra VRAM waste!)
+    if (!pomodoroState_.zenFullscreen && wallpaperBitmap_) {
+        ReleaseWallpaperResource();
+    }
+
     // Optional per-monitor hardware clip + fast single-bottom-taskbar hardware scissor clip
     // + exact 2D exclusion layer for open System Tray / Quick Settings / Context Menus / multi-taskbars!
     D2D1_RECT_F activeClipRect = D2D1::RectF(0.0f, 0.0f, viewW, viewH);
     bool pushedMonitorClip = false;
-    if (hasMonitorClip_ && settings_.targetMode != TargetMode::SingleWindow) {
+    if (!pomodoroState_.zenFullscreen && hasMonitorClip_ && settings_.targetMode != TargetMode::SingleWindow) {
         activeClipRect = D2D1::RectF(
             static_cast<float>(monitorClipRect_.left) - originX,
             static_cast<float>(monitorClipRect_.top) - originY,
@@ -4872,22 +4889,24 @@ void WeatherEngine::Render(
     // Fast 0-cost hardware scissor clip when a bottom taskbar spans the entire active frame width.
     std::array<RECT, kMaxFrameExcludes> frameExcludes{};
     uint32_t frameExcludeCount = 0;
-    for (uint32_t i = 0; i < taskbarOccluderCount_; ++i) {
-        const RECT& tb = taskbarOccluders_[i];
-        const float tbL = static_cast<float>(tb.left) - originX;
-        const float tbT = static_cast<float>(tb.top) - originY;
-        const float tbR = static_cast<float>(tb.right) - originX;
-        const float tbB = static_cast<float>(tb.bottom) - originY;
-        if (tbR <= activeClipRect.left || tbL >= activeClipRect.right ||
-            tbB <= activeClipRect.top || tbT >= activeClipRect.bottom) {
-            continue;
-        }
-        if (tbL <= activeClipRect.left + 2.0f && tbR >= activeClipRect.right - 2.0f &&
-            tbB >= activeClipRect.bottom - 2.0f && tbT > activeClipRect.top + 64.0f) {
-            activeClipRect.bottom = std::min(activeClipRect.bottom, tbT);
-            pushedMonitorClip = true;
-        } else if (frameExcludeCount < frameExcludes.size()) {
-            frameExcludes[frameExcludeCount++] = tb;
+    if (!pomodoroState_.zenFullscreen) {
+        for (uint32_t i = 0; i < taskbarOccluderCount_; ++i) {
+            const RECT& tb = taskbarOccluders_[i];
+            const float tbL = static_cast<float>(tb.left) - originX;
+            const float tbT = static_cast<float>(tb.top) - originY;
+            const float tbR = static_cast<float>(tb.right) - originX;
+            const float tbB = static_cast<float>(tb.bottom) - originY;
+            if (tbR <= activeClipRect.left || tbL >= activeClipRect.right ||
+                tbB <= activeClipRect.top || tbT >= activeClipRect.bottom) {
+                continue;
+            }
+            if (tbL <= activeClipRect.left + 2.0f && tbR >= activeClipRect.right - 2.0f &&
+                tbB >= activeClipRect.bottom - 2.0f && tbT > activeClipRect.top + 64.0f) {
+                activeClipRect.bottom = std::min(activeClipRect.bottom, tbT);
+                pushedMonitorClip = true;
+            } else if (frameExcludeCount < frameExcludes.size()) {
+                frameExcludes[frameExcludeCount++] = tb;
+            }
         }
     }
 
@@ -4895,7 +4914,7 @@ void WeatherEngine::Render(
     // If any open window completely covers the active desktop work area (e.g. maximized / fullscreen app),
     // skip ALL rendering immediately (0 draw calls, 0% GPU waste!).
     desktopFullyCovered_ = false;
-    if (settings_.targetMode == TargetMode::DesktopOnly) {
+    if (!pomodoroState_.zenFullscreen && settings_.targetMode == TargetMode::DesktopOnly) {
         for (uint32_t sIdx = 0; sIdx < activeSlotCount_; ++sIdx) {
             const SurfaceSnowState& slot = surfaceSlots_[activeSlotIndices_[sIdx]];
             if (slot.isDesktopFloor) {
@@ -4922,18 +4941,20 @@ void WeatherEngine::Render(
         }
     }
 
-    for (uint32_t i = 0; i < shellOccluderCount_; ++i) {
-        const RECT& sh = shellOccluders_[i];
-        const float shL = static_cast<float>(sh.left) - originX;
-        const float shT = static_cast<float>(sh.top) - originY;
-        const float shR = static_cast<float>(sh.right) - originX;
-        const float shB = static_cast<float>(sh.bottom) - originY;
-        if (shR <= activeClipRect.left || shL >= activeClipRect.right ||
-            shB <= activeClipRect.top || shT >= activeClipRect.bottom) {
-            continue;
-        }
-        if (frameExcludeCount < frameExcludes.size()) {
-            frameExcludes[frameExcludeCount++] = sh;
+    if (!pomodoroState_.zenFullscreen) {
+        for (uint32_t i = 0; i < shellOccluderCount_; ++i) {
+            const RECT& sh = shellOccluders_[i];
+            const float shL = static_cast<float>(sh.left) - originX;
+            const float shT = static_cast<float>(sh.top) - originY;
+            const float shR = static_cast<float>(sh.right) - originX;
+            const float shB = static_cast<float>(sh.bottom) - originY;
+            if (shR <= activeClipRect.left || shL >= activeClipRect.right ||
+                shB <= activeClipRect.top || shT >= activeClipRect.bottom) {
+                continue;
+            }
+            if (frameExcludeCount < frameExcludes.size()) {
+                frameExcludes[frameExcludeCount++] = sh;
+            }
         }
     }
 
@@ -5223,6 +5244,42 @@ void WeatherEngine::Render(
         }
     };
 
+    // 0. Dedicated Fullscreen Zen Pomodoro Mode (clean wallpaper + live weather + optional diorama + Zen HUD)
+    if (pomodoroState_.zenFullscreen) {
+        RenderZenWallpaperBackdrop(ctx, deviceGeneration, screenBounds);
+        RenderAurora(factory, ctx, screenBounds);
+        RenderThunderstorm(ctx, screenBounds);
+
+        const bool useAliasedBitmaps = (kind == WeatherKind::Snow || kind == WeatherKind::Embers ||
+                                        kind == WeatherKind::Fireflies || kind == WeatherKind::Bokeh);
+        if (useAliasedBitmaps) {
+            ctx->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+        }
+        ctx->SetTransform(D2D1::Matrix3x2F::Identity());
+        for (uint32_t i = 0; i < desiredParticleCount_; ++i) {
+            const WeatherParticle& p = particles_[i];
+            if (!p.spawned) continue;
+            drawParticle(p);
+        }
+        if (useAliasedBitmaps) {
+            ctx->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        }
+        ctx->SetTransform(D2D1::Matrix3x2F::Identity());
+        RenderStarfallMeteors(ctx, screenBounds);
+        RenderClickRipples(ctx, screenBounds);
+
+        if (settings_.zenShowDiorama && settings_.dioramaScene != DioramaScene::Off) {
+            const D2D1_RECT_F zenDioRect = ComputeDioramaLocalRect(screenBounds);
+            diorama_.Render(ctx, deviceGeneration, zenDioRect, settings_.particleOpacity, dayNightTint_);
+        }
+
+        RenderZenPomodoroHud(ctx, screenBounds);
+        ctx->SetTransform(D2D1::Matrix3x2F::Identity());
+        if (pushedShellExcludeLayer) ctx->PopLayer();
+        if (pushedMonitorClip) ctx->PopAxisAlignedClip();
+        return;
+    }
+
     // 0. Aurora curtains (when Aurora mode active) + Distant Thunderstorm flash & wet-window rims.
     RenderAurora(factory, ctx, screenBounds);
     RenderThunderstorm(ctx, screenBounds);
@@ -5481,6 +5538,9 @@ void WeatherEngine::Render(
     if (useAliasedBitmaps) {
         ctx->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
     }
+
+    // 3.5. Optional desktop-only Minimal Clock / Live Weather / SMTC Now Playing widget.
+    RenderDesktopWidget(factory, ctx, screenBounds);
 
     // 4. Optional desktop-only Audio Spectrum (Hz Equalizer / Wave / Edge Glow) widget.
     RenderAudioVisualizer(factory, ctx, screenBounds);

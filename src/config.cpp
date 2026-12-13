@@ -315,6 +315,8 @@ const char* AmbientModeToName(AmbientSoundMode m) noexcept {
         case AmbientSoundMode::Rain:      return "Rain";
         case AmbientSoundMode::Fireplace: return "Fireplace";
         case AmbientSoundMode::Wind:      return "Wind";
+        case AmbientSoundMode::Crickets:  return "Crickets";
+        case AmbientSoundMode::Mixer:     return "Mixer";
         case AmbientSoundMode::Auto:
         default:                          return "Auto";
     }
@@ -324,7 +326,41 @@ AmbientSoundMode NameToAmbientMode(const char* val) noexcept {
     if (EqualsIgnoreCaseAscii(val, "Rain"))      return AmbientSoundMode::Rain;
     if (EqualsIgnoreCaseAscii(val, "Fireplace")) return AmbientSoundMode::Fireplace;
     if (EqualsIgnoreCaseAscii(val, "Wind"))      return AmbientSoundMode::Wind;
+    if (EqualsIgnoreCaseAscii(val, "Crickets"))  return AmbientSoundMode::Crickets;
+    if (EqualsIgnoreCaseAscii(val, "Mixer"))     return AmbientSoundMode::Mixer;
     return AmbientSoundMode::Auto;
+}
+
+const char* WidgetPosToName(DesktopWidgetPos p) noexcept {
+    switch (p) {
+        case DesktopWidgetPos::TopCenter:  return "TopCenter";
+        case DesktopWidgetPos::TopRight:   return "TopRight";
+        case DesktopWidgetPos::BottomLeft: return "BottomLeft";
+        case DesktopWidgetPos::TopLeft:
+        default:                           return "TopLeft";
+    }
+}
+
+DesktopWidgetPos NameToWidgetPos(const char* val) noexcept {
+    if (EqualsIgnoreCaseAscii(val, "TopCenter"))  return DesktopWidgetPos::TopCenter;
+    if (EqualsIgnoreCaseAscii(val, "TopRight"))   return DesktopWidgetPos::TopRight;
+    if (EqualsIgnoreCaseAscii(val, "BottomLeft")) return DesktopWidgetPos::BottomLeft;
+    return DesktopWidgetPos::TopLeft;
+}
+
+const char* PomodoroPresetToName(PomodoroPreset p) noexcept {
+    switch (p) {
+        case PomodoroPreset::Deep50_10:  return "50_10";
+        case PomodoroPreset::Sprint15_3: return "15_3";
+        case PomodoroPreset::Classic25_5:
+        default:                         return "25_5";
+    }
+}
+
+PomodoroPreset NameToPomodoroPreset(const char* val) noexcept {
+    if (EqualsIgnoreCaseAscii(val, "50_10")) return PomodoroPreset::Deep50_10;
+    if (EqualsIgnoreCaseAscii(val, "15_3"))  return PomodoroPreset::Sprint15_3;
+    return PomodoroPreset::Classic25_5;
 }
 
 const char* UiLanguageToName(UiLanguage l) noexcept {
@@ -625,6 +661,42 @@ bool ConfigManager::LoadFromFile(const wchar_t* filePath, AppSettings& inOutSett
                     inOutSettings.uiLanguage = NameToUiLanguage(val);
                 } else if (EqualsIgnoreCaseAscii(key, "ui_theme")) {
                     inOutSettings.uiTheme = NameToUiTheme(val);
+                } else if (EqualsIgnoreCaseAscii(key, "ambient_mix_rain")) {
+                    inOutSettings.ambientMixRain = std::strtof(val, nullptr);
+                } else if (EqualsIgnoreCaseAscii(key, "ambient_mix_fire")) {
+                    inOutSettings.ambientMixFire = std::strtof(val, nullptr);
+                } else if (EqualsIgnoreCaseAscii(key, "ambient_mix_wind")) {
+                    inOutSettings.ambientMixWind = std::strtof(val, nullptr);
+                } else if (EqualsIgnoreCaseAscii(key, "ambient_mix_crickets")) {
+                    inOutSettings.ambientMixCrickets = std::strtof(val, nullptr);
+                } else if (EqualsIgnoreCaseAscii(key, "ambient_chime")) {
+                    inOutSettings.ambientChime = ParseBoolValue(val, inOutSettings.ambientChime);
+                } else if (EqualsIgnoreCaseAscii(key, "desktop_widget")) {
+                    inOutSettings.desktopWidget = ParseBoolValue(val, inOutSettings.desktopWidget);
+                } else if (EqualsIgnoreCaseAscii(key, "widget_clock")) {
+                    inOutSettings.widgetShowClock = ParseBoolValue(val, inOutSettings.widgetShowClock);
+                } else if (EqualsIgnoreCaseAscii(key, "widget_media")) {
+                    inOutSettings.widgetShowMedia = ParseBoolValue(val, inOutSettings.widgetShowMedia);
+                } else if (EqualsIgnoreCaseAscii(key, "widget_pos")) {
+                    inOutSettings.widgetPos = NameToWidgetPos(val);
+                } else if (EqualsIgnoreCaseAscii(key, "schedule_enabled")) {
+                    inOutSettings.scheduleEnabled = ParseBoolValue(val, inOutSettings.scheduleEnabled);
+                } else if (EqualsIgnoreCaseAscii(key, "schedule_day_hour")) {
+                    inOutSettings.scheduleDayHour = static_cast<int32_t>(std::strtol(val, nullptr, 10));
+                } else if (EqualsIgnoreCaseAscii(key, "schedule_night_hour")) {
+                    inOutSettings.scheduleNightHour = static_cast<int32_t>(std::strtol(val, nullptr, 10));
+                } else if (EqualsIgnoreCaseAscii(key, "schedule_day_preset")) {
+                    inOutSettings.scheduleDayPreset = NameToPreset(val);
+                } else if (EqualsIgnoreCaseAscii(key, "schedule_night_preset")) {
+                    inOutSettings.scheduleNightPreset = NameToPreset(val);
+                } else if (EqualsIgnoreCaseAscii(key, "pomodoro_preset")) {
+                    inOutSettings.pomodoroPreset = NameToPomodoroPreset(val);
+                } else if (EqualsIgnoreCaseAscii(key, "zen_dim_wallpaper")) {
+                    inOutSettings.zenDimWallpaper = ParseBoolValue(val, inOutSettings.zenDimWallpaper);
+                } else if (EqualsIgnoreCaseAscii(key, "zen_auto_ambient")) {
+                    inOutSettings.zenAutoAmbient = ParseBoolValue(val, inOutSettings.zenAutoAmbient);
+                } else if (EqualsIgnoreCaseAscii(key, "zen_show_diorama")) {
+                    inOutSettings.zenShowDiorama = ParseBoolValue(val, inOutSettings.zenShowDiorama);
                 } else if (EqualsIgnoreCaseAscii(key, "fps_cap")) {
                     if (EqualsIgnoreCaseAscii(val, "Native") || EqualsIgnoreCaseAscii(val, "0")) {
                         inOutSettings.fpsCap = FramePacingMode::Native;
@@ -707,7 +779,7 @@ bool ConfigManager::SaveImmediate(const AppSettings& settings) noexcept {
     FormatUserPreset(clean.userPresets[0], userPreset1Str, sizeof(userPreset1Str));
     FormatUserPreset(clean.userPresets[1], userPreset2Str, sizeof(userPreset2Str));
 
-    char out[4096]{};
+    char out[6144]{};
     const int written = std::snprintf(
         out,
         sizeof(out),
@@ -749,6 +821,24 @@ bool ConfigManager::SaveImmediate(const AppSettings& settings) noexcept {
         "ambient_sound=%d\r\n"
         "ambient_sound_mode=%s\r\n"
         "ambient_sound_volume=%.3f\r\n"
+        "ambient_mix_rain=%.3f\r\n"
+        "ambient_mix_fire=%.3f\r\n"
+        "ambient_mix_wind=%.3f\r\n"
+        "ambient_mix_crickets=%.3f\r\n"
+        "ambient_chime=%d\r\n"
+        "desktop_widget=%d\r\n"
+        "widget_clock=%d\r\n"
+        "widget_media=%d\r\n"
+        "widget_pos=%s\r\n"
+        "schedule_enabled=%d\r\n"
+        "schedule_day_hour=%d\r\n"
+        "schedule_night_hour=%d\r\n"
+        "schedule_day_preset=%s\r\n"
+        "schedule_night_preset=%s\r\n"
+        "pomodoro_preset=%s\r\n"
+        "zen_dim_wallpaper=%d\r\n"
+        "zen_auto_ambient=%d\r\n"
+        "zen_show_diorama=%d\r\n"
         "diorama_scene=%s\r\n"
         "diorama_pos=%s\r\n"
         "diorama_scale=%u\r\n"
@@ -800,6 +890,24 @@ bool ConfigManager::SaveImmediate(const AppSettings& settings) noexcept {
         clean.ambientSound ? 1 : 0,
         AmbientModeToName(clean.ambientSoundMode),
         static_cast<double>(clean.ambientSoundVolume),
+        static_cast<double>(clean.ambientMixRain),
+        static_cast<double>(clean.ambientMixFire),
+        static_cast<double>(clean.ambientMixWind),
+        static_cast<double>(clean.ambientMixCrickets),
+        clean.ambientChime ? 1 : 0,
+        clean.desktopWidget ? 1 : 0,
+        clean.widgetShowClock ? 1 : 0,
+        clean.widgetShowMedia ? 1 : 0,
+        WidgetPosToName(clean.widgetPos),
+        clean.scheduleEnabled ? 1 : 0,
+        static_cast<int>(clean.scheduleDayHour),
+        static_cast<int>(clean.scheduleNightHour),
+        PresetToName(clean.scheduleDayPreset),
+        PresetToName(clean.scheduleNightPreset),
+        PomodoroPresetToName(clean.pomodoroPreset),
+        clean.zenDimWallpaper ? 1 : 0,
+        clean.zenAutoAmbient ? 1 : 0,
+        clean.zenShowDiorama ? 1 : 0,
         DioramaSceneToName(clean.dioramaScene),
         DioramaPosToName(clean.dioramaPos),
         clean.dioramaScale,

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(Rime VERSION 1.2.0 LANGUAGES CXX RC)
+project(Rime VERSION 1.3.0 LANGUAGES CXX RC)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -12,11 +12,13 @@ add_executable(Rime WIN32
     src/window_tracker.cpp
     src/weather_engine.cpp
     src/weather_effects.cpp
+    src/zen_hud.cpp
     src/desktop_diorama.cpp
     src/tray_ui.cpp
     src/audio_reactor.cpp
     src/ambient_sound.cpp
     src/live_weather.cpp
+    src/media_tracker.cpp
     resources/rime.rc
 )
 
@@ -71,6 +73,7 @@ target_link_libraries(Rime PRIVATE
     shell32
     user32
     ole32
+    windowscodecs
     winhttp
 )
 

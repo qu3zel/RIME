@@ -64,6 +64,8 @@ constexpr UINT_PTR kCmdToggleBatterySaver = 2047;
 constexpr UINT_PTR kCmdToggleStartWindows = 2048;
 constexpr UINT_PTR kCmdToggleIcicles      = 2049;
 constexpr UINT_PTR kCmdToggleAmbientSound = 2051;
+constexpr UINT_PTR kCmdToggleDesktopWidget= 2052;
+constexpr UINT_PTR kCmdZenFullscreen      = 2053;
 constexpr UINT_PTR kCmdOpenSettings       = 2050;
 constexpr UINT_PTR kCmdVizOff             = 2060;
 constexpr UINT_PTR kCmdVizTopLeft         = 2061;
@@ -177,7 +179,7 @@ uint32_t ResolveAdaptiveUiAccentRgb(ThemePalette palette, WeatherKind kind, uint
             case WeatherKind::Starfall:  return 0xA5B4FCu;
             case WeatherKind::Aurora:    return 0x34D399u;
             case WeatherKind::Fireflies: return 0xBEF264u;
-            case WeatherKind::Dandelion: return 0xE7E5D4u;
+            case WeatherKind::Dandelion: return 0xEAB308u;
             case WeatherKind::Bokeh:     return 0xFDBA74u;
             case WeatherKind::Snow:
             default:                     return 0x7DD3FCu;
@@ -259,11 +261,11 @@ constexpr D2D1_RECT_F kRectPauseBtn  = {268.0f, 26.0f, 296.0f, 54.0f};
 constexpr D2D1_RECT_F kRectPinBtn    = {302.0f, 26.0f, 330.0f, 54.0f};
 constexpr D2D1_RECT_F kRectCloseBtn  = {336.0f, 26.0f, 364.0f, 54.0f};
 
-// 4-Tab Liquid Segmented Rail
+// 5-Tab Liquid Segmented Rail (Weather | Effects | Scene | Focus | System)
 constexpr D2D1_RECT_F kRectTabRail   = {16.0f, 116.0f, 372.0f, 148.0f};
 D2D1_RECT_F RectTab(int idx) noexcept {
     constexpr float innerPad = 3.0f;
-    constexpr float w = (kContentW - innerPad * 2.0f) / 4.0f;  // 87.5f
+    constexpr float w = (kContentW - innerPad * 2.0f) / 5.0f;  // 70.0f
     const float x = kPadX + innerPad + static_cast<float>(idx) * w;
     return D2D1::RectF(x, 119.0f, x + w, 145.0f);
 }
@@ -296,81 +298,123 @@ D2D1_RECT_F RectWeatherSlider(int row) noexcept {
 }
 constexpr D2D1_RECT_F kRectBottomSnowRow = {22.0f, 568.0f, 366.0f, 596.0f};
 
-// --- Tab 1: Effects (Color Mood + Visual FX + Audio-Reactive + Procedural Ambient Soundscape) ---
+// --- Tab 1: Effects (Color Mood + Visual FX + Audio-Reactive + Layered Ambient Sound Mixer) ---
 D2D1_RECT_F RectThemeSwatch(int idx) noexcept {
     constexpr float w = 56.0f;
     constexpr float gap = 4.0f;
     const float x = kPadX + static_cast<float>(idx) * (w + gap);
-    return D2D1::RectF(x, 174.0f, x + w, 201.0f);
+    return D2D1::RectF(x, 173.0f, x + w, 198.0f);
 }
-constexpr D2D1_RECT_F kRectEffectsCard = {16.0f, 207.0f, 372.0f, 396.0f};
+constexpr D2D1_RECT_F kRectEffectsCard = {16.0f, 203.0f, 372.0f, 372.0f};
 D2D1_RECT_F RectEffectRow(int idx) noexcept {
-    const float y = 210.0f + static_cast<float>(idx) * 23.0f;
-    return D2D1::RectF(22.0f, y, 366.0f, y + 22.0f);
+    const float y = 205.0f + static_cast<float>(idx) * 20.5f;
+    return D2D1::RectF(22.0f, y, 366.0f, y + 20.0f);
 }
-constexpr D2D1_RECT_F kRectAudioCard   = {16.0f, 402.0f, 372.0f, 526.0f};
-constexpr D2D1_RECT_F kRectAudioRow    = {22.0f, 405.0f, 366.0f, 428.0f};
+constexpr D2D1_RECT_F kRectAudioCard   = {16.0f, 377.0f, 372.0f, 493.0f};
+constexpr D2D1_RECT_F kRectAudioRow    = {22.0f, 380.0f, 366.0f, 401.0f};
 D2D1_RECT_F RectAudioProfile(int idx) noexcept {
     constexpr float w = 108.0f;
     constexpr float gap = 4.0f;
     const float x = 28.0f + static_cast<float>(idx) * (w + gap);
-    return D2D1::RectF(x, 431.0f, x + w, 452.0f);
+    return D2D1::RectF(x, 404.0f, x + w, 424.0f);
 }
-constexpr D2D1_RECT_F kRectAudioGainSlider = {28.0f, 455.0f, 360.0f, 475.0f};
+constexpr D2D1_RECT_F kRectAudioGainSlider = {28.0f, 426.0f, 360.0f, 445.0f};
 D2D1_RECT_F RectVizPos(int idx) noexcept {
     constexpr float w = 63.2f;
     constexpr float gap = 4.0f;
     const float x = 28.0f + static_cast<float>(idx) * (w + gap);
-    return D2D1::RectF(x, 478.0f, x + w, 499.0f);
+    return D2D1::RectF(x, 448.0f, x + w, 467.0f);
 }
 D2D1_RECT_F RectVizStyle(int idx) noexcept {
     constexpr float w = 108.0f;
     constexpr float gap = 4.0f;
     const float x = 28.0f + static_cast<float>(idx) * (w + gap);
-    return D2D1::RectF(x, 502.0f, x + w, 522.0f);
+    return D2D1::RectF(x, 470.0f, x + w, 489.0f);
 }
-constexpr D2D1_RECT_F kRectAmbientCard = {16.0f, 532.0f, 372.0f, 606.0f};
-constexpr D2D1_RECT_F kRectAmbientRow  = {22.0f, 535.0f, 366.0f, 557.0f};
+constexpr D2D1_RECT_F kRectAmbientCard = {16.0f, 499.0f, 372.0f, 606.0f};
+constexpr D2D1_RECT_F kRectAmbientRow  = {22.0f, 502.0f, 366.0f, 523.0f};
 D2D1_RECT_F RectAmbientMode(int idx) noexcept {
-    constexpr float w = 80.0f;
-    constexpr float gap = 4.0f;
+    constexpr float gap = 3.0f;
+    constexpr float w = (332.0f - gap * 5.0f) / 6.0f;  // 52.83f
     const float x = 28.0f + static_cast<float>(idx) * (w + gap);
-    return D2D1::RectF(x, 559.0f, x + w, 579.0f);
+    return D2D1::RectF(x, 526.0f, x + w, 546.0f);
 }
-constexpr D2D1_RECT_F kRectAmbientVolSlider = {28.0f, 582.0f, 360.0f, 603.0f};
+D2D1_RECT_F RectMixerFader(int ch) noexcept {
+    // 2x2 compact layered mixer channels (0=Rain, 1=Fire, 2=Wind, 3=Crickets)
+    const int row = ch / 2;
+    const int col = ch % 2;
+    constexpr float w = 162.0f;
+    constexpr float gap = 8.0f;
+    const float x = 28.0f + static_cast<float>(col) * (w + gap);
+    const float y = 550.0f + static_cast<float>(row) * 16.5f;
+    return D2D1::RectF(x, y, x + w, y + 15.0f);
+}
+constexpr D2D1_RECT_F kRectAmbientVolSlider = {28.0f, 584.0f, 360.0f, 603.0f};
 
-// --- Tab 2: Scene (10 Cozy Pixel-Art Companions + Placement + Scale + Fine Offset X) ---
+// --- Tab 2: Scene (10 Cozy Pixel-Art Companions + Placement + Minimal Desktop Widget) ---
 D2D1_RECT_F RectDioramaCard(int idx) noexcept {
     constexpr float w = 174.0f;
     constexpr float gap = 8.0f;
     const int row = idx / 2;
     const int col = idx % 2;
     const float x = kPadX + static_cast<float>(col) * (w + gap);
-    const float y = 173.0f + static_cast<float>(row) * 54.0f;
-    return D2D1::RectF(x, y, x + w, y + 49.0f);
+    const float y = 169.0f + static_cast<float>(row) * 45.5f;
+    return D2D1::RectF(x, y, x + w, y + 41.5f);
 }
-constexpr D2D1_RECT_F kRectScenePlacementCard = {16.0f, 444.0f, 372.0f, 606.0f};
+constexpr D2D1_RECT_F kRectScenePlacementCard = {16.0f, 401.0f, 372.0f, 508.0f};
 D2D1_RECT_F RectDioramaPos(int idx) noexcept {
     constexpr float w = 108.0f;
     constexpr float gap = 4.0f;
     const float x = 28.0f + static_cast<float>(idx) * (w + gap);
-    return D2D1::RectF(x, 466.0f, x + w, 489.0f);
+    return D2D1::RectF(x, 408.0f, x + w, 429.0f);
 }
 D2D1_RECT_F RectDioramaScale(int idx) noexcept {
     constexpr float w = 108.0f;
     constexpr float gap = 4.0f;
     const float x = 28.0f + static_cast<float>(idx) * (w + gap);
-    return D2D1::RectF(x, 510.0f, x + w, 533.0f);
+    return D2D1::RectF(x, 434.0f, x + w, 455.0f);
 }
-constexpr D2D1_RECT_F kRectDioramaOffsetSlider = {28.0f, 540.0f, 360.0f, 563.0f};
+constexpr D2D1_RECT_F kRectDioramaOffsetSlider = {28.0f, 460.0f, 360.0f, 482.0f};
 
-// --- Tab 3: System (Display Mode + FPS + Automation + Lang/Theme/Update + Per-App Rules) ---
-constexpr D2D1_RECT_F kRectDisplayCard     = {16.0f, 156.0f, 372.0f, 230.0f};
-constexpr D2D1_RECT_F kRectModeDesktop     = {28.0f, 163.0f, 136.0f, 187.0f};
-constexpr D2D1_RECT_F kRectModeDesktopOnly = {140.0f, 163.0f, 248.0f, 187.0f};
-constexpr D2D1_RECT_F kRectModeTarget      = {252.0f, 163.0f, 360.0f, 187.0f};
-constexpr D2D1_RECT_F kRectTargetDrop      = {28.0f, 194.0f, 326.0f, 220.0f};
-constexpr D2D1_RECT_F kRectTargetRefr      = {330.0f, 194.0f, 360.0f, 220.0f};
+constexpr D2D1_RECT_F kRectWidgetCard      = {16.0f, 514.0f, 372.0f, 606.0f};
+constexpr D2D1_RECT_F kRectWidgetMasterRow = {22.0f, 517.0f, 366.0f, 539.0f};
+constexpr D2D1_RECT_F kRectWidgetClockBtn  = {28.0f, 544.0f, 191.0f, 566.0f};
+constexpr D2D1_RECT_F kRectWidgetMediaBtn  = {197.0f, 544.0f, 360.0f, 566.0f};
+D2D1_RECT_F RectWidgetPos(int idx) noexcept {
+    constexpr float gap = 4.0f;
+    constexpr float w = (332.0f - gap * 3.0f) / 4.0f;  // 80.0f
+    const float x = 28.0f + static_cast<float>(idx) * (w + gap);
+    return D2D1::RectF(x, 572.0f, x + w, 595.0f);
+}
+
+// --- Tab 3: Focus (Dedicated Pomodoro Studio + Fullscreen Clean-Wallpaper Zen Mode) ---
+constexpr D2D1_RECT_F kRectFocusHeroCard   = {16.0f, 156.0f, 372.0f, 336.0f};
+constexpr D2D1_RECT_F kRectPomoStartBtn    = {28.0f, 292.0f, 196.0f, 324.0f};
+constexpr D2D1_RECT_F kRectPomoResetBtn    = {202.0f, 292.0f, 278.0f, 324.0f};
+constexpr D2D1_RECT_F kRectPomoSkipBtn     = {284.0f, 292.0f, 360.0f, 324.0f};
+
+constexpr D2D1_RECT_F kRectZenCard         = {16.0f, 344.0f, 372.0f, 478.0f};
+constexpr D2D1_RECT_F kRectZenLaunchBtn    = {28.0f, 355.0f, 360.0f, 391.0f};
+constexpr D2D1_RECT_F kRectZenDimRow       = {22.0f, 419.0f, 366.0f, 445.0f};
+constexpr D2D1_RECT_F kRectZenDioramaRow   = {22.0f, 447.0f, 366.0f, 473.0f};
+
+constexpr D2D1_RECT_F kRectRhythmCard      = {16.0f, 486.0f, 372.0f, 604.0f};
+D2D1_RECT_F RectPomoPreset(int idx) noexcept {
+    constexpr float w = 108.0f;
+    constexpr float gap = 4.0f;
+    const float x = 28.0f + static_cast<float>(idx) * (w + gap);
+    return D2D1::RectF(x, 511.0f, x + w, 536.0f);
+}
+constexpr D2D1_RECT_F kRectPomoChimeRow    = {22.0f, 544.0f, 366.0f, 569.0f};
+constexpr D2D1_RECT_F kRectPomoAutoAmbRow  = {22.0f, 571.0f, 366.0f, 597.0f};
+
+// --- Tab 4: System (Display Mode + FPS + Automation/Schedule + Lang/Theme/Updater + Per-App Rules) ---
+constexpr D2D1_RECT_F kRectDisplayCard     = {16.0f, 156.0f, 372.0f, 226.0f};
+constexpr D2D1_RECT_F kRectModeDesktop     = {28.0f, 162.0f, 136.0f, 186.0f};
+constexpr D2D1_RECT_F kRectModeDesktopOnly = {140.0f, 162.0f, 248.0f, 186.0f};
+constexpr D2D1_RECT_F kRectModeTarget      = {252.0f, 162.0f, 360.0f, 186.0f};
+constexpr D2D1_RECT_F kRectTargetDrop      = {28.0f, 192.0f, 326.0f, 218.0f};
+constexpr D2D1_RECT_F kRectTargetRefr      = {330.0f, 192.0f, 360.0f, 218.0f};
 
 D2D1_RECT_F RectMonitorBtn(int idx, int count) noexcept {
     const int n = std::max(1, count);
@@ -378,33 +422,36 @@ D2D1_RECT_F RectMonitorBtn(int idx, int count) noexcept {
     const float totalW = 332.0f - gap * static_cast<float>(n - 1);
     const float w = totalW / static_cast<float>(n);
     const float x = 28.0f + static_cast<float>(idx) * (w + gap);
-    return D2D1::RectF(x, 194.0f, x + w, 220.0f);
+    return D2D1::RectF(x, 192.0f, x + w, 218.0f);
 }
 
-constexpr D2D1_RECT_F kRectFpsCard     = {16.0f, 236.0f, 372.0f, 292.0f};
+constexpr D2D1_RECT_F kRectFpsCard     = {16.0f, 232.0f, 372.0f, 282.0f};
 D2D1_RECT_F RectFpsBtn(int idx) noexcept {
     constexpr float w = 108.0f;
     constexpr float gap = 4.0f;
     const float x = 28.0f + static_cast<float>(idx) * (w + gap);
-    return D2D1::RectF(x, 259.0f, x + w, 284.0f);
+    return D2D1::RectF(x, 253.0f, x + w, 276.0f);
 }
 
-constexpr D2D1_RECT_F kRectAutoCard    = {16.0f, 298.0f, 372.0f, 466.0f};
+constexpr D2D1_RECT_F kRectAutoCard    = {16.0f, 288.0f, 372.0f, 474.0f};
 D2D1_RECT_F RectSystemRow(int idx) noexcept {
-    const float y = 301.0f + static_cast<float>(idx) * 23.0f;
-    return D2D1::RectF(22.0f, y, 366.0f, y + 22.0f);
+    const float y = 291.0f + static_cast<float>(idx) * 21.5f;
+    return D2D1::RectF(22.0f, y, 366.0f, y + 20.5f);
 }
-constexpr D2D1_RECT_F kRectCityChip    = {194.0f, 394.0f, 314.0f, 414.0f};
+constexpr D2D1_RECT_F kRectCityChip    = {194.0f, 378.0f, 314.0f, 397.0f};
+constexpr D2D1_RECT_F kRectSchedRow    = {22.0f, 444.0f, 366.0f, 470.0f};
+constexpr D2D1_RECT_F kRectSchedDayBtn   = {170.0f, 447.0f, 240.0f, 467.0f};
+constexpr D2D1_RECT_F kRectSchedNightBtn = {244.0f, 447.0f, 314.0f, 467.0f};
 
-constexpr D2D1_RECT_F kRectPrefsCard   = {16.0f, 472.0f, 372.0f, 508.0f};
-constexpr D2D1_RECT_F kRectLangBtn     = {28.0f, 478.0f, 126.0f, 502.0f};
-constexpr D2D1_RECT_F kRectThemeBtn    = {131.0f, 478.0f, 240.0f, 502.0f};
-constexpr D2D1_RECT_F kRectUpdateBtn   = {245.0f, 478.0f, 360.0f, 502.0f};
+constexpr D2D1_RECT_F kRectPrefsCard   = {16.0f, 480.0f, 372.0f, 514.0f};
+constexpr D2D1_RECT_F kRectLangBtn     = {28.0f, 485.0f, 124.0f, 509.0f};
+constexpr D2D1_RECT_F kRectThemeBtn    = {129.0f, 485.0f, 236.0f, 509.0f};
+constexpr D2D1_RECT_F kRectUpdateBtn   = {241.0f, 485.0f, 360.0f, 509.0f};
 
-constexpr D2D1_RECT_F kRectRulesCard   = {16.0f, 514.0f, 372.0f, 606.0f};
-constexpr D2D1_RECT_F kRectRulePause   = {28.0f, 543.0f, 136.0f, 568.0f};
-constexpr D2D1_RECT_F kRectRuleGentle  = {140.0f, 543.0f, 248.0f, 568.0f};
-constexpr D2D1_RECT_F kRectRuleClear   = {252.0f, 543.0f, 360.0f, 568.0f};
+constexpr D2D1_RECT_F kRectRulesCard   = {16.0f, 520.0f, 372.0f, 606.0f};
+constexpr D2D1_RECT_F kRectRulePause   = {28.0f, 547.0f, 136.0f, 571.0f};
+constexpr D2D1_RECT_F kRectRuleGentle  = {140.0f, 547.0f, 248.0f, 571.0f};
+constexpr D2D1_RECT_F kRectRuleClear   = {252.0f, 547.0f, 360.0f, 571.0f};
 
 static constexpr const wchar_t* kQuickCities[7] = {
     L"", L"Istanbul", L"Ankara", L"Izmir", L"London", L"Tokyo", L"New York"
@@ -544,13 +591,14 @@ bool TrayUI::Initialize(HINSTANCE hInstance, ID2D1Factory1* sharedD2DFactory, IT
         return true;
     };
 
-    if (!makeFmt(fmtHero_,    L"Segoe UI Variable Display", DWRITE_FONT_WEIGHT_SEMI_BOLD, 18.0f, DWRITE_TEXT_ALIGNMENT_LEADING) ||
-        !makeFmt(fmtSection_, L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_SEMI_BOLD, 11.5f, DWRITE_TEXT_ALIGNMENT_LEADING) ||
-        !makeFmt(fmtBody_,    L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_REGULAR,   12.0f, DWRITE_TEXT_ALIGNMENT_LEADING) ||
-        !makeFmt(fmtBodyMed_, L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_MEDIUM,    11.5f, DWRITE_TEXT_ALIGNMENT_LEADING) ||
-        !makeFmt(fmtCenter_,  L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_MEDIUM,    11.5f, DWRITE_TEXT_ALIGNMENT_CENTER)  ||
-        !makeFmt(fmtRight_,   L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_MEDIUM,    11.0f, DWRITE_TEXT_ALIGNMENT_TRAILING)||
-        !makeFmt(fmtCaption_, L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_REGULAR,   10.5f, DWRITE_TEXT_ALIGNMENT_LEADING)) {
+    if (!makeFmt(fmtHero_,       L"Segoe UI Variable Display", DWRITE_FONT_WEIGHT_SEMI_BOLD,   18.0f, DWRITE_TEXT_ALIGNMENT_LEADING) ||
+        !makeFmt(fmtFocusClock_, L"Segoe UI Variable Display", DWRITE_FONT_WEIGHT_EXTRA_LIGHT, 52.0f, DWRITE_TEXT_ALIGNMENT_CENTER)  ||
+        !makeFmt(fmtSection_,    L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_SEMI_BOLD,   11.5f, DWRITE_TEXT_ALIGNMENT_LEADING) ||
+        !makeFmt(fmtBody_,       L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_REGULAR,     12.0f, DWRITE_TEXT_ALIGNMENT_LEADING) ||
+        !makeFmt(fmtBodyMed_,    L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_MEDIUM,      11.5f, DWRITE_TEXT_ALIGNMENT_LEADING) ||
+        !makeFmt(fmtCenter_,     L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_MEDIUM,      11.5f, DWRITE_TEXT_ALIGNMENT_CENTER)  ||
+        !makeFmt(fmtRight_,      L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_MEDIUM,      11.0f, DWRITE_TEXT_ALIGNMENT_TRAILING)||
+        !makeFmt(fmtCaption_,    L"Segoe UI Variable Text",    DWRITE_FONT_WEIGHT_REGULAR,     10.5f, DWRITE_TEXT_ALIGNMENT_LEADING)) {
         return false;
     }
 
@@ -584,6 +632,7 @@ void TrayUI::Shutdown() noexcept {
     ReleaseFlyoutRenderResources();
 
     fmtHero_.Reset();
+    fmtFocusClock_.Reset();
     fmtSection_.Reset();
     fmtBody_.Reset();
     fmtBodyMed_.Reset();
@@ -848,7 +897,9 @@ void TrayUI::ShowContextMenu() noexcept {
     AppendMenuW(rootMenu, MF_STRING | (s.icicles             ? MF_CHECKED : 0), kCmdToggleIcicles,      Tr(tr, L"Window Icicles",           L"Buz Sarkıtları"));
     AppendMenuW(rootMenu, MF_STRING | (s.stormLightning      ? MF_CHECKED : 0), kCmdToggleLightning,    Tr(tr, L"Storm Lightning",          L"Şimşek & Fırtına"));
     AppendMenuW(rootMenu, MF_STRING | (s.audioReactive       ? MF_CHECKED : 0), kCmdToggleAudioSync,    Tr(tr, L"Audio-Reactive Sync",      L"Müzik Senkronizasyonu"));
-    AppendMenuW(rootMenu, MF_STRING | (s.ambientSound        ? MF_CHECKED : 0), kCmdToggleAmbientSound, Tr(tr, L"Ambient Soundscape",       L"Ortam Sesleri"));
+    AppendMenuW(rootMenu, MF_STRING | (s.ambientSound        ? MF_CHECKED : 0), kCmdToggleAmbientSound,  Tr(tr, L"Ambient Soundscape",       L"Ortam Sesleri"));
+    AppendMenuW(rootMenu, MF_STRING | (s.desktopWidget       ? MF_CHECKED : 0), kCmdToggleDesktopWidget, Tr(tr, L"Desktop Clock & Media",    L"Masaüstü Saat & Müzik"));
+    AppendMenuW(rootMenu, MF_STRING | (host_->GetPomodoroState().zenFullscreen ? MF_CHECKED : 0), kCmdZenFullscreen, Tr(tr, L"Fullscreen Zen Pomodoro", L"Tam Ekran Zen Pomodoro"));
     if (vizMenu)     AppendMenuW(rootMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(vizMenu),     Tr(tr, L"Audio Visualizer (Desktop)", L"Ses Görselleştirici"));
     if (dioramaMenu) AppendMenuW(rootMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(dioramaMenu), Tr(tr, L"Cozy Desktop Scene",         L"Masaüstü Sahnesi"));
     AppendMenuW(rootMenu, MF_STRING | (s.liveWeather         ? MF_CHECKED : 0), kCmdToggleLiveWeather,  Tr(tr, L"Live Weather Sync",        L"Canlı Hava Durumu"));
@@ -900,27 +951,33 @@ void TrayUI::SyncAnimationTargetsImmediate() noexcept {
     tabSlideOffset_ = 0.0f;
     tabFadeAlpha_ = 1.0f;
 
-    const bool toggles[18] = {
+    const bool toggles[24] = {
         s.bottomEdgeSnow,
         s.dayNightTint, s.rimeFrost, s.icicles, s.windowDroplets,
         s.cursorWind, s.clickRipple, s.typingBreeze, s.stormLightning,
         s.audioReactive,
         s.autoPauseFullscreen, s.batterySaver, s.globalHotkeys, s.perAppRules,
-        s.liveWeather, s.hideInCapture, startWithWindowsCached_, s.ambientSound
+        s.liveWeather, s.hideInCapture, startWithWindowsCached_, s.ambientSound,
+        s.desktopWidget, s.zenDimWallpaper, s.zenShowDiorama, s.ambientChime,
+        s.zenAutoAmbient, s.scheduleEnabled
     };
-    for (size_t i = 0; i < 18; ++i) toggleAnim_[i] = toggles[i] ? 1.0f : 0.0f;
+    for (size_t i = 0; i < 24; ++i) toggleAnim_[i] = toggles[i] ? 1.0f : 0.0f;
 
-    sliderVisual_[0] = (static_cast<float>(s.particleCount) - 50.0f) / 1450.0f;
-    sliderVisual_[1] = (s.fallSpeed - 0.30f) / 2.20f;
-    sliderVisual_[2] = (s.windDirection + 1.00f) * 0.5f;
-    sliderVisual_[3] = s.gustiness;
-    sliderVisual_[4] = (s.particleSize - 0.50f) / 1.30f;
-    sliderVisual_[5] = (s.particleOpacity - 0.25f) / 0.75f;
-    sliderVisual_[6] = (s.accumSpeed - 0.20f) / 2.30f;
-    sliderVisual_[7] = (s.maxPileScale - 0.40f) / 1.40f;
-    sliderVisual_[8] = (s.audioSensitivity - 0.25f) / 2.25f;
-    sliderVisual_[9] = (s.ambientSoundVolume - 0.05f) / 0.95f;
+    sliderVisual_[0]  = (static_cast<float>(s.particleCount) - 50.0f) / 1450.0f;
+    sliderVisual_[1]  = (s.fallSpeed - 0.30f) / 2.20f;
+    sliderVisual_[2]  = (s.windDirection + 1.00f) * 0.5f;
+    sliderVisual_[3]  = s.gustiness;
+    sliderVisual_[4]  = (s.particleSize - 0.50f) / 1.30f;
+    sliderVisual_[5]  = (s.particleOpacity - 0.25f) / 0.75f;
+    sliderVisual_[6]  = (s.accumSpeed - 0.20f) / 2.30f;
+    sliderVisual_[7]  = (s.maxPileScale - 0.40f) / 1.40f;
+    sliderVisual_[8]  = (s.audioSensitivity - 0.25f) / 2.25f;
+    sliderVisual_[9]  = (s.ambientSoundVolume - 0.05f) / 0.95f;
     sliderVisual_[10] = (s.dioramaOffsetX + 1.00f) * 0.5f;
+    sliderVisual_[11] = s.ambientMixRain;
+    sliderVisual_[12] = s.ambientMixFire;
+    sliderVisual_[13] = s.ambientMixWind;
+    sliderVisual_[14] = s.ambientMixCrickets;
     sliderHoverAnim_.fill(0.0f);
     animInitialized_ = true;
 }
@@ -1101,7 +1158,7 @@ void TrayUI::CommitCityEdit(bool apply, bool explicitSubmit) noexcept {
 }
 
 void TrayUI::SwitchTab(int targetIdx) noexcept {
-    const int clamped = std::clamp(targetIdx, 0, 3);
+    const int clamped = std::clamp(targetIdx, 0, 4);
     const int prevT = static_cast<int>(activeTab_);
     if (prevT != clamped) {
         CommitCityEdit(true);
@@ -1195,20 +1252,22 @@ bool TrayUI::StepAnimation(float dt) noexcept {
     moodTopB_ = ExpApproach(moodTopB_, tB, 7.0f, cDt);
 
     // 4. Individual Spring Toggle Switch Knobs
-    const bool toggles[18] = {
+    const bool toggles[24] = {
         s.bottomEdgeSnow,
         s.dayNightTint, s.rimeFrost, s.icicles, s.windowDroplets,
         s.cursorWind, s.clickRipple, s.typingBreeze, s.stormLightning,
         s.audioReactive,
         s.autoPauseFullscreen, s.batterySaver, s.globalHotkeys, s.perAppRules,
-        s.liveWeather, s.hideInCapture, startWithWindowsCached_, s.ambientSound
+        s.liveWeather, s.hideInCapture, startWithWindowsCached_, s.ambientSound,
+        s.desktopWidget, s.zenDimWallpaper, s.zenShowDiorama, s.ambientChime,
+        s.zenAutoAmbient, s.scheduleEnabled
     };
-    for (size_t i = 0; i < 18; ++i) {
+    for (size_t i = 0; i < 24; ++i) {
         toggleAnim_[i] = ExpApproach(toggleAnim_[i], toggles[i] ? 1.0f : 0.0f, 22.0f, cDt);
     }
 
     // 5. Smooth Spring Sliders + Thumb Hover Expansion
-    const float sliderTargets[11] = {
+    const float sliderTargets[15] = {
         (static_cast<float>(s.particleCount) - 50.0f) / 1450.0f,
         (s.fallSpeed - 0.30f) / 2.20f,
         (s.windDirection + 1.00f) * 0.5f,
@@ -1219,15 +1278,20 @@ bool TrayUI::StepAnimation(float dt) noexcept {
         (s.maxPileScale - 0.40f) / 1.40f,
         (s.audioSensitivity - 0.25f) / 2.25f,
         (s.ambientSoundVolume - 0.05f) / 0.95f,
-        (s.dioramaOffsetX + 1.00f) * 0.5f
+        (s.dioramaOffsetX + 1.00f) * 0.5f,
+        s.ambientMixRain,
+        s.ambientMixFire,
+        s.ambientMixWind,
+        s.ambientMixCrickets
     };
-    for (int i = 0; i < 11; ++i) {
+    for (int i = 0; i < 15; ++i) {
         const float spd = (activeSlider_ == static_cast<SliderId>(i)) ? 42.0f : 18.0f;
         sliderVisual_[i] = ExpApproach(sliderVisual_[i], std::clamp(sliderTargets[i], 0.0f, 1.0f), spd, cDt);
         const bool hov = (activeSlider_ == static_cast<SliderId>(i)) ||
                          (activeTab_ == FlyoutTab::Weather && i < 8 && hoveredControlId_ == 140 + i) ||
                          (activeTab_ == FlyoutTab::Effects && i == 8 && hoveredControlId_ == 228) ||
                          (activeTab_ == FlyoutTab::Effects && i == 9 && hoveredControlId_ == 255) ||
+                         (activeTab_ == FlyoutTab::Effects && i >= 11 && hoveredControlId_ == 256 + (i - 11)) ||
                          (activeTab_ == FlyoutTab::Scene && i == 10 && hoveredControlId_ == 288);
         sliderHoverAnim_[i] = ExpApproach(sliderHoverAnim_[i], hov ? 1.0f : 0.0f, 20.0f, cDt);
     }
@@ -1437,30 +1501,30 @@ void TrayUI::RenderFlyoutTo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) noe
     const D2D1_COLOR_F accentCol = D2D1::ColorF(accentR_, accentG_, accentB_, 1.0f);
     const float openEase = 1.0f - (1.0f - std::clamp(openAnim_, 0.0f, 1.0f)) * (1.0f - std::clamp(openAnim_, 0.0f, 1.0f));
 
-    // Cohesive Fluent 2 Acrylic Theme Tokens (Dark Nordic Obsidian vs. Frosted Porcelain Light)
-    const uint32_t colTextPrimary   = light ? 0x161922u : kColTextPrimary;
-    const uint32_t colTextSecondary = light ? 0x454B5Cu : kColTextSecondary;
-    const uint32_t colTextMuted     = light ? 0x676E80u : kColTextMuted;
+    // Handcrafted Warm Stone / Obsidian Fluent 2 Acrylic Theme Tokens (Zero generic slate/purple slop)
+    const uint32_t colTextPrimary   = light ? 0x18171Cu : 0xF6F5F2u;
+    const uint32_t colTextSecondary = light ? 0x4A4852u : 0xB8B5BEu;
+    const uint32_t colTextMuted     = light ? 0x6B6874u : 0x8A8792u;
     const uint32_t colWarn          = light ? 0xB45309u : kColWarning;
-    const uint32_t colDropdownBg    = light ? 0xF8FAFCu : kColDropdownBg;
-    const D2D1_COLOR_F colCardFill  = light ? D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.62f)
-                                            : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.042f);
-    const D2D1_COLOR_F colCardStroke= light ? D2D1::ColorF(0.08f, 0.11f, 0.18f, 0.09f)
-                                            : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.072f);
-    const D2D1_COLOR_F colHairline  = light ? D2D1::ColorF(0.08f, 0.11f, 0.18f, 0.07f)
-                                            : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.055f);
+    const uint32_t colDropdownBg    = light ? 0xF8F7F4u : 0x18181Cu;
+    const D2D1_COLOR_F colCardFill  = light ? D2D1::ColorF(1.0f, 0.996f, 0.988f, 0.68f)
+                                            : D2D1::ColorF(1.0f, 0.99f, 0.98f, 0.036f);
+    const D2D1_COLOR_F colCardStroke= light ? D2D1::ColorF(0.11f, 0.10f, 0.09f, 0.095f)
+                                            : D2D1::ColorF(1.0f, 0.99f, 0.98f, 0.068f);
+    const D2D1_COLOR_F colHairline  = light ? D2D1::ColorF(0.11f, 0.10f, 0.09f, 0.068f)
+                                            : D2D1::ColorF(1.0f, 0.99f, 0.98f, 0.052f);
 
     rt->BeginDraw();
     rt->SetTransform(D2D1::Matrix3x2F::Identity());
-    // Keep Acrylic backdrop tint consistent so DWM blur never flashes as an empty ghost box during rise/dismiss.
+    // Warm Alabaster Paper (Light) vs. Warm Charcoal Obsidian (Dark) Acrylic surface
     if (light) {
         rt->Clear(hasSystemBackdrop_
-                      ? D2D1::ColorF(0.952f, 0.960f, 0.976f, 0.84f)
-                      : D2D1::ColorF(0.948f, 0.956f, 0.972f, 1.00f));
+                      ? D2D1::ColorF(0.958f, 0.953f, 0.941f, 0.86f)
+                      : D2D1::ColorF(0.955f, 0.950f, 0.938f, 1.00f));
     } else {
         rt->Clear(hasSystemBackdrop_
-                      ? D2D1::ColorF(0.075f, 0.080f, 0.098f, 0.82f)
-                      : D2D1::ColorF(0.082f, 0.086f, 0.102f, 1.00f));
+                      ? D2D1::ColorF(0.072f, 0.072f, 0.082f, 0.84f)
+                      : D2D1::ColorF(0.078f, 0.078f, 0.088f, 1.00f));
     }
 
     bool pushedOpenFade = false;
@@ -1748,26 +1812,27 @@ void TrayUI::RenderFlyoutTo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) noe
     }
 
     // =========================================================================
-    // 2. 4-TAB LIQUID SPRING SEGMENTED RAIL (Weather | Effects | Scene | System)
+    // 2. 5-TAB LIQUID SPRING SEGMENTED RAIL (Weather | Effects | Scene | Focus | System)
     // =========================================================================
     {
-        fillRR(kRectTabRail, 10.0f, light ? D2D1::ColorF(0.08f, 0.11f, 0.18f, 0.055f) : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.045f));
+        fillRR(kRectTabRail, 10.0f, light ? D2D1::ColorF(0.10f, 0.09f, 0.08f, 0.055f) : D2D1::ColorF(1.0f, 0.99f, 0.98f, 0.042f));
         strokeRR(kRectTabRail, 10.0f, colCardStroke, 1.0f);
 
         constexpr float innerPad = 3.0f;
-        constexpr float tabW = (kContentW - innerPad * 2.0f) / 4.0f;
+        constexpr float tabW = (kContentW - innerPad * 2.0f) / 5.0f;
         const float indX = kPadX + innerPad + tabIndicatorPos_ * tabW;
         const D2D1_RECT_F indRect = D2D1::RectF(indX, 119.0f, indX + tabW, 145.0f);
-        fillRR(indRect, 7.5f, light ? D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.94f) : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.135f));
-        strokeRR(indRect, 7.5f, light ? D2D1::ColorF(0.08f, 0.11f, 0.18f, 0.13f) : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.16f), 1.0f);
+        fillRR(indRect, 7.5f, light ? D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.95f) : D2D1::ColorF(1.0f, 0.99f, 0.98f, 0.13f));
+        strokeRR(indRect, 7.5f, light ? D2D1::ColorF(0.10f, 0.09f, 0.08f, 0.13f) : D2D1::ColorF(1.0f, 0.99f, 0.98f, 0.15f), 1.0f);
 
-        const wchar_t* kTabNames[4] = {
+        const wchar_t* kTabNames[5] = {
             Tr(tr, L"Weather", L"Hava"),
-            Tr(tr, L"Effects", L"Efektler"),
+            Tr(tr, L"Effects", L"Efekt"),
             Tr(tr, L"Scene",   L"Sahne"),
+            Tr(tr, L"Focus",   L"Odak"),
             Tr(tr, L"System",  L"Sistem")
         };
-        for (int t = 0; t < 4; ++t) {
+        for (int t = 0; t < 5; ++t) {
             const D2D1_RECT_F trRect = RectTab(t);
             const bool sel = (static_cast<int>(activeTab_) == t);
             const bool hov = !dropdownOpen_ && PtInRectDip(hoverDip_.x, hoverDip_.y, trRect);
@@ -1891,7 +1956,7 @@ void TrayUI::RenderFlyoutTo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) noe
             Tr(tr, L"Storm lightning & wet rims",   L"Şimşek & ıslak kenar parıltısı")
         };
         for (int i = 0; i < 8; ++i) {
-            if (i > 0) drawHairline(28.0f, 360.0f, 210.0f + static_cast<float>(i) * 23.0f);
+            if (i > 0) drawHairline(28.0f, 360.0f, 205.0f + static_cast<float>(i) * 20.5f);
             drawToggleRow(RectEffectRow(i), kEffectNames[i], 1 + i);
         }
 
@@ -1899,7 +1964,7 @@ void TrayUI::RenderFlyoutTo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) noe
         drawToggleRow(kRectAudioRow, Tr(tr, L"Audio-reactive sync", L"Müzik senkronizasyonu"), 9);
         if (s.audioReactive) {
             const float mx0 = 258.0f;
-            const float baseY = 422.0f;
+            const float baseY = 396.0f;
             for (int b = 0; b < 8; ++b) {
                 const float phase = std::abs(std::sin(animClock_ * (7.5f + static_cast<float>(b) * 1.1f) + static_cast<float>(b) * 0.85f));
                 const float weight = (b < 3) ? (0.55f + 0.45f * audioUiBeat_) : (0.45f + 0.55f * phase);
@@ -1908,7 +1973,7 @@ void TrayUI::RenderFlyoutTo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) noe
                 const float bx = mx0 + static_cast<float>(b) * 6.5f;
                 fillRR(D2D1::RectF(bx, baseY - bh, bx + 3.6f, baseY), 1.6f,
                        audioUiSignal_ ? D2D1::ColorF(accentR_, accentG_, accentB_, 0.65f + 0.35f * norm)
-                                      : (light ? D2D1::ColorF(0.08f, 0.11f, 0.18f, 0.18f) : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.22f)));
+                                      : (light ? D2D1::ColorF(0.10f, 0.09f, 0.08f, 0.18f) : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.22f)));
             }
         }
         drawPill(RectAudioProfile(0), Tr(tr, L"Balanced",   L"Dengeli"),    s.audioProfile == AudioProfile::Balanced,  0u, true);
@@ -1930,17 +1995,66 @@ void TrayUI::RenderFlyoutTo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) noe
         for (int i = 0; i < 5; ++i) {
             drawPill(RectVizPos(i), kPosNames[i], s.audioVizPos == kPosVals[i]);
         }
-        drawPill(RectVizStyle(0), Tr(tr, L"Bars",      L"Çubuklar"),  s.audioVizStyle == AudioVizStyle::Bars);
-        drawPill(RectVizStyle(1), Tr(tr, L"Wave",      L"Dalga"),     s.audioVizStyle == AudioVizStyle::Wave);
+        drawPill(RectVizStyle(0), Tr(tr, L"Bars",      L"Çubuklar"),    s.audioVizStyle == AudioVizStyle::Bars);
+        drawPill(RectVizStyle(1), Tr(tr, L"Wave",      L"Dalga"),       s.audioVizStyle == AudioVizStyle::Wave);
         drawPill(RectVizStyle(2), Tr(tr, L"Edge Glow", L"Kenar Işığı"), s.audioVizStyle == AudioVizStyle::EdgeGlow);
 
-        // Zero-Asset Procedural Ambient Soundscape Card
+        // Zero-Asset Procedural Ambient Soundscape + 4-Channel Layered Mixer Card
         drawCard(kRectAmbientCard, 12.0f);
         drawToggleRow(kRectAmbientRow, Tr(tr, L"Ambient soundscape", L"Ortam sesleri (DSP)"), 17);
-        drawPill(RectAmbientMode(0), Tr(tr, L"Auto", L"Oto"),    s.ambientSoundMode == AmbientSoundMode::Auto,      0u, s.ambientSound);
-        drawPill(RectAmbientMode(1), Tr(tr, L"Rain", L"Yağmur"), s.ambientSoundMode == AmbientSoundMode::Rain,      0u, s.ambientSound);
-        drawPill(RectAmbientMode(2), Tr(tr, L"Fire", L"Ateş"),   s.ambientSoundMode == AmbientSoundMode::Fireplace, 0u, s.ambientSound);
-        drawPill(RectAmbientMode(3), Tr(tr, L"Wind", L"Rüzgar"), s.ambientSoundMode == AmbientSoundMode::Wind,      0u, s.ambientSound);
+        const wchar_t* kAmbLabels[6] = {
+            Tr(tr, L"Auto",   L"Oto"),
+            Tr(tr, L"Rain",   L"Yağm"),
+            Tr(tr, L"Fire",   L"Ateş"),
+            Tr(tr, L"Wind",   L"Rüzg"),
+            Tr(tr, L"Night",  L"Gece"),
+            Tr(tr, L"Mix",    L"Miks")
+        };
+        static constexpr AmbientSoundMode kAmbVals[6] = {
+            AmbientSoundMode::Auto, AmbientSoundMode::Rain, AmbientSoundMode::Fireplace,
+            AmbientSoundMode::Wind, AmbientSoundMode::Crickets, AmbientSoundMode::Mixer
+        };
+        for (int i = 0; i < 6; ++i) {
+            drawPill(RectAmbientMode(i), kAmbLabels[i], s.ambientSoundMode == kAmbVals[i], 0u, s.ambientSound);
+        }
+
+        if (s.ambientSoundMode == AmbientSoundMode::Mixer) {
+            // Compact 2x2 layered channel mini-faders (click/drag horizontally to blend Rain + Fire + Wind + Night!)
+            const wchar_t* kMixNames[4] = {
+                Tr(tr, L"Rain",  L"Yağm"),
+                Tr(tr, L"Fire",  L"Ateş"),
+                Tr(tr, L"Wind",  L"Rüzg"),
+                Tr(tr, L"Night", L"Gece")
+            };
+            for (int ch = 0; ch < 4; ++ch) {
+                const D2D1_RECT_F mr = RectMixerFader(ch);
+                const float val = std::clamp(sliderVisual_[11 + ch], 0.0f, 1.0f);
+                const float cy = 0.5f * (mr.top + mr.bottom);
+                const float trL = mr.left + 38.0f;
+                const float trR = mr.right - 28.0f;
+                drawTxt(kMixNames[ch], fmtCaption_.Get(), D2D1::RectF(mr.left, mr.top, trL - 2.0f, mr.bottom), HexColor(colTextSecondary));
+                fillRR(D2D1::RectF(trL, cy - 2.0f, trR, cy + 2.0f), 2.0f,
+                       light ? D2D1::ColorF(0.10f, 0.09f, 0.08f, 0.14f) : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.13f));
+                const float knobX = trL + val * (trR - trL);
+                if (val > 0.01f) {
+                    fillRR(D2D1::RectF(trL, cy - 2.0f, knobX, cy + 2.0f), 2.0f,
+                           D2D1::ColorF(accentR_, accentG_, accentB_, s.ambientSound ? 0.92f : 0.42f));
+                }
+                br->SetColor(light ? D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f) : HexColor(0xF6F5F2u));
+                rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(knobX, cy), 4.0f, 4.0f), br);
+                if (light) {
+                    br->SetColor(D2D1::ColorF(0.10f, 0.09f, 0.08f, 0.25f));
+                    rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(knobX, cy), 4.0f, 4.0f), br, 1.0f);
+                }
+                wchar_t pctBuf[12]{};
+                swprintf_s(pctBuf, L"%d%%", static_cast<int>(std::lround(val * 100.0f)));
+                drawTxt(pctBuf, fmtRight_.Get(), D2D1::RectF(trR + 2.0f, mr.top, mr.right, mr.bottom), HexColor(colTextMuted));
+            }
+        } else {
+            drawTxt(Tr(tr, L"Syncs thunder with lightning · pick Mix to blend channels",
+                           L"Şimşekle gök gürültüsü senkron · katmanlı ses için Miks seç"),
+                    fmtCaption_.Get(), D2D1::RectF(28.0f, 554.0f, 360.0f, 578.0f), HexColor(colTextMuted, 0.88f));
+        }
 
         wchar_t volBuf[24]{};
         swprintf_s(volBuf, L"%d%%", static_cast<int>(std::lround(s.ambientSoundVolume * 100.0f)));
@@ -1980,21 +2094,19 @@ void TrayUI::RenderFlyoutTo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) noe
                                              : D2D1::ColorF(1.0f, 1.0f, 1.0f, hov ? 0.12f : 0.065f)), sel ? 1.25f : 1.0f);
 
             br->SetColor(HexColor(visDot, sel ? 1.0f : 0.80f));
-            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cr.left + 13.0f, cr.top + 16.5f), 3.6f, 3.6f), br);
+            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cr.left + 13.0f, cr.top + 14.0f), 3.3f, 3.3f), br);
 
-            drawTxt(kScenes[i].title, fmtBodyMed_.Get(), D2D1::RectF(cr.left + 23.0f, cr.top + 6.0f, cr.right - 8.0f, cr.top + 26.0f),
+            drawTxt(kScenes[i].title, fmtBodyMed_.Get(), D2D1::RectF(cr.left + 22.0f, cr.top + 4.0f, cr.right - 8.0f, cr.top + 22.0f),
                     sel ? HexColor(colTextPrimary) : HexColor(hov ? colTextPrimary : colTextSecondary));
-            drawTxt(kScenes[i].desc, fmtCaption_.Get(), D2D1::RectF(cr.left + 11.0f, cr.top + 26.0f, cr.right - 8.0f, cr.bottom - 4.0f),
+            drawTxt(kScenes[i].desc, fmtCaption_.Get(), D2D1::RectF(cr.left + 11.0f, cr.top + 22.0f, cr.right - 8.0f, cr.bottom - 3.0f),
                     HexColor(colTextMuted));
         }
 
         drawCard(kRectScenePlacementCard, 12.0f);
-        drawTxt(Tr(tr, L"Placement", L"Konum"), fmtCaption_.Get(), D2D1::RectF(28.0f, 450.0f, 360.0f, 464.0f), HexColor(colTextMuted));
         drawPill(RectDioramaPos(0), Tr(tr, L"Bottom Left",  L"Sol Alt"),  s.dioramaPos == DioramaPosition::BottomLeft);
         drawPill(RectDioramaPos(1), Tr(tr, L"Center",       L"Orta"),     s.dioramaPos == DioramaPosition::BottomCenter);
         drawPill(RectDioramaPos(2), Tr(tr, L"Bottom Right", L"Sağ Alt"),  s.dioramaPos == DioramaPosition::BottomRight);
 
-        drawTxt(Tr(tr, L"Scale", L"Boyut"), fmtCaption_.Get(), D2D1::RectF(28.0f, 494.0f, 360.0f, 508.0f), HexColor(colTextMuted));
         drawPill(RectDioramaScale(0), Tr(tr, L"Small 2×",  L"Küçük 2×"), s.dioramaScale == 2u);
         drawPill(RectDioramaScale(1), Tr(tr, L"Medium 3×", L"Orta 3×"),  s.dioramaScale == 3u);
         drawPill(RectDioramaScale(2), Tr(tr, L"Large 4×",  L"Büyük 4×"), s.dioramaScale == 4u);
@@ -2003,10 +2115,100 @@ void TrayUI::RenderFlyoutTo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) noe
         swprintf_s(offBuf, L"%+d%%", static_cast<int>(std::lround(s.dioramaOffsetX * 100.0f)));
         drawSliderRow(kRectDioramaOffsetSlider, Tr(tr, L"Offset X", L"Yatay kaydır"), 10, offBuf);
 
-        drawTxt(Tr(tr, L"Lives behind open windows & system tray · reacts to music", L"Pencerelerin ve tepsinin arkasında yaşar · müziğe tepki verir"),
-                fmtCaption_.Get(), D2D1::RectF(28.0f, 571.0f, 360.0f, 594.0f), HexColor(colTextMuted, 0.88f));
+        drawTxt(Tr(tr, L"Behind open windows & taskbar · reacts to lightning & rain",
+                       L"Pencere & tepsi arkasında · şimşek ve yağmura tepki verir"),
+                fmtCaption_.Get(), D2D1::RectF(28.0f, 486.0f, 360.0f, 504.0f), HexColor(colTextMuted, 0.88f));
+
+        // Desktop-Only Minimal Clock / Live Weather / SMTC Now Playing Widget Card
+        drawCard(kRectWidgetCard, 12.0f);
+        drawToggleRow(kRectWidgetMasterRow, Tr(tr, L"Desktop widget (Clock & Media)", L"Masaüstü widget (Saat & Müzik)"), 18);
+        drawPill(kRectWidgetClockBtn, Tr(tr, L"Clock & Date", L"Saat & Tarih"),   s.widgetShowClock, 0u, s.desktopWidget);
+        drawPill(kRectWidgetMediaBtn, Tr(tr, L"Now Playing",  L"Şimdi Çalıyor"),  s.widgetShowMedia, 0u, s.desktopWidget);
+        const wchar_t* kWPos[4] = {
+            Tr(tr, L"Top L", L"Sol Ü"), Tr(tr, L"Top C", L"Üst Orta"),
+            Tr(tr, L"Top R", L"Sağ Ü"), Tr(tr, L"Bot L", L"Sol A")
+        };
+        static constexpr DesktopWidgetPos kWPosVals[4] = {
+            DesktopWidgetPos::TopLeft, DesktopWidgetPos::TopCenter,
+            DesktopWidgetPos::TopRight, DesktopWidgetPos::BottomLeft
+        };
+        for (int i = 0; i < 4; ++i) {
+            drawPill(RectWidgetPos(i), kWPos[i], s.widgetPos == kWPosVals[i], 0u, s.desktopWidget);
+        }
+    } else if (activeTab_ == FlyoutTab::Focus) {
+        // Tab 3: Dedicated Focus / Pomodoro Studio & Fullscreen Clean-Wallpaper Zen Mode
+        const PomodoroState ps = host_->GetPomodoroState();
+        const int rem = std::max(0, ps.remainingSec);
+        const int mm = rem / 60;
+        const int ss = rem % 60;
+        const int sessNum = std::clamp((ps.completedSessions % 4) + 1, 1, 4);
+        const bool isRunning = ps.active && !ps.paused;
+
+        // 1. Focal Editorial Pomodoro Studio Card
+        drawCard(kRectFocusHeroCard, 12.0f);
+        wchar_t phaseHdr[64]{};
+        if (ps.phase == PomodoroPhase::Focus) {
+            swprintf_s(phaseHdr, Tr(tr, L"DEEP FOCUS  ·  SESSION %d / 4", L"DERİN ODAK  ·  OTURUM %d / 4"), sessNum);
+        } else if (ps.phase == PomodoroPhase::ShortBreak) {
+            wcsncpy_s(phaseHdr, Tr(tr, L"SHORT BREAK  ·  REST", L"KISA MOLA  ·  DİNLEN"), _TRUNCATE);
+        } else {
+            wcsncpy_s(phaseHdr, Tr(tr, L"LONG BREAK  ·  RECHARGE", L"UZUN MOLA  ·  DİNLEN"), _TRUNCATE);
+        }
+        drawTxt(phaseHdr, fmtCenter_.Get(), D2D1::RectF(28.0f, 165.0f, 360.0f, 183.0f),
+                isRunning ? accentCol : HexColor(colTextMuted));
+
+        wchar_t clockTxt[16]{};
+        swprintf_s(clockTxt, L"%02d:%02d", mm, ss);
+        drawTxt(clockTxt, fmtFocusClock_.Get(), D2D1::RectF(28.0f, 184.0f, 360.0f, 250.0f), HexColor(colTextPrimary));
+
+        // Hairline 2px progress bar + 4 session dots
+        const float prog = (ps.totalSec > 0) ? std::clamp(1.0f - static_cast<float>(rem) / static_cast<float>(ps.totalSec), 0.0f, 1.0f) : 0.0f;
+        fillRR(D2D1::RectF(84.0f, 258.0f, 304.0f, 260.5f), 1.2f,
+               light ? D2D1::ColorF(0.10f, 0.09f, 0.08f, 0.12f) : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.12f));
+        if (prog > 0.004f) {
+            fillRR(D2D1::RectF(84.0f, 258.0f, 84.0f + 220.0f * prog, 260.5f), 1.2f, accentCol);
+        }
+        const int doneDots = ps.completedSessions % 4;
+        for (int d = 0; d < 4; ++d) {
+            const float dx = 194.0f + (static_cast<float>(d) - 1.5f) * 14.0f;
+            const bool activeDot = (d < doneDots) || (d == doneDots && ps.active && ps.phase == PomodoroPhase::Focus);
+            br->SetColor(activeDot ? accentCol : HexColor(colTextMuted, 0.35f));
+            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(dx, 274.0f), activeDot ? 3.2f : 2.3f, activeDot ? 3.2f : 2.3f), br);
+        }
+
+        drawPill(kRectPomoStartBtn,
+                 isRunning ? Tr(tr, L"⏸  Pause", L"⏸  Duraklat")
+                           : (ps.active ? Tr(tr, L"▶  Resume", L"▶  Devam Et") : Tr(tr, L"▶  Start Focus", L"▶  Odaklan")),
+                 true, 0u, true);
+        drawPill(kRectPomoResetBtn, Tr(tr, L"↺ Reset", L"↺ Sıfırla"), false);
+        drawPill(kRectPomoSkipBtn,  Tr(tr, L"⏭ Skip",  L"⏭ Geç"),     false);
+
+        // 2. Fullscreen Clean-Wallpaper Zen Mode Card
+        drawCard(kRectZenCard, 12.0f);
+        drawPill(kRectZenLaunchBtn,
+                 ps.zenFullscreen ? Tr(tr, L"✕  Exit Fullscreen Zen", L"✕  Tam Ekran Zen'den Çık")
+                                  : Tr(tr, L"⛶  Enter Fullscreen Zen Mode", L"⛶  Tam Ekran Zen Modu"),
+                 true, 0u, true);
+        drawTxt(Tr(tr, L"Wallpaper & weather only · hides taskbar & icons · Esc to exit",
+                       L"Sadece duvar kağıdı & hava · görev çubuğu gizlenir · Esc ile çık"),
+                fmtCaption_.Get(), D2D1::RectF(28.0f, 396.0f, 360.0f, 414.0f), HexColor(colTextMuted, 0.90f));
+        drawHairline(28.0f, 360.0f, 418.0f);
+        drawToggleRow(kRectZenDimRow,     Tr(tr, L"Dim wallpaper for calm contrast", L"Duvar kağıdını hafif karart"), 19);
+        drawHairline(28.0f, 360.0f, 446.0f);
+        drawToggleRow(kRectZenDioramaRow, Tr(tr, L"Show diorama in Fullscreen Zen",  L"Zen modunda sahneyi göster"),  20);
+
+        // 3. Session Rhythm & Audio Card
+        drawCard(kRectRhythmCard, 12.0f);
+        drawTxt(Tr(tr, L"Session rhythm", L"Oturum ritmi"), fmtCaption_.Get(), D2D1::RectF(28.0f, 492.0f, 360.0f, 507.0f), HexColor(colTextMuted));
+        drawPill(RectPomoPreset(0), Tr(tr, L"Classic 25/5",  L"Klasik 25/5"),  s.pomodoroPreset == PomodoroPreset::Classic25_5, 0u, true);
+        drawPill(RectPomoPreset(1), Tr(tr, L"Deep 50/10",    L"Derin 50/10"),  s.pomodoroPreset == PomodoroPreset::Deep50_10,   0u, true);
+        drawPill(RectPomoPreset(2), Tr(tr, L"Sprint 15/3",   L"Hızlı 15/3"),   s.pomodoroPreset == PomodoroPreset::Sprint15_3,  0u, true);
+        drawHairline(28.0f, 360.0f, 542.0f);
+        drawToggleRow(kRectPomoChimeRow,   Tr(tr, L"Wind chime sound on complete",   L"Bitişte rüzgar çanı sesi"),     21);
+        drawHairline(28.0f, 360.0f, 570.0f);
+        drawToggleRow(kRectPomoAutoAmbRow, Tr(tr, L"Auto-play ambient while focusing", L"Odakta ortam sesini aç"),      22);
     } else {
-        // Tab 3: System
+        // Tab 4: System
         drawCard(kRectDisplayCard, 12.0f);
         drawPill(kRectModeDesktop,     Tr(tr, L"Full Desktop",  L"Tüm Masaüstü"),    s.targetMode == TargetMode::DesktopWide);
         drawPill(kRectModeDesktopOnly, Tr(tr, L"Desktop Only",  L"Sadece Masaüstü"), s.targetMode == TargetMode::DesktopOnly, 0u, true);
@@ -2042,10 +2244,10 @@ void TrayUI::RenderFlyoutTo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) noe
 
         // Frame Pacing & Detected Native Hz Card
         drawCard(kRectFpsCard, 12.0f);
-        drawTxt(Tr(tr, L"Frame pacing", L"Kare hızı"), fmtCaption_.Get(), D2D1::RectF(28.0f, 241.0f, 180.0f, 256.0f), HexColor(colTextMuted));
+        drawTxt(Tr(tr, L"Frame pacing", L"Kare hızı"), fmtCaption_.Get(), D2D1::RectF(28.0f, 236.0f, 180.0f, 251.0f), HexColor(colTextMuted));
         wchar_t hzStr[48]{};
         swprintf_s(hzStr, Tr(tr, L"%u Hz monitor detected", L"%u Hz ekran algılandı"), nativeHz);
-        drawTxt(hzStr, fmtRight_.Get(), D2D1::RectF(180.0f, 241.0f, 360.0f, 256.0f), accentCol);
+        drawTxt(hzStr, fmtRight_.Get(), D2D1::RectF(180.0f, 236.0f, 360.0f, 251.0f), accentCol);
 
         wchar_t nativeLbl[28]{};
         swprintf_s(nativeLbl, Tr(tr, L"Native (%u Hz)", L"Doğal (%u Hz)"), nativeHz);
@@ -2053,7 +2255,7 @@ void TrayUI::RenderFlyoutTo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) noe
         drawPill(RectFpsBtn(1), L"60 FPS",  s.fpsCap == FramePacingMode::Fps60);
         drawPill(RectFpsBtn(2), nativeLbl,  s.fpsCap == FramePacingMode::Native, 0u, true);
 
-        // Automation & System List Card
+        // Automation, Live Weather & Day/Night Schedule Card
         drawCard(kRectAutoCard, 12.0f);
         const wchar_t* kSysLabels[7] = {
             Tr(tr, L"Auto-pause in fullscreen",           L"Tam ekranda otomatik duraklat"),
@@ -2066,13 +2268,13 @@ void TrayUI::RenderFlyoutTo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) noe
         };
         const bool hoveringCityChip = !dropdownOpen_ && PtInRectDip(hoverDip_.x, hoverDip_.y, kRectCityChip);
         for (int i = 0; i < 7; ++i) {
-            if (i > 0) drawHairline(28.0f, 360.0f, 301.0f + static_cast<float>(i) * 23.0f);
+            if (i > 0) drawHairline(28.0f, 360.0f, 291.0f + static_cast<float>(i) * 21.5f);
             drawToggleRow(RectSystemRow(i), kSysLabels[i], 10 + i, (i == 4) && hoveringCityChip);
         }
-        // Inline Editable Live Weather City Input Chip (click to type custom city, Enter to apply, Right-click to cycle!)
+        // Inline Editable Live Weather City Input Chip
         {
             if (editingCity_) {
-                fillRR(kRectCityChip, 7.0f, light ? D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.96f) : D2D1::ColorF(0.10f, 0.12f, 0.16f, 0.92f));
+                fillRR(kRectCityChip, 7.0f, light ? D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.96f) : D2D1::ColorF(0.10f, 0.11f, 0.14f, 0.92f));
                 strokeRR(kRectCityChip, 7.0f, accentCol, 1.35f);
                 const bool caretOn = (static_cast<int>(animClock_ * 2.2f) & 1) == 0;
                 wchar_t editDisp[72]{};
@@ -2093,7 +2295,38 @@ void TrayUI::RenderFlyoutTo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) noe
             }
         }
 
-        // Appearance (Language / Light-Dark UI) & Manual GitHub Update Checker Card
+        // Day/Night Automatic Atmosphere Schedule row + quick Day/Night preset cycler chips
+        drawHairline(28.0f, 360.0f, 443.0f);
+        const bool hovSchedChips = !dropdownOpen_ &&
+                                   (PtInRectDip(hoverDip_.x, hoverDip_.y, kRectSchedDayBtn) ||
+                                    PtInRectDip(hoverDip_.x, hoverDip_.y, kRectSchedNightBtn));
+        drawToggleRow(kRectSchedRow, Tr(tr, L"Day/night schedule", L"Gündüz/gece planı"), 23, hovSchedChips);
+        {
+            auto shortPresetName = [&](PresetId p) -> const wchar_t* {
+                switch (p) {
+                    case PresetId::GentleSnow:   return Tr(tr, L"Snow",   L"Kar");
+                    case PresetId::HeavySnow:    return Tr(tr, L"Snow+",  L"Kar+");
+                    case PresetId::LightRain:    return Tr(tr, L"Rain",   L"Yağm");
+                    case PresetId::AutumnLeaves: return Tr(tr, L"Autumn", L"Güz");
+                    case PresetId::Sakura:       return L"Sakura";
+                    case PresetId::Dandelion:    return Tr(tr, L"Meadow", L"Çayır");
+                    case PresetId::NightEmbers:  return Tr(tr, L"Embers", L"Köz");
+                    case PresetId::Starfall:     return Tr(tr, L"Stars",  L"Yıldız");
+                    case PresetId::Aurora:       return L"Aurora";
+                    case PresetId::Fireflies:    return Tr(tr, L"Firefly",L"Böcek");
+                    case PresetId::LoFiBokeh:    return L"Bokeh";
+                    default:                     return Tr(tr, L"Snow",   L"Kar");
+                }
+            };
+            wchar_t dayLbl[24]{};
+            wchar_t nightLbl[24]{};
+            swprintf_s(dayLbl,   L"☀ %s", shortPresetName(s.scheduleDayPreset));
+            swprintf_s(nightLbl, L"☾ %s", shortPresetName(s.scheduleNightPreset));
+            drawPill(kRectSchedDayBtn,   dayLbl,   s.scheduleEnabled, 0u, s.scheduleEnabled);
+            drawPill(kRectSchedNightBtn, nightLbl, s.scheduleEnabled, 0u, s.scheduleEnabled);
+        }
+
+        // Appearance (Language / Light-Dark UI) & One-Click In-App Self-Updater Card
         drawCard(kRectPrefsCard, 12.0f);
         const wchar_t* langLbl = (s.uiLanguage == UiLanguage::Turkish) ? L"Dil: TR"
                                : (s.uiLanguage == UiLanguage::English) ? L"Lang: EN"
@@ -2110,10 +2343,16 @@ void TrayUI::RenderFlyoutTo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) noe
         if (updState == UpdateCheckState::Checking) {
             wcsncpy_s(updLbl, Tr(tr, L"Checking...", L"Kontrol..."), _TRUNCATE);
         } else if (updState == UpdateCheckState::UpToDate) {
-            wcsncpy_s(updLbl, Tr(tr, L"v1.2.0 ✓", L"v1.2.0 Güncel"), _TRUNCATE);
+            wcsncpy_s(updLbl, Tr(tr, L"v1.3.0 ✓", L"v1.3.0 Güncel"), _TRUNCATE);
         } else if (updState == UpdateCheckState::UpdateAvailable) {
             const wchar_t* tag = host_->GetUpdateLatestTag();
-            swprintf_s(updLbl, Tr(tr, L"Get %s ↗", L"İndir %s ↗"), (tag && tag[0]) ? tag : L"New");
+            swprintf_s(updLbl, Tr(tr, L"Install %s", L"Yükle %s"), (tag && tag[0]) ? tag : L"New");
+            updAccent = true;
+        } else if (updState == UpdateCheckState::Downloading) {
+            swprintf_s(updLbl, Tr(tr, L"Updating %d%%", L"İniyor %d%%"), host_->GetUpdateDownloadProgress());
+            updAccent = true;
+        } else if (updState == UpdateCheckState::ReadyToRestart) {
+            wcsncpy_s(updLbl, Tr(tr, L"Restarting...", L"Başlatılıyor..."), _TRUNCATE);
             updAccent = true;
         } else if (updState == UpdateCheckState::Failed) {
             wcsncpy_s(updLbl, Tr(tr, L"Retry Check", L"Tekrar Dene"), _TRUNCATE);
@@ -2131,11 +2370,11 @@ void TrayUI::RenderFlyoutTo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) noe
         } else {
             wcsncpy_s(appLine, Tr(tr, L"Switch to an app to add a rule", L"Kural için bir uygulamaya geç"), _TRUNCATE);
         }
-        drawTxt(appLine, fmtBodyMed_.Get(), D2D1::RectF(28.0f, 520.0f, 232.0f, 538.0f), HexColor(colTextPrimary));
+        drawTxt(appLine, fmtBodyMed_.Get(), D2D1::RectF(28.0f, 525.0f, 232.0f, 543.0f), HexColor(colTextPrimary));
 
         wchar_t cntBuf[48]{};
         swprintf_s(cntBuf, Tr(tr, L"%u pause · %u gentle", L"%u dur · %u hafif"), CountCsvItems(s.appPauseExes), CountCsvItems(s.appGentleExes));
-        drawTxt(cntBuf, fmtRight_.Get(), D2D1::RectF(230.0f, 520.0f, 360.0f, 538.0f), HexColor(colTextMuted));
+        drawTxt(cntBuf, fmtRight_.Get(), D2D1::RectF(230.0f, 525.0f, 360.0f, 543.0f), HexColor(colTextMuted));
 
         drawPill(kRectRulePause,  Tr(tr, L"+ Pause App",  L"+ Duraklat"), false);
         drawPill(kRectRuleGentle, Tr(tr, L"+ Gentle App", L"+ Hafiflet"), false);
@@ -2143,10 +2382,10 @@ void TrayUI::RenderFlyoutTo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) noe
 
         const wchar_t* liveStatus = host_->GetLiveWeatherStatus();
         if (s.liveWeather && liveStatus && liveStatus[0] != L'\0') {
-            drawTxt(liveStatus, fmtCaption_.Get(), D2D1::RectF(28.0f, 574.0f, 360.0f, 597.0f), accentCol);
+            drawTxt(liveStatus, fmtCaption_.Get(), D2D1::RectF(28.0f, 577.0f, 360.0f, 599.0f), accentCol);
         } else {
             drawTxt(Tr(tr, L"Config: %LOCALAPPDATA%\\Rime\\rime.ini", L"Ayar: %LOCALAPPDATA%\\Rime\\rime.ini"),
-                    fmtCaption_.Get(), D2D1::RectF(28.0f, 574.0f, 360.0f, 597.0f), HexColor(colTextMuted, 0.88f));
+                    fmtCaption_.Get(), D2D1::RectF(28.0f, 577.0f, 360.0f, 599.0f), HexColor(colTextMuted, 0.88f));
         }
     }
 
@@ -2267,7 +2506,7 @@ int TrayUI::ComputeHoveredControlId(float mx, float my) const noexcept {
     if (PtInRectDip(mx, my, kRectPauseBtn)) return 1;
     if (PtInRectDip(mx, my, kRectPinBtn))   return 2;
     if (PtInRectDip(mx, my, kRectCloseBtn)) return 3;
-    for (int t = 0; t < 4; ++t) if (PtInRectDip(mx, my, RectTab(t))) return 10 + t;
+    for (int t = 0; t < 5; ++t) if (PtInRectDip(mx, my, RectTab(t))) return 10 + t;
     if (PtInRectDip(mx, my, kRectMeltBtn))  return 20;
 
     if (activeTab_ == FlyoutTab::Weather) {
@@ -2289,13 +2528,30 @@ int TrayUI::ComputeHoveredControlId(float mx, float my) const noexcept {
         for (int i = 0; i < 5; ++i) if (PtInRectDip(mx, my, RectVizPos(i)))   return 230 + i;
         for (int i = 0; i < 3; ++i) if (PtInRectDip(mx, my, RectVizStyle(i))) return 240 + i;
         if (PtInRectDip(mx, my, kRectAmbientRow)) return 250;
-        for (int i = 0; i < 4; ++i) if (PtInRectDip(mx, my, RectAmbientMode(i))) return 251 + i;
+        for (int i = 0; i < 6; ++i) if (PtInRectDip(mx, my, RectAmbientMode(i))) return 251 + i;
+        if (host_->GetAppSettings().ambientSoundMode == AmbientSoundMode::Mixer) {
+            for (int ch = 0; ch < 4; ++ch) if (PtInRectDip(mx, my, RectMixerFader(ch))) return 256 + ch;
+        }
         if (PtInRectDip(mx, my, kRectAmbientVolSlider)) return 255;
     } else if (activeTab_ == FlyoutTab::Scene) {
         for (int i = 0; i < 10; ++i) if (PtInRectDip(mx, my, RectDioramaCard(i)))  return 260 + i;
         for (int i = 0; i < 3; ++i) if (PtInRectDip(mx, my, RectDioramaPos(i)))   return 275 + i;
         for (int i = 0; i < 3; ++i) if (PtInRectDip(mx, my, RectDioramaScale(i))) return 280 + i;
         if (PtInRectDip(mx, my, kRectDioramaOffsetSlider)) return 288;
+        if (PtInRectDip(mx, my, kRectWidgetMasterRow)) return 290;
+        if (PtInRectDip(mx, my, kRectWidgetClockBtn))  return 291;
+        if (PtInRectDip(mx, my, kRectWidgetMediaBtn))  return 292;
+        for (int i = 0; i < 4; ++i) if (PtInRectDip(mx, my, RectWidgetPos(i))) return 293 + i;
+    } else if (activeTab_ == FlyoutTab::Focus) {
+        if (PtInRectDip(mx, my, kRectPomoStartBtn))   return 400;
+        if (PtInRectDip(mx, my, kRectPomoResetBtn))   return 401;
+        if (PtInRectDip(mx, my, kRectPomoSkipBtn))    return 402;
+        if (PtInRectDip(mx, my, kRectZenLaunchBtn))   return 403;
+        if (PtInRectDip(mx, my, kRectZenDimRow))      return 404;
+        if (PtInRectDip(mx, my, kRectZenDioramaRow))  return 405;
+        for (int i = 0; i < 3; ++i) if (PtInRectDip(mx, my, RectPomoPreset(i))) return 410 + i;
+        if (PtInRectDip(mx, my, kRectPomoChimeRow))   return 414;
+        if (PtInRectDip(mx, my, kRectPomoAutoAmbRow)) return 415;
     } else {
         if (PtInRectDip(mx, my, kRectModeDesktop))     return 300;
         if (PtInRectDip(mx, my, kRectModeDesktopOnly)) return 304;
@@ -2309,7 +2565,10 @@ int TrayUI::ComputeHoveredControlId(float mx, float my) const noexcept {
             for (int m = 0; m < btnCount; ++m) if (PtInRectDip(mx, my, RectMonitorBtn(m, btnCount))) return 310 + m;
         }
         for (int i = 0; i < 3; ++i) if (PtInRectDip(mx, my, RectFpsBtn(i))) return 320 + i;
-        if (PtInRectDip(mx, my, kRectCityChip)) return 339;
+        if (PtInRectDip(mx, my, kRectCityChip))      return 339;
+        if (PtInRectDip(mx, my, kRectSchedDayBtn))   return 341;
+        if (PtInRectDip(mx, my, kRectSchedNightBtn)) return 342;
+        if (PtInRectDip(mx, my, kRectSchedRow))      return 340;
         for (int i = 0; i < 7; ++i) if (PtInRectDip(mx, my, RectSystemRow(i))) return 330 + i;
         if (PtInRectDip(mx, my, kRectLangBtn))   return 345;
         if (PtInRectDip(mx, my, kRectThemeBtn))  return 346;
@@ -2323,7 +2582,15 @@ int TrayUI::ComputeHoveredControlId(float mx, float my) const noexcept {
 
 void TrayUI::ApplySliderAtX(SliderId slider, float mx) noexcept {
     if (!host_ || slider == SliderId::None) return;
-    const float t = std::clamp((mx - kSliderTrackLeft) / (kSliderTrackRight - kSliderTrackLeft), 0.0f, 1.0f);
+    float trackL = kSliderTrackLeft;
+    float trackR = kSliderTrackRight;
+    if (slider >= SliderId::MixRain && slider <= SliderId::MixCrickets) {
+        const int ch = static_cast<int>(slider) - static_cast<int>(SliderId::MixRain);
+        const D2D1_RECT_F mr = RectMixerFader(ch);
+        trackL = mr.left + 38.0f;
+        trackR = mr.right - 28.0f;
+    }
+    const float t = std::clamp((mx - trackL) / std::max(1.0f, trackR - trackL), 0.0f, 1.0f);
     AppSettings s = host_->GetAppSettings();
 
     switch (slider) {
@@ -2338,6 +2605,10 @@ void TrayUI::ApplySliderAtX(SliderId slider, float mx) noexcept {
         case SliderId::AudioGain:     s.audioSensitivity   = 0.25f + t * 2.25f; break;
         case SliderId::AmbientVol:    s.ambientSoundVolume = 0.05f + t * 0.95f; break;
         case SliderId::DioramaOffset: s.dioramaOffsetX     = -1.00f + t * 2.00f; if (std::abs(s.dioramaOffsetX) < 0.04f) s.dioramaOffsetX = 0.0f; break;
+        case SliderId::MixRain:       s.ambientMixRain     = t; s.ambientSoundMode = AmbientSoundMode::Mixer; s.ambientSound = true; break;
+        case SliderId::MixFire:       s.ambientMixFire     = t; s.ambientSoundMode = AmbientSoundMode::Mixer; s.ambientSound = true; break;
+        case SliderId::MixWind:       s.ambientMixWind     = t; s.ambientSoundMode = AmbientSoundMode::Mixer; s.ambientSound = true; break;
+        case SliderId::MixCrickets:   s.ambientMixCrickets = t; s.ambientSoundMode = AmbientSoundMode::Mixer; s.ambientSound = true; break;
         default: return;
     }
 
@@ -2377,8 +2648,8 @@ void TrayUI::OnFlyoutMouseDown(float mx, float my) noexcept {
         s = host_->GetAppSettings();
     }
 
-    // 2. Shared Header + 4-Tab Bar + Footer
-    if (PtInRectDip(mx, my, kRectFocusBtn)) { host_->TogglePomodoro(); return; }
+    // 2. Shared Header + 5-Tab Bar + Footer
+    if (PtInRectDip(mx, my, kRectFocusBtn)) { SwitchTab(static_cast<int>(FlyoutTab::Focus)); return; }
     if (PtInRectDip(mx, my, kRectPauseBtn)) { s.manualPaused = !s.manualPaused; host_->OnSettingsChanged(s, false); return; }
     if (PtInRectDip(mx, my, kRectPinBtn))   { pinned_ = !pinned_; return; }
     if (PtInRectDip(mx, my, kRectCloseBtn)) { HideFlyout(); return; }
@@ -2388,7 +2659,7 @@ void TrayUI::OnFlyoutMouseDown(float mx, float my) noexcept {
         SendMessageW(flyoutHwnd_, WM_NCLBUTTONDOWN, HTCAPTION, 0);
         return;
     }
-    for (int t = 0; t < 4; ++t) {
+    for (int t = 0; t < 5; ++t) {
         if (PtInRectDip(mx, my, RectTab(t))) {
             SwitchTab(t);
             return;
@@ -2507,12 +2778,22 @@ void TrayUI::OnFlyoutMouseDown(float mx, float my) noexcept {
             host_->OnSettingsChanged(s, true);
             return;
         }
-        for (int i = 0; i < 4; ++i) {
+        for (int i = 0; i < 6; ++i) {
             if (PtInRectDip(mx, my, RectAmbientMode(i))) {
                 s.ambientSoundMode = static_cast<AmbientSoundMode>(i);
                 s.ambientSound = true;
                 host_->OnSettingsChanged(s, true);
                 return;
+            }
+        }
+        if (s.ambientSoundMode == AmbientSoundMode::Mixer) {
+            for (int ch = 0; ch < 4; ++ch) {
+                if (PtInRectDip(mx, my, RectMixerFader(ch))) {
+                    activeSlider_ = static_cast<SliderId>(static_cast<int>(SliderId::MixRain) + ch);
+                    SetCapture(flyoutHwnd_);
+                    ApplySliderAtX(activeSlider_, mx);
+                    return;
+                }
             }
         }
         if (PtInRectDip(mx, my, kRectAmbientVolSlider) && mx >= kSliderTrackLeft - 10.0f && mx <= kSliderTrackRight + 10.0f) {
@@ -2532,7 +2813,7 @@ void TrayUI::OnFlyoutMouseDown(float mx, float my) noexcept {
         for (int i = 0; i < 3; ++i) {
             if (PtInRectDip(mx, my, RectDioramaPos(i))) {
                 s.dioramaPos = static_cast<DioramaPosition>(i);
-                s.dioramaOffsetX = 0.0f;  // Snap cleanly to anchor when choosing Left/Center/Right
+                s.dioramaOffsetX = 0.0f;
                 if (s.dioramaScene == DioramaScene::Off) s.dioramaScene = DioramaScene::Auto;
                 host_->OnSettingsChanged(s, true);
                 return;
@@ -2551,6 +2832,36 @@ void TrayUI::OnFlyoutMouseDown(float mx, float my) noexcept {
             ApplySliderAtX(SliderId::DioramaOffset, mx);
             return;
         }
+        if (PtInRectDip(mx, my, kRectWidgetMasterRow)) { s.desktopWidget = !s.desktopWidget; host_->OnSettingsChanged(s, true); return; }
+        if (PtInRectDip(mx, my, kRectWidgetClockBtn))  { s.widgetShowClock = !s.widgetShowClock; s.desktopWidget = true; host_->OnSettingsChanged(s, true); return; }
+        if (PtInRectDip(mx, my, kRectWidgetMediaBtn))  { s.widgetShowMedia = !s.widgetShowMedia; s.desktopWidget = true; host_->OnSettingsChanged(s, true); return; }
+        for (int i = 0; i < 4; ++i) {
+            if (PtInRectDip(mx, my, RectWidgetPos(i))) {
+                s.widgetPos = static_cast<DesktopWidgetPos>(i);
+                s.desktopWidget = true;
+                host_->OnSettingsChanged(s, true);
+                return;
+            }
+        }
+    } else if (activeTab_ == FlyoutTab::Focus) {
+        if (PtInRectDip(mx, my, kRectPomoStartBtn)) { host_->TogglePomodoro(); return; }
+        if (PtInRectDip(mx, my, kRectPomoResetBtn)) { host_->ResetPomodoro();  return; }
+        if (PtInRectDip(mx, my, kRectPomoSkipBtn))  { host_->SkipPomodoroPhase(); return; }
+        if (PtInRectDip(mx, my, kRectZenLaunchBtn)) {
+            host_->SetZenFullscreen(!host_->GetPomodoroState().zenFullscreen);
+            return;
+        }
+        if (PtInRectDip(mx, my, kRectZenDimRow))      { s.zenDimWallpaper = !s.zenDimWallpaper; host_->OnSettingsChanged(s, true); return; }
+        if (PtInRectDip(mx, my, kRectZenDioramaRow))  { s.zenShowDiorama  = !s.zenShowDiorama;  host_->OnSettingsChanged(s, true); return; }
+        for (int i = 0; i < 3; ++i) {
+            if (PtInRectDip(mx, my, RectPomoPreset(i))) {
+                s.pomodoroPreset = static_cast<PomodoroPreset>(i);
+                host_->OnSettingsChanged(s, true);
+                return;
+            }
+        }
+        if (PtInRectDip(mx, my, kRectPomoChimeRow))   { s.ambientChime   = !s.ambientChime;   host_->OnSettingsChanged(s, true); return; }
+        if (PtInRectDip(mx, my, kRectPomoAutoAmbRow)) { s.zenAutoAmbient = !s.zenAutoAmbient; host_->OnSettingsChanged(s, true); return; }
     } else {
         if (PtInRectDip(mx, my, kRectModeDesktop))     { s.targetMode = TargetMode::DesktopWide;  host_->OnSettingsChanged(s, true); return; }
         if (PtInRectDip(mx, my, kRectModeDesktopOnly)) { s.targetMode = TargetMode::DesktopOnly;  host_->OnSettingsChanged(s, true); return; }
@@ -2604,6 +2915,40 @@ void TrayUI::OnFlyoutMouseDown(float mx, float my) noexcept {
         }
         if (PtInRectDip(mx, my, kRectUpdateBtn)) {
             host_->OnCheckUpdatesRequested();
+            return;
+        }
+
+        if (PtInRectDip(mx, my, kRectSchedDayBtn)) {
+            static constexpr PresetId kDayCycle[6] = {
+                PresetId::Sakura, PresetId::Dandelion, PresetId::GentleSnow,
+                PresetId::AutumnLeaves, PresetId::LightRain, PresetId::HeavySnow
+            };
+            size_t next = 0;
+            for (size_t i = 0; i < std::size(kDayCycle); ++i) {
+                if (kDayCycle[i] == s.scheduleDayPreset) { next = (i + 1u) % std::size(kDayCycle); break; }
+            }
+            s.scheduleDayPreset = kDayCycle[next];
+            s.scheduleEnabled = true;
+            host_->OnSettingsChanged(s, true);
+            return;
+        }
+        if (PtInRectDip(mx, my, kRectSchedNightBtn)) {
+            static constexpr PresetId kNightCycle[5] = {
+                PresetId::Fireflies, PresetId::LoFiBokeh, PresetId::NightEmbers,
+                PresetId::Starfall, PresetId::Aurora
+            };
+            size_t next = 0;
+            for (size_t i = 0; i < std::size(kNightCycle); ++i) {
+                if (kNightCycle[i] == s.scheduleNightPreset) { next = (i + 1u) % std::size(kNightCycle); break; }
+            }
+            s.scheduleNightPreset = kNightCycle[next];
+            s.scheduleEnabled = true;
+            host_->OnSettingsChanged(s, true);
+            return;
+        }
+        if (PtInRectDip(mx, my, kRectSchedRow)) {
+            s.scheduleEnabled = !s.scheduleEnabled;
+            host_->OnSettingsChanged(s, true);
             return;
         }
 
@@ -2756,6 +3101,8 @@ LRESULT TrayUI::HandleTrayMessage(UINT msg, WPARAM wParam, LPARAM lParam) noexce
                 case kCmdToggleLightning:    s.stormLightning = !s.stormLightning; host_->OnSettingsChanged(s, true); break;
                 case kCmdToggleAudioSync:    s.audioReactive = !s.audioReactive; host_->OnSettingsChanged(s, true); break;
                 case kCmdToggleAmbientSound: s.ambientSound = !s.ambientSound; host_->OnSettingsChanged(s, true); break;
+                case kCmdToggleDesktopWidget: s.desktopWidget = !s.desktopWidget; host_->OnSettingsChanged(s, true); break;
+                case kCmdZenFullscreen:      host_->SetZenFullscreen(!host_->GetPomodoroState().zenFullscreen); break;
                 case kCmdToggleLiveWeather:  s.liveWeather = !s.liveWeather; host_->OnSettingsChanged(s, true); break;
                 case kCmdToggleHideCapture:  s.hideInCapture = !s.hideInCapture; host_->OnSettingsChanged(s, true); break;
                 case kCmdVizOff:           s.audioVizPos = AudioVizPosition::Off; host_->OnSettingsChanged(s, true); break;
@@ -2929,16 +3276,16 @@ LRESULT TrayUI::HandleFlyoutMessage(UINT msg, WPARAM wParam, LPARAM lParam) noex
                 return 0;
             }
             if (wParam == VK_LEFT) {
-                SwitchTab((static_cast<int>(activeTab_) + 3) % 4);
+                SwitchTab((static_cast<int>(activeTab_) + 4) % 5);
                 return 0;
             }
             if (wParam == VK_RIGHT) {
-                SwitchTab((static_cast<int>(activeTab_) + 1) % 4);
+                SwitchTab((static_cast<int>(activeTab_) + 1) % 5);
                 return 0;
             }
             if (wParam == VK_TAB && (GetKeyState(VK_CONTROL) & 0x8000) != 0) {
                 const bool back = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
-                SwitchTab((static_cast<int>(activeTab_) + (back ? 3 : 1)) % 4);
+                SwitchTab((static_cast<int>(activeTab_) + (back ? 4 : 1)) % 5);
                 return 0;
             }
             break;

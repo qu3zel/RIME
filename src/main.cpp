@@ -2,6 +2,7 @@
 #include "audio_reactor.h"
 #include "config.h"
 #include "live_weather.h"
+#include "media_tracker.h"
 #include "overlay.h"
 #include "tray_ui.h"
 #include "types.h"
@@ -172,11 +173,14 @@ public:
 
         audioReactor_.SetEnabled(settings_.audioReactive);
         SyncAmbientSoundState();
+        SyncMediaTrackerState();
         liveWeather_.SetEnabled(settings_.liveWeather, settings_.weatherCity);
         trayUi_.UpdateGlobalHotkeys(settings_.globalHotkeys);
         trayUi_.UpdateTypingRawInput(settings_.typingBreeze);
         trayUi_.UpdateTrayTooltip();
         lastAutoCycleQpc_ = now.QuadPart;
+        ResetPomodoroToPreset(settings_.pomodoroPreset);
+        UpdateDayNightSchedule(now.QuadPart, true);
 
         return true;
     }
@@ -301,29 +305,51 @@ public:
                 }
             }
 
-            // Cozy Pomodoro 25-minute focus timer (0 CPU when idle; triggers 3s particle celebration on finish!)
-            if (pomodoroActive_ && qpcFreq_ > 0) {
-                const double elapsedSec = static_cast<double>(now.QuadPart - pomodoroStartQpc_) / static_cast<double>(qpcFreq_);
-                const int rem = std::max(0, 1500 - static_cast<int>(elapsedSec));
-                if (rem != pomodoroRemainingSec_) {
-                    pomodoroRemainingSec_ = rem;
-                    trayUi_.RequestFlyoutRedraw();
-                }
-                if (rem <= 0) {
-                    pomodoroActive_ = false;
-                    pomodoroRemainingSec_ = 0;
-                    if (!overlayClearedForPause_) {
-                        engine_.TriggerCelebrationBurst();
+            // Process Zen Fullscreen Pomodoro keyboard & Ghost Dock interactions cleanly
+            if (pomodoro_.zenFullscreen) {
+                if (overlay_.ConsumeZenEscape()) {
+                    SetZenFullscreen(false);
+                } else if (overlay_.ConsumeZenSpace()) {
+                    TogglePomodoro();
+                } else {
+                    int clickX = 0, clickY = 0;
+                    if (overlay_.ConsumeZenClick(&clickX, &clickY)) {
+                        const ZenDockAction act = engine_.HitTestZenDock(clickX, clickY, overlay_.GetBounds());
+                        if (act == ZenDockAction::TogglePause)      TogglePomodoro();
+                        else if (act == ZenDockAction::Reset)       ResetPomodoro();
+                        else if (act == ZenDockAction::Skip)        SkipPomodoroPhase();
+                        else if (act == ZenDockAction::Exit)        SetZenFullscreen(false);
                     }
-                    trayUi_.RequestFlyoutRedraw();
                 }
             }
 
-            // Refresh UI immediately when the async GitHub Update Checker finishes or transitions state.
+            // Dedicated Pomodoro Focus & Break state machine (0 CPU when idle; chime + burst on completion!)
+            if (pomodoro_.active && !pomodoro_.paused && qpcFreq_ > 0) {
+                const double elapsedSec = static_cast<double>(now.QuadPart - pomodoroPhaseStartQpc_) / static_cast<double>(qpcFreq_);
+                const int rem = std::max(0, pomodoroBaseRemSec_ - static_cast<int>(elapsedSec));
+                if (rem != pomodoro_.remainingSec) {
+                    pomodoro_.remainingSec = rem;
+                    trayUi_.RequestFlyoutRedraw();
+                }
+                if (rem <= 0) {
+                    AdvancePomodoroPhase(true);
+                }
+            }
+
+            // Time-of-Day Automatic Atmosphere Schedule (checks once every 30s -> 0% CPU)
+            UpdateDayNightSchedule(now.QuadPart, false);
+
+            // Refresh UI immediately when the async GitHub Update Checker changes state or download progress.
             const UpdateCheckState curUpdState = updateChecker_.GetState();
-            if (curUpdState != lastUpdateState_) {
+            const int curUpdPct = updateChecker_.GetDownloadProgress();
+            if (curUpdState != lastUpdateState_ || curUpdPct != lastUpdatePct_) {
                 lastUpdateState_ = curUpdState;
+                lastUpdatePct_ = curUpdPct;
                 trayUi_.RequestFlyoutRedraw();
+            }
+            if (updateChecker_.ConsumeRestartRequested()) {
+                OnExitRequested();
+                break;
             }
 
             // Evaluate Laptop Battery Auto-Throttle / Power Saver every 4 seconds.
@@ -366,7 +392,8 @@ public:
             }
 
             const bool appRulePaused = (activeAppRule_ == AppRuleAction::Pause);
-            const bool effectivelyPaused = settings_.manualPaused || fullscreenAutoPaused_ || batteryEcoPaused_ || appRulePaused;
+            const bool effectivelyPaused = !pomodoro_.zenFullscreen &&
+                                           (settings_.manualPaused || fullscreenAutoPaused_ || batteryEcoPaused_ || appRulePaused);
 
             if (effectivelyPaused) {
                 if (!overlayClearedForPause_) {
@@ -377,6 +404,10 @@ public:
                     }
                     if (ambientSound_.IsEnabled()) {
                         ambientSound_.SetEnabled(false);
+                    }
+                    if (mediaTracker_.IsEnabled()) {
+                        mediaTracker_.SetEnabled(false);
+                        engine_.SetMediaNowPlaying(MediaNowPlaying{});
                     }
                     lastAudioEnergy_ = 0.0f;
                     lastAudioBeat_ = 0.0f;
@@ -410,6 +441,9 @@ public:
             }
             if (justResumed && settings_.ambientSound && !ambientSound_.IsEnabled()) {
                 SyncAmbientSoundState();
+            }
+            if (justResumed) {
+                SyncMediaTrackerState();
             }
 
             if (justResumed || overlay_.IsFrameDue(now.QuadPart)) {
@@ -453,6 +487,27 @@ public:
                     engine_.SetAudioFrame(AudioFrameData{});
                 }
 
+                if (mediaTracker_.IsEnabled()) {
+                    MediaNowPlaying np{};
+                    mediaTracker_.CopyNowPlaying(&np);
+                    engine_.SetMediaNowPlaying(np);
+                } else {
+                    engine_.SetMediaNowPlaying(MediaNowPlaying{});
+                }
+                if (settings_.liveWeather) {
+                    liveWeather_.CopyStatusText(cachedLiveStatus_, std::size(cachedLiveStatus_));
+                    engine_.SetLiveWeatherSummary(cachedLiveStatus_);
+                } else {
+                    engine_.SetLiveWeatherSummary(L"");
+                }
+                engine_.SetPomodoroState(pomodoro_);
+                if (pomodoro_.zenFullscreen) {
+                    int zx = -1000, zy = -1000;
+                    float zIdle = 99.0f;
+                    overlay_.GetZenCursor(&zx, &zy, &zIdle);
+                    engine_.SetZenCursor(zx, zy, zIdle);
+                }
+
                 engine_.Update(dt, overlay_.GetBounds());
                 if (engine_.ConsumeLightningStrike() && ambientSound_.IsEnabled()) {
                     ambientSound_.TriggerThunder();
@@ -487,8 +542,10 @@ public:
 
     void Shutdown() noexcept {
         config_.FlushImmediate();
+        overlay_.SetInteractiveZenMode(false);
         updateChecker_.Shutdown();
         liveWeather_.Shutdown();
+        mediaTracker_.Shutdown();
         ambientSound_.Shutdown();
         audioReactor_.Shutdown();
         trayUi_.Shutdown();
@@ -518,26 +575,74 @@ public:
     AppRuleAction GetActiveAppRuleAction() const noexcept override { return activeAppRule_; }
 
     void TogglePomodoro() noexcept override {
-        if (pomodoroActive_) {
-            pomodoroActive_ = false;
-            pomodoroRemainingSec_ = 0;
+        LARGE_INTEGER now{};
+        QueryPerformanceCounter(&now);
+        if (!pomodoro_.active) {
+            pomodoro_.active = true;
+            pomodoro_.paused = false;
+            if (pomodoro_.remainingSec <= 0) {
+                ResetPomodoroToPreset(settings_.pomodoroPreset);
+                pomodoro_.active = true;
+            }
+            pomodoroBaseRemSec_ = pomodoro_.remainingSec;
+            pomodoroPhaseStartQpc_ = now.QuadPart;
+        } else if (!pomodoro_.paused) {
+            pomodoro_.paused = true;
+            pomodoroBaseRemSec_ = pomodoro_.remainingSec;
         } else {
-            LARGE_INTEGER now{};
-            QueryPerformanceCounter(&now);
-            pomodoroStartQpc_ = now.QuadPart;
-            pomodoroRemainingSec_ = 1500;  // 25:00
-            pomodoroActive_ = true;
+            pomodoro_.paused = false;
+            pomodoroBaseRemSec_ = pomodoro_.remainingSec;
+            pomodoroPhaseStartQpc_ = now.QuadPart;
         }
+        SyncAmbientSoundState();
         trayUi_.RequestFlyoutRedraw();
     }
 
+    void ResetPomodoro() noexcept override {
+        const bool wasZen = pomodoro_.zenFullscreen;
+        ResetPomodoroToPreset(settings_.pomodoroPreset);
+        pomodoro_.zenFullscreen = wasZen;
+        SyncAmbientSoundState();
+        trayUi_.RequestFlyoutRedraw();
+    }
+
+    void SkipPomodoroPhase() noexcept override {
+        AdvancePomodoroPhase(false);
+    }
+
+    void SetZenFullscreen(bool enter) noexcept override {
+        if (enter == pomodoro_.zenFullscreen) {
+            return;
+        }
+        pomodoro_.zenFullscreen = enter;
+        if (enter) {
+            trayUi_.HideFlyout();
+            if (!pomodoro_.active || pomodoro_.paused) {
+                TogglePomodoro();
+            }
+            overlay_.SetInteractiveZenMode(true);
+        } else {
+            overlay_.SetInteractiveZenMode(false);
+            engine_.ReleaseWallpaperResource();
+        }
+        SyncAmbientSoundState();
+        SyncMediaTrackerState();
+        trayUi_.RequestFlyoutRedraw();
+    }
+
+    PomodoroState GetPomodoroState() const noexcept override {
+        return pomodoro_;
+    }
+
     int GetPomodoroRemainingSec() const noexcept override {
-        return pomodoroActive_ ? pomodoroRemainingSec_ : 0;
+        return pomodoro_.active ? pomodoro_.remainingSec : 0;
     }
 
     void OnCheckUpdatesRequested() noexcept override {
-        if (updateChecker_.GetState() == UpdateCheckState::UpdateAvailable) {
-            ShellExecuteW(nullptr, L"open", UpdateChecker::kReleasesUrl, nullptr, nullptr, SW_SHOWNORMAL);
+        const UpdateCheckState st = updateChecker_.GetState();
+        if (st == UpdateCheckState::UpdateAvailable) {
+            updateChecker_.DownloadAndApplyAsync();
+            trayUi_.RequestFlyoutRedraw();
             return;
         }
         updateChecker_.CheckAsync();
@@ -546,6 +651,10 @@ public:
 
     UpdateCheckState GetUpdateCheckState() const noexcept override {
         return updateChecker_.GetState();
+    }
+
+    int GetUpdateDownloadProgress() const noexcept override {
+        return updateChecker_.GetDownloadProgress();
     }
 
     const wchar_t* GetUpdateLatestTag() const noexcept override {
@@ -576,9 +685,15 @@ public:
         const bool prevTyping = settings_.typingBreeze;
         const int32_t prevMonitorIdx = settings_.monitorIndex;
         const ThemePalette prevTheme = settings_.themePalette;
+        const PomodoroPreset prevPomoPreset = settings_.pomodoroPreset;
+        const bool prevSched = settings_.scheduleEnabled;
 
         settings_ = updated;
         settings_.ClampRanges();
+
+        if (settings_.pomodoroPreset != prevPomoPreset && !pomodoro_.active) {
+            ResetPomodoroToPreset(settings_.pomodoroPreset);
+        }
 
         if (settings_.themePalette == ThemePalette::WindowsAccent && prevTheme != ThemePalette::WindowsAccent) {
             windowsAccentRgb_ = QueryWindowsAccentColorRgb();
@@ -625,10 +740,14 @@ public:
         UpdateForegroundAppRule();
         ApplyEffectiveEngineSettings();
         SyncAmbientSoundState();
+        SyncMediaTrackerState();
         trayUi_.UpdateTrayTooltip();
 
         LARGE_INTEGER now{};
         QueryPerformanceCounter(&now);
+        if (settings_.scheduleEnabled && !prevSched) {
+            UpdateDayNightSchedule(now.QuadPart, true);
+        }
         if (settings_.autoCyclePresets && (!prevAutoCycle || settings_.preset != prevPreset)) {
             lastAutoCycleQpc_ = now.QuadPart;
         }
@@ -777,9 +896,13 @@ private:
     }
 
     void SyncAmbientSoundState() noexcept {
+        const bool zenForceAmbient = pomodoro_.active && !pomodoro_.paused && settings_.zenAutoAmbient;
+        const bool wantSound = settings_.ambientSound || zenForceAmbient;
         const bool allowSound =
-            settings_.ambientSound && !overlayClearedForPause_ && !settings_.manualPaused &&
-            !fullscreenAutoPaused_ && !batteryEcoPaused_ && (activeAppRule_ != AppRuleAction::Pause);
+            wantSound &&
+            (pomodoro_.zenFullscreen ||
+             (!overlayClearedForPause_ && !settings_.manualPaused &&
+              !fullscreenAutoPaused_ && !batteryEcoPaused_ && (activeAppRule_ != AppRuleAction::Pause)));
         ambientSound_.SetParams(
             settings_.ambientSoundMode,
             settings_.kind,
@@ -787,7 +910,97 @@ private:
             settings_.windDirection,
             settings_.gustiness,
             settings_.particleCount);
+        ambientSound_.SetMixerLevels(
+            settings_.ambientMixRain,
+            settings_.ambientMixFire,
+            settings_.ambientMixWind,
+            settings_.ambientMixCrickets);
         ambientSound_.SetEnabled(allowSound);
+    }
+
+    void SyncMediaTrackerState() noexcept {
+        const bool wantMedia = (settings_.desktopWidget && settings_.widgetShowMedia) || pomodoro_.zenFullscreen;
+        const bool allowMedia =
+            wantMedia &&
+            (pomodoro_.zenFullscreen ||
+             (!overlayClearedForPause_ && !settings_.manualPaused &&
+              !fullscreenAutoPaused_ && !batteryEcoPaused_ && (activeAppRule_ != AppRuleAction::Pause)));
+        mediaTracker_.SetEnabled(allowMedia);
+        if (!allowMedia) {
+            engine_.SetMediaNowPlaying(MediaNowPlaying{});
+        }
+    }
+
+    void ResetPomodoroToPreset(PomodoroPreset preset) noexcept {
+        const PomodoroDurations dur = GetPomodoroDurations(preset);
+        pomodoro_.active = false;
+        pomodoro_.paused = false;
+        pomodoro_.phase = PomodoroPhase::Focus;
+        pomodoro_.remainingSec = dur.focusSec;
+        pomodoro_.totalSec = dur.focusSec;
+        pomodoro_.completedSessions = 0;
+        pomodoroBaseRemSec_ = dur.focusSec;
+    }
+
+    void AdvancePomodoroPhase(bool playEffects) noexcept {
+        const PomodoroDurations dur = GetPomodoroDurations(settings_.pomodoroPreset);
+        if (playEffects) {
+            if (settings_.ambientChime) {
+                ambientSound_.TriggerChime(0.48f);
+            }
+            if (!overlayClearedForPause_ || pomodoro_.zenFullscreen) {
+                engine_.TriggerCelebrationBurst();
+            }
+        }
+        if (pomodoro_.phase == PomodoroPhase::Focus) {
+            ++pomodoro_.completedSessions;
+            if ((pomodoro_.completedSessions % 4) == 0) {
+                pomodoro_.phase = PomodoroPhase::LongBreak;
+                pomodoro_.totalSec = dur.longBreakSec;
+            } else {
+                pomodoro_.phase = PomodoroPhase::ShortBreak;
+                pomodoro_.totalSec = dur.shortBreakSec;
+            }
+        } else {
+            pomodoro_.phase = PomodoroPhase::Focus;
+            pomodoro_.totalSec = dur.focusSec;
+        }
+        pomodoro_.remainingSec = pomodoro_.totalSec;
+        pomodoroBaseRemSec_ = pomodoro_.totalSec;
+        LARGE_INTEGER now{};
+        QueryPerformanceCounter(&now);
+        pomodoroPhaseStartQpc_ = now.QuadPart;
+        trayUi_.RequestFlyoutRedraw();
+    }
+
+    void UpdateDayNightSchedule(int64_t nowQpc, bool force) noexcept {
+        if (!settings_.scheduleEnabled || settings_.liveWeather) {
+            lastScheduleBucket_ = -1;
+            return;
+        }
+        if (!force && qpcFreq_ > 0 && (nowQpc - lastSchedulePollQpc_) < (qpcFreq_ * 30)) {
+            return;
+        }
+        lastSchedulePollQpc_ = nowQpc;
+
+        SYSTEMTIME st{};
+        GetLocalTime(&st);
+        const int h = static_cast<int>(st.wHour);
+        const int dayH = settings_.scheduleDayHour;
+        const int nightH = settings_.scheduleNightHour;
+        const bool isDay = (dayH < nightH) ? (h >= dayH && h < nightH) : (h >= dayH || h < nightH);
+        const int bucket = isDay ? 1 : 0;
+        if (bucket != lastScheduleBucket_) {
+            lastScheduleBucket_ = bucket;
+            const PresetId targetPreset = isDay ? settings_.scheduleDayPreset : settings_.scheduleNightPreset;
+            if (settings_.preset != targetPreset) {
+                ApplyPresetToSettings(targetPreset, settings_);
+                ApplyEffectiveEngineSettings();
+                SyncAmbientSoundState();
+                trayUi_.UpdateTrayTooltip();
+                trayUi_.RequestFlyoutRedraw();
+            }
+        }
     }
 
     void ApplyEffectiveEngineSettings() noexcept {
@@ -868,14 +1081,18 @@ private:
     WeatherEngine engine_;
     AudioReactor audioReactor_;
     AmbientSoundEngine ambientSound_;
+    MediaTracker mediaTracker_;
     LiveWeatherClient liveWeather_;
     UpdateChecker updateChecker_;
     UpdateCheckState lastUpdateState_ = UpdateCheckState::Idle;
+    int lastUpdatePct_ = -1;
     mutable wchar_t cachedLiveStatus_[128]{};
     mutable wchar_t cachedUpdateTag_[32]{};
-    bool pomodoroActive_ = false;
-    int64_t pomodoroStartQpc_ = 0;
-    int pomodoroRemainingSec_ = 0;
+    PomodoroState pomodoro_{};
+    int64_t pomodoroPhaseStartQpc_ = 0;
+    int pomodoroBaseRemSec_ = 1500;
+    int64_t lastSchedulePollQpc_ = 0;
+    int lastScheduleBucket_ = -1;
     TrayUI trayUi_;
 };
 

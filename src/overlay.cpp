@@ -2,6 +2,7 @@
 
 #include <dwmapi.h>
 #include <dxgi1_3.h>
+#include <windowsx.h>
 #include <algorithm>
 
 #ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
@@ -427,6 +428,91 @@ bool OverlayWindow::SetExcludeFromCapture(bool exclude) noexcept {
     return SetWindowDisplayAffinity(hwnd_, affinity) != FALSE;
 }
 
+void OverlayWindow::SetInteractiveZenMode(bool zenActive) noexcept {
+    if (zenActive == zenInteractive_) {
+        return;
+    }
+    zenInteractive_ = zenActive;
+    zenEscapeQueued_ = false;
+    zenSpaceQueued_ = false;
+    zenClickQueued_ = false;
+    if (!hwnd_) {
+        return;
+    }
+
+    if (zenActive) {
+        const DWORD zenEx = WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW;
+        SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, static_cast<LONG_PTR>(zenEx));
+        SetWindowPos(
+            hwnd_,
+            HWND_TOPMOST,
+            screenBounds_.left,
+            screenBounds_.top,
+            screenBounds_.width,
+            screenBounds_.height,
+            SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+        SetForegroundWindow(hwnd_);
+        SetFocus(hwnd_);
+        LARGE_INTEGER now{};
+        QueryPerformanceCounter(&now);
+        zenLastMouseMoveQpc_ = now.QuadPart;
+        POINT pt{};
+        if (GetCursorPos(&pt)) {
+            zenCursorX_ = pt.x - screenBounds_.left;
+            zenCursorY_ = pt.y - screenBounds_.top;
+        }
+    } else {
+        const DWORD normalEx = WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYERED | WS_EX_TRANSPARENT |
+                               WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+        SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, static_cast<LONG_PTR>(normalEx));
+        SetWindowPos(
+            hwnd_,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+    }
+}
+
+bool OverlayWindow::ConsumeZenEscape() noexcept {
+    const bool v = zenEscapeQueued_;
+    zenEscapeQueued_ = false;
+    return v;
+}
+
+bool OverlayWindow::ConsumeZenSpace() noexcept {
+    const bool v = zenSpaceQueued_;
+    zenSpaceQueued_ = false;
+    return v;
+}
+
+bool OverlayWindow::ConsumeZenClick(int* outLocalX, int* outLocalY) noexcept {
+    if (!zenClickQueued_) {
+        return false;
+    }
+    zenClickQueued_ = false;
+    if (outLocalX) *outLocalX = zenClickX_;
+    if (outLocalY) *outLocalY = zenClickY_;
+    return true;
+}
+
+void OverlayWindow::GetZenCursor(int* outLocalX, int* outLocalY, float* outIdleSec) const noexcept {
+    if (outLocalX) *outLocalX = zenCursorX_;
+    if (outLocalY) *outLocalY = zenCursorY_;
+    if (outIdleSec) {
+        if (qpcFreq_ > 0 && zenLastMouseMoveQpc_ > 0) {
+            LARGE_INTEGER now{};
+            QueryPerformanceCounter(&now);
+            *outIdleSec = static_cast<float>(std::max<int64_t>(0, now.QuadPart - zenLastMouseMoveQpc_)) /
+                          static_cast<float>(qpcFreq_);
+        } else {
+            *outIdleSec = 99.0f;
+        }
+    }
+}
+
 bool OverlayWindow::BeginFrame() {
     if (!d2dContext_) {
         if (!CreateDeviceResources()) {
@@ -624,10 +710,67 @@ LRESULT CALLBACK OverlayWindow::StaticWndProc(HWND hwnd, UINT msg, WPARAM wParam
 LRESULT OverlayWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) noexcept {
     switch (msg) {
         case WM_NCHITTEST:
-            return HTTRANSPARENT;
+            return zenInteractive_ ? HTCLIENT : HTTRANSPARENT;
 
         case WM_MOUSEACTIVATE:
-            return MA_NOACTIVATE;
+            return zenInteractive_ ? MA_ACTIVATE : MA_NOACTIVATE;
+
+        case WM_MOUSEMOVE:
+            if (zenInteractive_) {
+                const int nx = GET_X_LPARAM(lParam);
+                const int ny = GET_Y_LPARAM(lParam);
+                if (std::abs(nx - zenCursorX_) > 2 || std::abs(ny - zenCursorY_) > 2) {
+                    zenCursorX_ = nx;
+                    zenCursorY_ = ny;
+                    LARGE_INTEGER now{};
+                    QueryPerformanceCounter(&now);
+                    zenLastMouseMoveQpc_ = now.QuadPart;
+                }
+                return 0;
+            }
+            break;
+
+        case WM_LBUTTONDOWN:
+            if (zenInteractive_) {
+                zenClickX_ = GET_X_LPARAM(lParam);
+                zenClickY_ = GET_Y_LPARAM(lParam);
+                zenCursorX_ = zenClickX_;
+                zenCursorY_ = zenClickY_;
+                LARGE_INTEGER now{};
+                QueryPerformanceCounter(&now);
+                zenLastMouseMoveQpc_ = now.QuadPart;
+                zenClickQueued_ = true;
+                return 0;
+            }
+            break;
+
+        case WM_KEYDOWN:
+            if (zenInteractive_) {
+                if (wParam == VK_ESCAPE) {
+                    zenEscapeQueued_ = true;
+                    return 0;
+                }
+                if (wParam == VK_SPACE) {
+                    zenSpaceQueued_ = true;
+                    return 0;
+                }
+            }
+            break;
+
+        case WM_ACTIVATE:
+            if (zenInteractive_ && LOWORD(wParam) == WA_INACTIVE) {
+                // User pressed Alt+Tab or Win key -> cleanly exit Zen Fullscreen so they are never trapped!
+                zenEscapeQueued_ = true;
+                return 0;
+            }
+            break;
+
+        case WM_SETCURSOR:
+            if (zenInteractive_ && LOWORD(lParam) == HTCLIENT) {
+                SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+                return TRUE;
+            }
+            break;
 
         case WM_ERASEBKGND:
             return 1;

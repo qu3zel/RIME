@@ -44,6 +44,15 @@ public:
     bool SetExcludeFromCapture(bool exclude) noexcept;
     bool IsExcludedFromCapture() const noexcept { return excludeFromCapture_; }
 
+    // Zen Fullscreen Pomodoro immersion: temporarily makes the topmost overlay interactive
+    // (accepting Esc, Space, hover & clicks on the ghost dock) without touching Windows taskbar/icons.
+    void SetInteractiveZenMode(bool zenActive) noexcept;
+    bool IsInteractiveZenMode() const noexcept { return zenInteractive_; }
+    bool ConsumeZenEscape() noexcept;
+    bool ConsumeZenSpace() noexcept;
+    bool ConsumeZenClick(int* outLocalX, int* outLocalY) noexcept;
+    void GetZenCursor(int* outLocalX, int* outLocalY, float* outIdleSec) const noexcept;
+
     // Frame pacing via high-resolution waitable timer synced to Native monitor refresh rate.
     void SetFramePacing(FramePacingMode mode) noexcept;
     FramePacingMode GetFramePacing() const noexcept { return pacingMode_; }
@@ -104,6 +113,17 @@ private:
     int64_t nextFrameQpc_ = 0;
     uint32_t nativeRefreshHz_ = 60;
     int64_t nativeRefreshPeriodQpc_ = 0;
+
+    // Zen Fullscreen interactive state (zero overhead when false)
+    bool zenInteractive_ = false;
+    bool zenEscapeQueued_ = false;
+    bool zenSpaceQueued_ = false;
+    bool zenClickQueued_ = false;
+    int zenClickX_ = 0;
+    int zenClickY_ = 0;
+    int zenCursorX_ = -1000;
+    int zenCursorY_ = -1000;
+    int64_t zenLastMouseMoveQpc_ = 0;
 };
 
 }  // namespace rime

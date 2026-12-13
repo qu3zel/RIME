@@ -251,7 +251,60 @@ enum class AmbientSoundMode : uint8_t {
     Auto = 0,
     Rain = 1,
     Fireplace = 2,
-    Wind = 3
+    Wind = 3,
+    Crickets = 4,
+    Mixer = 5
+};
+
+enum class DesktopWidgetPos : uint8_t {
+    TopLeft = 0,
+    TopCenter = 1,
+    TopRight = 2,
+    BottomLeft = 3
+};
+
+enum class PomodoroPreset : uint8_t {
+    Classic25_5 = 0,
+    Deep50_10 = 1,
+    Sprint15_3 = 2
+};
+
+enum class PomodoroPhase : uint8_t {
+    Focus = 0,
+    ShortBreak = 1,
+    LongBreak = 2
+};
+
+struct PomodoroDurations {
+    int focusSec = 1500;
+    int shortBreakSec = 300;
+    int longBreakSec = 900;
+};
+
+inline PomodoroDurations GetPomodoroDurations(PomodoroPreset preset) noexcept {
+    switch (preset) {
+        case PomodoroPreset::Deep50_10:  return {3000, 600, 1200};
+        case PomodoroPreset::Sprint15_3: return {900, 180, 600};
+        case PomodoroPreset::Classic25_5:
+        default:                         return {1500, 300, 900};
+    }
+}
+
+struct PomodoroState {
+    bool active = false;
+    bool paused = false;
+    bool zenFullscreen = false;
+    PomodoroPhase phase = PomodoroPhase::Focus;
+    int remainingSec = 1500;
+    int totalSec = 1500;
+    int completedSessions = 0;  // 0..4 cycle
+};
+
+struct MediaNowPlaying {
+    bool hasSession = false;
+    bool playing = false;
+    wchar_t title[96]{};
+    wchar_t artist[64]{};
 };
 
 enum class UiLanguage : uint8_t {
@@ -383,6 +436,28 @@ struct AppSettings {
     bool ambientSound = false;
     AmbientSoundMode ambientSoundMode = AmbientSoundMode::Auto;
     float ambientSoundVolume = 0.35f;  // 0.05 .. 1.00
+    float ambientMixRain = 0.70f;      // 0.00 .. 1.00 (used in Mixer mode)
+    float ambientMixFire = 0.40f;      // 0.00 .. 1.00
+    float ambientMixWind = 0.25f;      // 0.00 .. 1.00
+    float ambientMixCrickets = 0.00f;  // 0.00 .. 1.00
+    bool ambientChime = true;          // Soft procedural wind chime on Pomodoro completion
+
+    bool desktopWidget = false;        // Desktop-only minimal Clock / Weather / Now Playing card
+    bool widgetShowClock = true;
+    bool widgetShowMedia = true;
+    DesktopWidgetPos widgetPos = DesktopWidgetPos::TopLeft;
+
+    bool scheduleEnabled = false;      // Automatic Day/Night atmosphere schedule
+    int32_t scheduleDayHour = 7;       // 0 .. 23
+    int32_t scheduleNightHour = 20;    // 0 .. 23
+    PresetId scheduleDayPreset = PresetId::Sakura;
+    PresetId scheduleNightPreset = PresetId::Fireflies;
+
+    PomodoroPreset pomodoroPreset = PomodoroPreset::Classic25_5;
+    bool zenDimWallpaper = true;       // Softly dim desktop wallpaper in Fullscreen Zen mode
+    bool zenAutoAmbient = false;       // Auto-enable Ambient Sound while focusing
+    bool zenShowDiorama = true;        // Show active pixel-art diorama in Fullscreen Zen mode
+
     DioramaScene dioramaScene = DioramaScene::Auto;
     DioramaPosition dioramaPos = DioramaPosition::BottomLeft;
     uint32_t dioramaScale = 3;         // 2 = Small (192x128), 3 = Medium (288x192), 4 = Large (384x256)
@@ -422,8 +497,26 @@ struct AppSettings {
         maxPileScale = clampFinite(maxPileScale, 0.40f, 1.80f, 1.00f);
         audioSensitivity = clampFinite(audioSensitivity, 0.25f, 2.50f, 1.00f);
         ambientSoundVolume = clampFinite(ambientSoundVolume, 0.05f, 1.00f, 0.35f);
-        if (static_cast<uint8_t>(ambientSoundMode) > static_cast<uint8_t>(AmbientSoundMode::Wind)) {
+        ambientMixRain = clampFinite(ambientMixRain, 0.00f, 1.00f, 0.70f);
+        ambientMixFire = clampFinite(ambientMixFire, 0.00f, 1.00f, 0.40f);
+        ambientMixWind = clampFinite(ambientMixWind, 0.00f, 1.00f, 0.25f);
+        ambientMixCrickets = clampFinite(ambientMixCrickets, 0.00f, 1.00f, 0.00f);
+        if (static_cast<uint8_t>(ambientSoundMode) > static_cast<uint8_t>(AmbientSoundMode::Mixer)) {
             ambientSoundMode = AmbientSoundMode::Auto;
+        }
+        if (static_cast<uint8_t>(widgetPos) > static_cast<uint8_t>(DesktopWidgetPos::BottomLeft)) {
+            widgetPos = DesktopWidgetPos::TopLeft;
+        }
+        scheduleDayHour = std::clamp<int32_t>(scheduleDayHour, 0, 23);
+        scheduleNightHour = std::clamp<int32_t>(scheduleNightHour, 0, 23);
+        if (static_cast<uint8_t>(scheduleDayPreset) > static_cast<uint8_t>(PresetId::LoFiBokeh)) {
+            scheduleDayPreset = PresetId::Sakura;
+        }
+        if (static_cast<uint8_t>(scheduleNightPreset) > static_cast<uint8_t>(PresetId::LoFiBokeh)) {
+            scheduleNightPreset = PresetId::Fireflies;
+        }
+        if (static_cast<uint8_t>(pomodoroPreset) > static_cast<uint8_t>(PomodoroPreset::Sprint15_3)) {
+            pomodoroPreset = PomodoroPreset::Classic25_5;
         }
         if (static_cast<uint8_t>(audioProfile) > static_cast<uint8_t>(AudioProfile::Chill)) {
             audioProfile = AudioProfile::Balanced;

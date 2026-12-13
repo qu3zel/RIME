@@ -120,6 +120,7 @@ void AmbientSoundEngine::SetEnabled(bool enabled) noexcept {
     if (enabled && !prev) {
         stopRequested_.store(false, std::memory_order_release);
         lastThunderSerial_ = thunderSerial_.load(std::memory_order_acquire);
+        lastChimeSerial_ = chimeSerial_.load(std::memory_order_acquire);
         if (!wakeEvent_) {
             wakeEvent_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         } else {
@@ -152,13 +153,40 @@ void AmbientSoundEngine::SetParams(
     intensity_.store(normCount, std::memory_order_relaxed);
 }
 
+void AmbientSoundEngine::SetMixerLevels(float rain, float fire, float wind, float crickets) noexcept {
+    mixRainTarget_.store(std::clamp(rain, 0.0f, 1.0f), std::memory_order_relaxed);
+    mixFireTarget_.store(std::clamp(fire, 0.0f, 1.0f), std::memory_order_relaxed);
+    mixWindTarget_.store(std::clamp(wind, 0.0f, 1.0f), std::memory_order_relaxed);
+    mixCricketsTarget_.store(std::clamp(crickets, 0.0f, 1.0f), std::memory_order_relaxed);
+}
+
 void AmbientSoundEngine::TriggerThunder() noexcept {
     thunderSerial_.fetch_add(1u, std::memory_order_release);
+}
+
+void AmbientSoundEngine::TriggerChime(float volume) noexcept {
+    chimeGain_.store(std::clamp(volume, 0.10f, 1.0f), std::memory_order_relaxed);
+    if (enabled_.load(std::memory_order_acquire)) {
+        chimeSerial_.fetch_add(1u, std::memory_order_release);
+        return;
+    }
+    // Play a standalone 3.2-second zero-asset chime if Ambient Sound is currently off.
+    if (chimeThreadHandle_) {
+        if (WaitForSingleObject(chimeThreadHandle_, 0) == WAIT_OBJECT_0) {
+            CloseHandle(chimeThreadHandle_);
+            chimeThreadHandle_ = nullptr;
+        } else {
+            return;  // Already chiming cleanly
+        }
+    }
+    chimeStopRequested_.store(false, std::memory_order_release);
+    chimeThreadHandle_ = CreateThread(nullptr, 0, &AmbientSoundEngine::ChimeThreadEntry, this, 0, nullptr);
 }
 
 void AmbientSoundEngine::Shutdown() noexcept {
     enabled_.store(false, std::memory_order_release);
     stopRequested_.store(true, std::memory_order_release);
+    chimeStopRequested_.store(true, std::memory_order_release);
     if (wakeEvent_) {
         SetEvent(wakeEvent_);
     }
@@ -166,6 +194,11 @@ void AmbientSoundEngine::Shutdown() noexcept {
         WaitForSingleObject(threadHandle_, 1200);
         CloseHandle(threadHandle_);
         threadHandle_ = nullptr;
+    }
+    if (chimeThreadHandle_) {
+        WaitForSingleObject(chimeThreadHandle_, 1200);
+        CloseHandle(chimeThreadHandle_);
+        chimeThreadHandle_ = nullptr;
     }
     if (wakeEvent_) {
         CloseHandle(wakeEvent_);
@@ -210,12 +243,18 @@ void AmbientSoundEngine::ResetDspState(uint32_t sampleRate) noexcept {
     crackleToneL_ = crackleToneR_ = 0.0f;
     thunderEnv_ = 0.0f;
     thunderDelaySec_ = 0.0f;
+    cricketPhaseL_ = cricketPhaseR_ = 0.0f;
+    cricketPulseL_ = cricketPulseR_ = 0.0f;
+    cricketCycleL_ = 0.0f;
+    cricketCycleR_ = 0.55f;
+    chimeEnv1_ = chimeEnv2_ = chimeEnv3_ = 0.0f;
+    chimePhase1_ = chimePhase2_ = chimePhase3_ = 0.0f;
     filterUpdateCounter_ = 0;
 
     ResolveTargetMix(
         static_cast<AmbientSoundMode>(mode_.load(std::memory_order_relaxed)),
         static_cast<WeatherKind>(weather_.load(std::memory_order_relaxed)),
-        &mixRain_, &mixFire_, &mixWind_);
+        &mixRain_, &mixFire_, &mixWind_, &mixCrickets_);
 }
 
 void AmbientSoundEngine::ResolveTargetMix(
@@ -223,12 +262,20 @@ void AmbientSoundEngine::ResolveTargetMix(
     WeatherKind kind,
     float* outRain,
     float* outFire,
-    float* outWind) const noexcept {
-    float r = 0.0f, f = 0.0f, w = 0.0f;
+    float* outWind,
+    float* outCrickets) const noexcept {
+    float r = 0.0f, f = 0.0f, w = 0.0f, c = 0.0f;
     switch (mode) {
         case AmbientSoundMode::Rain:      r = 1.0f; break;
         case AmbientSoundMode::Fireplace: f = 1.0f; break;
         case AmbientSoundMode::Wind:      w = 1.0f; break;
+        case AmbientSoundMode::Crickets:  c = 1.0f; w = 0.16f; break;
+        case AmbientSoundMode::Mixer:
+            r = mixRainTarget_.load(std::memory_order_relaxed);
+            f = mixFireTarget_.load(std::memory_order_relaxed);
+            w = mixWindTarget_.load(std::memory_order_relaxed);
+            c = mixCricketsTarget_.load(std::memory_order_relaxed);
+            break;
         case AmbientSoundMode::Auto:
         default:
             switch (kind) {
@@ -240,15 +287,21 @@ void AmbientSoundEngine::ResolveTargetMix(
                     f = 1.0f;
                     break;
                 case WeatherKind::Fireflies:
+                    c = 0.85f;
+                    w = 0.24f;
+                    break;
+                case WeatherKind::Starfall:
+                case WeatherKind::Aurora:
+                    w = 0.72f;
+                    c = 0.28f;
+                    break;
                 case WeatherKind::Bokeh:
                     f = 0.55f;
-                    w = 0.45f;
+                    w = 0.35f;
                     break;
                 case WeatherKind::Snow:
                 case WeatherKind::Leaves:
                 case WeatherKind::Sakura:
-                case WeatherKind::Starfall:
-                case WeatherKind::Aurora:
                 case WeatherKind::Dandelion:
                 default:
                     w = 1.0f;
@@ -259,6 +312,7 @@ void AmbientSoundEngine::ResolveTargetMix(
     *outRain = r;
     *outFire = f;
     *outWind = w;
+    *outCrickets = c;
 }
 
 void AmbientSoundEngine::SynthesizeInterleaved(
@@ -285,8 +339,8 @@ void AmbientSoundEngine::SynthesizeInterleaved(
     const float gust = gustiness_.load(std::memory_order_relaxed);
     const float inten = intensity_.load(std::memory_order_relaxed);
 
-    float targetRain = 0.0f, targetFire = 0.0f, targetWind = 0.0f;
-    ResolveTargetMix(mode, weather, &targetRain, &targetFire, &targetWind);
+    float targetRain = 0.0f, targetFire = 0.0f, targetWind = 0.0f, targetCrickets = 0.0f;
+    ResolveTargetMix(mode, weather, &targetRain, &targetFire, &targetWind, &targetCrickets);
 
     // Detect fresh lightning strike -> queue realistic distant thunder delay (0.18s..0.45s)
     const uint32_t curThunder = thunderSerial_.load(std::memory_order_acquire);
@@ -296,6 +350,18 @@ void AmbientSoundEngine::SynthesizeInterleaved(
         thunderEnv_ = 1.0f;
     }
 
+    // Detect fresh Pomodoro wind-chime / singing-bowl trigger
+    const uint32_t curChime = chimeSerial_.load(std::memory_order_acquire);
+    if (curChime != lastChimeSerial_) {
+        lastChimeSerial_ = curChime;
+        chimeEnv1_ = 1.0f;
+        chimeEnv2_ = 0.72f;
+        chimeEnv3_ = 0.36f;
+        chimePhase1_ = 0.0f;
+        chimePhase2_ = 0.0f;
+        chimePhase3_ = 0.0f;
+    }
+
     // Per-sample exponential smoothing constants (click-free volume & 0.8s crossfade)
     const float gainCoeff = 1.0f - std::exp(-12.0f * invSr);
     const float mixCoeff = 1.0f - std::exp(-2.4f * invSr);
@@ -303,6 +369,10 @@ void AmbientSoundEngine::SynthesizeInterleaved(
     const float crackleDecay = std::exp(-340.0f * invSr);
     const float crackleToneDecay = std::exp(-48.0f * invSr);
     const float thunderDecay = std::exp(-0.72f * invSr);
+    const float chimeDecay1 = std::exp(-1.15f * invSr);
+    const float chimeDecay2 = std::exp(-1.65f * invSr);
+    const float chimeDecay3 = std::exp(-2.45f * invSr);
+    const float cGain = chimeGain_.load(std::memory_order_relaxed);
 
     // Raindrop & crackle Poisson probability per sample (scaled gently by sample rate & density)
     const float dropProb = (14.0f + 22.0f * inten) * invSr;
@@ -317,6 +387,7 @@ void AmbientSoundEngine::SynthesizeInterleaved(
         mixRain_ += (targetRain - mixRain_) * mixCoeff;
         mixFire_ += (targetFire - mixFire_) * mixCoeff;
         mixWind_ += (targetWind - mixWind_) * mixCoeff;
+        mixCrickets_ += (targetCrickets - mixCrickets_) * mixCoeff;
 
         // Advance slow organic LFOs
         lfoPhase1_ += (0.14f + 0.16f * gust) * kTwoPi * invSr;
@@ -437,10 +508,70 @@ void AmbientSoundEngine::SynthesizeInterleaved(
             sigR += wR * mixWind_;
         }
 
+        // 4. Warm Summer Night Crickets (Dual detuned stereo harmonic chirp clusters)
+        if (mixCrickets_ > 0.001f) {
+            cricketCycleL_ += 0.62f * invSr;
+            cricketCycleR_ += 0.51f * invSr;
+            if (cricketCycleL_ >= 1.0f) cricketCycleL_ -= 1.0f;
+            if (cricketCycleR_ >= 1.0f) cricketCycleR_ -= 1.0f;
+
+            cricketPhaseL_ += 4180.0f * kTwoPi * invSr;
+            cricketPhaseR_ += 4460.0f * kTwoPi * invSr;
+            if (cricketPhaseL_ > kTwoPi) cricketPhaseL_ -= kTwoPi;
+            if (cricketPhaseR_ > kTwoPi) cricketPhaseR_ -= kTwoPi;
+
+            cricketPulseL_ += 23.0f * kTwoPi * invSr;
+            cricketPulseR_ += 25.5f * kTwoPi * invSr;
+            if (cricketPulseL_ > kTwoPi) cricketPulseL_ -= kTwoPi;
+            if (cricketPulseR_ > kTwoPi) cricketPulseR_ -= kTwoPi;
+
+            // Smooth raised-cosine chirp envelope (~0.32s active burst inside ~1.6s organic rhythm)
+            float gateL = 0.0f;
+            if (cricketCycleL_ < 0.28f) {
+                const float u = cricketCycleL_ / 0.28f;
+                gateL = std::sin(u * 3.14159265f);
+            }
+            float gateR = 0.0f;
+            if (cricketCycleR_ < 0.26f) {
+                const float u = cricketCycleR_ / 0.26f;
+                gateR = std::sin(u * 3.14159265f);
+            }
+            const float pulseL = std::max(0.0f, std::sin(cricketPulseL_));
+            const float pulseR = std::max(0.0f, std::sin(cricketPulseR_));
+
+            const float cL = std::sin(cricketPhaseL_) * gateL * pulseL * pulseL * 0.13f;
+            const float cR = std::sin(cricketPhaseR_) * gateR * pulseR * pulseR * 0.11f;
+            sigL += (cL + cR * 0.24f) * mixCrickets_;
+            sigR += (cR + cL * 0.24f) * mixCrickets_;
+        }
+
         // Warm master gain curve (perceptual quadratic volume + soft tanh safety limiter)
         const float master = (smoothGain_ * smoothGain_) * 0.52f;
-        const float outL = std::tanh(sigL * master);
-        const float outR = std::tanh(sigR * master);
+        float finalL = sigL * master;
+        float finalR = sigR * master;
+
+        // 5. Gentle Tibetan Singing-Bowl / Wind-Chime completion chord (independent of ambient master)
+        if (chimeEnv1_ > 0.0008f) {
+            chimePhase1_ += 528.0f * kTwoPi * invSr;    // Warm C5/528Hz fundamental
+            chimePhase2_ += 792.0f * kTwoPi * invSr;    // Pure fifth harmonic
+            chimePhase3_ += 1056.0f * kTwoPi * invSr;   // Soft upper shimmer
+            if (chimePhase1_ > kTwoPi) chimePhase1_ -= kTwoPi;
+            if (chimePhase2_ > kTwoPi) chimePhase2_ -= kTwoPi;
+            if (chimePhase3_ > kTwoPi) chimePhase3_ -= kTwoPi;
+
+            const float bell = (std::sin(chimePhase1_) * chimeEnv1_ * 0.55f +
+                                std::sin(chimePhase2_) * chimeEnv2_ * 0.28f +
+                                std::sin(chimePhase3_) * chimeEnv3_ * 0.14f) * (cGain * 0.42f);
+            finalL += bell;
+            finalR += bell * 0.96f;
+            chimeEnv1_ *= chimeDecay1;
+            chimeEnv2_ *= chimeDecay2;
+            chimeEnv3_ *= chimeDecay3;
+            if (chimeEnv1_ < 0.0008f) chimeEnv1_ = chimeEnv2_ = chimeEnv3_ = 0.0f;
+        }
+
+        const float outL = std::tanh(finalL);
+        const float outR = std::tanh(finalR);
 
         float* dst = outInterleaved + static_cast<size_t>(i) * channels;
         if (channels == 1u) {
@@ -625,6 +756,100 @@ void AmbientSoundEngine::RenderLoop() noexcept {
         }
 
         client->Stop();
+    }
+
+    if (comInited) {
+        CoUninitialize();
+    }
+}
+
+DWORD WINAPI AmbientSoundEngine::ChimeThreadEntry(LPVOID param) noexcept {
+    if (auto* self = static_cast<AmbientSoundEngine*>(param)) {
+        self->PlayStandaloneChimeLoop();
+    }
+    return 0;
+}
+
+void AmbientSoundEngine::PlayStandaloneChimeLoop() noexcept {
+    const HRESULT comHr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    const bool comInited = SUCCEEDED(comHr);
+
+    ComPtr<IMMDeviceEnumerator> enumerator;
+    ComPtr<IMMDevice> device;
+    ComPtr<IAudioClient> client;
+    ComPtr<IAudioRenderClient> renderClient;
+    if (SUCCEEDED(CoCreateInstance(kClsidMMDeviceEnumerator, nullptr, CLSCTX_ALL, kIidIMMDeviceEnumerator,
+                                   reinterpret_cast<void**>(enumerator.ReleaseAndGetAddressOf()))) &&
+        SUCCEEDED(enumerator->GetDefaultAudioEndpoint(eRender, eConsole, device.ReleaseAndGetAddressOf())) && device &&
+        SUCCEEDED(device->Activate(kIidIAudioClient, CLSCTX_ALL, nullptr,
+                                   reinterpret_cast<void**>(client.ReleaseAndGetAddressOf()))) && client) {
+        WAVEFORMATEX* mixFmt = nullptr;
+        if (SUCCEEDED(client->GetMixFormat(&mixFmt)) && mixFmt) {
+            const uint32_t sampleRate = mixFmt->nSamplesPerSec;
+            const uint32_t channels = mixFmt->nChannels;
+            const uint16_t bits = mixFmt->wBitsPerSample;
+            bool isFloat = (mixFmt->wFormatTag == WAVE_FORMAT_IEEE_FLOAT && bits == 32);
+            bool isPcm16 = (mixFmt->wFormatTag == WAVE_FORMAT_PCM && bits == 16);
+            if (mixFmt->wFormatTag == WAVE_FORMAT_EXTENSIBLE && mixFmt->cbSize >= 22) {
+                const auto* ext = reinterpret_cast<const WAVEFORMATEXTENSIBLE*>(mixFmt);
+                if (GuidsEqual(ext->SubFormat, kSubTypeIeeeFloat) && bits == 32) isFloat = true;
+                else if (GuidsEqual(ext->SubFormat, kSubTypePcm) && bits == 16) isPcm16 = true;
+            }
+            const bool valid = (channels >= 1u && sampleRate >= 8000u) && (isFloat || isPcm16);
+            const HRESULT initHr = valid ? client->Initialize(AUDCLNT_SHAREMODE_SHARED, 0, 1000000, 0, mixFmt, nullptr) : E_FAIL;
+            CoTaskMemFree(mixFmt);
+
+            UINT32 bufferFrames = 0;
+            if (SUCCEEDED(initHr) &&
+                SUCCEEDED(client->GetBufferSize(&bufferFrames)) && bufferFrames > 0 &&
+                SUCCEEDED(client->GetService(kIidIAudioRenderClient, reinterpret_cast<void**>(renderClient.ReleaseAndGetAddressOf()))) &&
+                SUCCEEDED(client->Start())) {
+                const float invSr = 1.0f / static_cast<float>(sampleRate);
+                const float gain = chimeGain_.load(std::memory_order_relaxed) * 0.42f;
+                const float d1 = std::exp(-1.15f * invSr);
+                const float d2 = std::exp(-1.65f * invSr);
+                const float d3 = std::exp(-2.45f * invSr);
+                float e1 = 1.0f, e2 = 0.72f, e3 = 0.36f;
+                float p1 = 0.0f, p2 = 0.0f, p3 = 0.0f;
+                uint32_t totalSent = 0;
+                const uint32_t targetFrames = sampleRate * 3u;
+
+                while (totalSent < targetFrames && !chimeStopRequested_.load(std::memory_order_acquire)) {
+                    UINT32 padding = 0;
+                    if (FAILED(client->GetCurrentPadding(&padding))) break;
+                    const UINT32 avail = (bufferFrames > padding) ? (bufferFrames - padding) : 0u;
+                    if (avail > 0u) {
+                        const UINT32 toWrite = std::min<UINT32>(avail, targetFrames - totalSent);
+                        BYTE* data = nullptr;
+                        if (FAILED(renderClient->GetBuffer(toWrite, &data)) || !data) break;
+                        for (uint32_t f = 0; f < toWrite; ++f) {
+                            p1 += 528.0f * kTwoPi * invSr;
+                            p2 += 792.0f * kTwoPi * invSr;
+                            p3 += 1056.0f * kTwoPi * invSr;
+                            if (p1 > kTwoPi) p1 -= kTwoPi;
+                            if (p2 > kTwoPi) p2 -= kTwoPi;
+                            if (p3 > kTwoPi) p3 -= kTwoPi;
+                            // Gentle 12ms fade-in prevents click on onset
+                            const float attack = std::min(1.0f, static_cast<float>(totalSent + f) / (static_cast<float>(sampleRate) * 0.012f));
+                            const float s = std::tanh(attack * gain * (std::sin(p1) * e1 * 0.55f + std::sin(p2) * e2 * 0.28f + std::sin(p3) * e3 * 0.14f));
+                            e1 *= d1; e2 *= d2; e3 *= d3;
+                            if (isFloat) {
+                                auto* dst = reinterpret_cast<float*>(data) + static_cast<size_t>(f) * channels;
+                                for (uint32_t c = 0; c < channels; ++c) dst[c] = (c < 2u) ? s : 0.0f;
+                            } else {
+                                auto* dst = reinterpret_cast<int16_t*>(data) + static_cast<size_t>(f) * channels;
+                                const int16_t sv = static_cast<int16_t>(std::clamp(s, -1.0f, 1.0f) * 32767.0f);
+                                for (uint32_t c = 0; c < channels; ++c) dst[c] = (c < 2u) ? sv : 0;
+                            }
+                        }
+                        renderClient->ReleaseBuffer(toWrite, 0);
+                        totalSent += toWrite;
+                    }
+                    Sleep(18);
+                }
+                client->Stop();
+            }
+        }
     }
 
     if (comInited) {

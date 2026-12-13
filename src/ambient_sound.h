@@ -31,8 +31,14 @@ public:
         float gustiness,
         uint32_t particleCount) noexcept;
 
+    // Updates independent 4-channel layered mixer weights [0..1] used in AmbientSoundMode::Mixer.
+    void SetMixerLevels(float rain, float fire, float wind, float crickets) noexcept;
+
     // Triggers a warm rolling distant thunder rumble synced with WeatherEngine lightning strikes.
     void TriggerThunder() noexcept;
+
+    // Plays a gentle Tibetan singing-bowl / wind-chime chord (works both inside active mix and standalone!).
+    void TriggerChime(float volume = 0.45f) noexcept;
 
     void Shutdown() noexcept;
 
@@ -61,22 +67,38 @@ private:
     };
 
     static DWORD WINAPI ThreadEntry(LPVOID param) noexcept;
+    static DWORD WINAPI ChimeThreadEntry(LPVOID param) noexcept;
     void RenderLoop() noexcept;
+    void PlayStandaloneChimeLoop() noexcept;
     void ResetDspState(uint32_t sampleRate) noexcept;
-    void ResolveTargetMix(AmbientSoundMode mode, WeatherKind kind, float* outRain, float* outFire, float* outWind) const noexcept;
+    void ResolveTargetMix(
+        AmbientSoundMode mode,
+        WeatherKind kind,
+        float* outRain,
+        float* outFire,
+        float* outWind,
+        float* outCrickets) const noexcept;
 
     std::atomic<bool> enabled_{false};
     std::atomic<bool> stopRequested_{false};
+    std::atomic<bool> chimeStopRequested_{false};
     std::atomic<uint8_t> mode_{static_cast<uint8_t>(AmbientSoundMode::Auto)};
     std::atomic<uint8_t> weather_{static_cast<uint8_t>(WeatherKind::Snow)};
     std::atomic<float> volume_{0.35f};
+    std::atomic<float> mixRainTarget_{0.70f};
+    std::atomic<float> mixFireTarget_{0.40f};
+    std::atomic<float> mixWindTarget_{0.25f};
+    std::atomic<float> mixCricketsTarget_{0.00f};
     std::atomic<float> windDirection_{0.15f};
     std::atomic<float> gustiness_{0.30f};
     std::atomic<float> intensity_{0.60f};
     std::atomic<uint32_t> thunderSerial_{0};
+    std::atomic<uint32_t> chimeSerial_{0};
+    std::atomic<float> chimeGain_{0.45f};
 
     HANDLE threadHandle_ = nullptr;
     HANDLE wakeEvent_ = nullptr;
+    HANDLE chimeThreadHandle_ = nullptr;
 
     // DSP state owned strictly by render thread (or single-threaded test caller)
     uint32_t configuredSampleRate_ = 0;
@@ -93,6 +115,7 @@ private:
     float mixRain_ = 0.0f;
     float mixFire_ = 0.0f;
     float mixWind_ = 1.0f;
+    float mixCrickets_ = 0.0f;
 
     // Micro-events (raindrop droplets, fireplace crackles, distant thunder)
     float dropEnvL_ = 0.0f;
@@ -120,6 +143,23 @@ private:
     float thunderEnv_ = 0.0f;
     float thunderDelaySec_ = 0.0f;
     float thunderPhase_ = 0.0f;
+
+    // Night crickets dual-voice stereo chirp state
+    float cricketPhaseL_ = 0.0f;
+    float cricketPhaseR_ = 0.0f;
+    float cricketPulseL_ = 0.0f;
+    float cricketPulseR_ = 0.0f;
+    float cricketCycleL_ = 0.0f;
+    float cricketCycleR_ = 0.55f;
+
+    // Gentle wind-chime / Tibetan singing-bowl harmonic bell state
+    uint32_t lastChimeSerial_ = 0;
+    float chimeEnv1_ = 0.0f;
+    float chimeEnv2_ = 0.0f;
+    float chimeEnv3_ = 0.0f;
+    float chimePhase1_ = 0.0f;
+    float chimePhase2_ = 0.0f;
+    float chimePhase3_ = 0.0f;
 };
 
 }  // namespace rime

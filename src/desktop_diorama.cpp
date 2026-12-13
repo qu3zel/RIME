@@ -948,11 +948,16 @@ void DesktopDiorama::Update(const DioramaUpdateInput& in) noexcept {
     StepParticles(in.dt, eff, windSmooth_);
     StepFx(in.dt);
 
-    // Cozy pixel-art cadence; faster only while the mouse is interacting.
+    const float prevFlash = lightningFlash_;
+    lightningFlash_ = std::clamp(in.lightningFlash, 0.0f, 1.0f);
+    weatherRaining_ = in.isRaining;
+
+    // Cozy pixel-art cadence; faster while interacting or during a lightning strike.
     rasterAccum_ += in.dt;
-    const float interval = cursorActive_ ? 0.055f : 0.090f;
-    if (in.visible && rasterAccum_ >= interval) {
-        rasterAccum_ = std::fmod(rasterAccum_, interval);
+    const bool flashSpike = (lightningFlash_ > 0.06f && std::abs(lightningFlash_ - prevFlash) > 0.04f);
+    const float interval = (cursorActive_ || lightningFlash_ > 0.05f) ? 0.050f : 0.090f;
+    if (in.visible && (rasterAccum_ >= interval || flashSpike)) {
+        rasterAccum_ = flashSpike ? 0.0f : std::fmod(rasterAccum_, interval);
         RasterizeCurrentScene();
         bitmapDirty_ = true;
     } else if (!in.visible) {
@@ -976,6 +981,47 @@ void DesktopDiorama::RasterizeCurrentScene() noexcept {
         default: break;
     }
     DrawFx();
+
+    // Weather <-> Diorama Cross-Reactions (zero extra GPU cost!):
+    // 1) Active Rain adds glistening micro-splash glints onto top edges of non-rainy dioramas
+    if (weatherRaining_ && lastEffectiveScene_ != DioramaScene::RainyLamp) {
+        const int tick = static_cast<int>(animTime_ * 14.0f);
+        for (int s = 0; s < 5; ++s) {
+            const uint32_t h = static_cast<uint32_t>((tick * 131 + s * 977) ^ 0x5A3C1u);
+            const int rx = 10 + static_cast<int>(h % (kCanvasW - 20u));
+            for (int ry = 10; ry < 56; ++ry) {
+                const uint32_t px = pixels_[static_cast<size_t>(ry) * kCanvasW + static_cast<size_t>(rx)];
+                if ((px >> 24) > 190u) {
+                    Plot(rx, ry - 1, 0xBAE6FDu, 195u);
+                    if ((h & 1u) != 0u && rx + 1 < static_cast<int>(kCanvasW)) {
+                        Plot(rx + 1, ry - 2, 0xE0F2FEu, 130u);
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+    // 2) Lightning flash casts a crisp cool-blue atmospheric flash & rim highlight onto solid scene pixels
+    if (lightningFlash_ > 0.03f) {
+        const float k = std::clamp(lightningFlash_ * 0.42f, 0.0f, 0.45f);
+        for (size_t i = 0; i < pixels_.size(); ++i) {
+            const uint32_t p = pixels_[i];
+            const uint32_t a = (p >> 24) & 0xFFu;
+            if (a < 40u) continue;
+            const uint32_t r = (p >> 16) & 0xFFu;
+            const uint32_t g = (p >> 8) & 0xFFu;
+            const uint32_t b = p & 0xFFu;
+            // Premultiplied cool ice-blue lightning boost (0xC8E6FF)
+            const uint32_t addR = static_cast<uint32_t>((200u * a * k) / 255.0f);
+            const uint32_t addG = static_cast<uint32_t>((230u * a * k) / 255.0f);
+            const uint32_t addB = static_cast<uint32_t>((255u * a * k) / 255.0f);
+            const uint32_t nr = std::min<uint32_t>(a, r + addR);
+            const uint32_t ng = std::min<uint32_t>(a, g + addG);
+            const uint32_t nb = std::min<uint32_t>(a, b + addB);
+            pixels_[i] = (a << 24) | (nr << 16) | (ng << 8) | nb;
+        }
+    }
 }
 
 // =============================================================================
