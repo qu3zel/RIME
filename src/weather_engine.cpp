@@ -307,6 +307,11 @@ void WeatherEngine::ReleaseGpuResources() noexcept {
         bmp.Reset();
     }
     emberSprite_.Reset();
+    fireflySprite_.Reset();
+    dandelionSprite_.Reset();
+    for (auto& bmp : bokehSprites_) {
+        bmp.Reset();
+    }
     snowFillBrush_.Reset();
     snowCrustBrush_.Reset();
     rainStreakBrush_.Reset();
@@ -464,6 +469,90 @@ void WeatherEngine::ConfigureParticleProfile(WeatherParticle& p, WeatherKind kin
                 p.baseOpacity = NextRange(0.84f, 0.98f);
                 break;
         }
+    } else if (kind == WeatherKind::Fireflies) {
+        // Summer night fireflies: gentle hovering bioluminescent motes that drift and orbit near cursor
+        switch (p.layer) {
+            case 0:
+                p.baseRadius = NextRange(3.2f, 4.8f);
+                p.baseFallSpeed = NextRange(-10.0f, 8.0f);
+                p.dragRate = NextRange(2.4f, 3.4f);
+                p.swayAmp = NextRange(16.0f, 30.0f);
+                p.swayFreq = NextRange(0.75f, 1.45f);
+                p.baseOpacity = NextRange(0.45f, 0.70f);
+                break;
+            case 1:
+                p.baseRadius = NextRange(4.8f, 7.2f);
+                p.baseFallSpeed = NextRange(-14.0f, 10.0f);
+                p.dragRate = NextRange(2.0f, 3.0f);
+                p.swayAmp = NextRange(22.0f, 42.0f);
+                p.swayFreq = NextRange(0.85f, 1.65f);
+                p.baseOpacity = NextRange(0.68f, 0.90f);
+                break;
+            default:
+                p.baseRadius = NextRange(7.0f, 10.2f);
+                p.baseFallSpeed = NextRange(-18.0f, 12.0f);
+                p.dragRate = NextRange(1.8f, 2.6f);
+                p.swayAmp = NextRange(28.0f, 52.0f);
+                p.swayFreq = NextRange(0.95f, 1.85f);
+                p.baseOpacity = NextRange(0.84f, 1.00f);
+                break;
+        }
+    } else if (kind == WeatherKind::Dandelion) {
+        // Spring dandelion seeds: airy floating parachute pappus carried gently by breeze
+        switch (p.layer) {
+            case 0:
+                p.baseRadius = NextRange(6.5f, 8.5f);
+                p.baseFallSpeed = NextRange(12.0f, 20.0f);
+                p.dragRate = NextRange(4.4f, 5.6f);
+                p.swayAmp = NextRange(24.0f, 42.0f);
+                p.swayFreq = NextRange(0.95f, 1.65f);
+                p.baseOpacity = NextRange(0.44f, 0.64f);
+                break;
+            case 1:
+                p.baseRadius = NextRange(8.5f, 11.2f);
+                p.baseFallSpeed = NextRange(18.0f, 28.0f);
+                p.dragRate = NextRange(3.6f, 4.8f);
+                p.swayAmp = NextRange(34.0f, 56.0f);
+                p.swayFreq = NextRange(1.05f, 1.80f);
+                p.baseOpacity = NextRange(0.68f, 0.86f);
+                break;
+            default:
+                p.baseRadius = NextRange(11.2f, 14.5f);
+                p.baseFallSpeed = NextRange(22.0f, 34.0f);
+                p.dragRate = NextRange(3.0f, 4.0f);
+                p.swayAmp = NextRange(42.0f, 68.0f);
+                p.swayFreq = NextRange(1.15f, 1.95f);
+                p.baseOpacity = NextRange(0.84f, 0.96f);
+                break;
+        }
+    } else if (kind == WeatherKind::Bokeh) {
+        // Cozy Lo-Fi Bokeh: large soft out-of-focus luminous discs drifting slowly upward
+        switch (p.layer) {
+            case 0:
+                p.baseRadius = NextRange(12.0f, 18.0f);
+                p.baseFallSpeed = -NextRange(5.0f, 10.0f);
+                p.dragRate = 2.4f;
+                p.swayAmp = NextRange(8.0f, 16.0f);
+                p.swayFreq = NextRange(0.35f, 0.70f);
+                p.baseOpacity = NextRange(0.18f, 0.34f);
+                break;
+            case 1:
+                p.baseRadius = NextRange(18.0f, 28.0f);
+                p.baseFallSpeed = -NextRange(8.0f, 15.0f);
+                p.dragRate = 2.0f;
+                p.swayAmp = NextRange(12.0f, 22.0f);
+                p.swayFreq = NextRange(0.42f, 0.82f);
+                p.baseOpacity = NextRange(0.26f, 0.44f);
+                break;
+            default:
+                p.baseRadius = NextRange(28.0f, 42.0f);
+                p.baseFallSpeed = -NextRange(10.0f, 19.0f);
+                p.dragRate = 1.6f;
+                p.swayAmp = NextRange(14.0f, 28.0f);
+                p.swayFreq = NextRange(0.50f, 0.95f);
+                p.baseOpacity = NextRange(0.34f, 0.56f);
+                break;
+        }
     } else if (kind == WeatherKind::Starfall || kind == WeatherKind::Aurora) {
         // Gentle twinkling night-sky stars drifting softly across the upper sky
         switch (p.layer) {
@@ -543,13 +632,14 @@ void WeatherEngine::RespawnParticle(
     p.passTopMask = (NextFloat01() < 0.28f) ? 1u : 0u;
     p.x = NextRange(domain.minX, domain.maxX);
 
-    const bool isEmbers = (settings_.kind == WeatherKind::Embers);
+    const bool isEmbers = (settings_.kind == WeatherKind::Embers || settings_.kind == WeatherKind::Bokeh);
+    const bool isFireflies = (settings_.kind == WeatherKind::Fireflies);
     const bool isNightSky = (settings_.kind == WeatherKind::Starfall || settings_.kind == WeatherKind::Aurora);
     if (isNightSky) {
         const float skyDepth = (settings_.kind == WeatherKind::Aurora) ? 0.52f : 0.72f;
         p.y = NextRange(domain.topY + 4.0f, domain.topY + (domain.bottomKillY - domain.topY) * skyDepth);
-    } else if (randomY) {
-        p.y = NextRange(domain.topY - 24.0f, domain.bottomKillY - 12.0f);
+    } else if (randomY || isFireflies) {
+        p.y = NextRange(domain.topY + 12.0f, domain.bottomKillY - 24.0f);
     } else if (isEmbers) {
         p.y = domain.bottomKillY - 18.0f + NextRange(2.0f, 42.0f);
     } else {
@@ -560,18 +650,20 @@ void WeatherEngine::RespawnParticle(
     // Initialize directly at steady terminal fall & ambient wind velocity so particles enter naturally.
     const bool isRain = (settings_.kind == WeatherKind::Rain);
     const float windScale = (p.layer == 0) ? 0.50f : (p.layer == 1 ? 0.82f : 1.12f);
-    const float baseWindX = settings_.windDirection * (isRain ? 420.0f : (isNightSky ? 18.0f : 195.0f));
+    const float baseWindX = settings_.windDirection * (isRain ? 420.0f : ((isNightSky || isFireflies || settings_.kind == WeatherKind::Bokeh) ? 38.0f : 195.0f));
     float turbUx = 0.0f;
     float turbUy = 0.0f;
     SampleTurbulenceField(p.x, p.y, simTime_, baseWindX, &turbUx, &turbUy);
 
     p.vx = isNightSky ? (baseWindX * windScale) : ((baseWindX + turbUx) * windScale);
     if (isEmbers) {
-        p.vy = std::min(-14.0f, p.baseFallSpeed * settings_.fallSpeed + turbUy * windScale);
+        p.vy = std::min(-5.0f, p.baseFallSpeed * settings_.fallSpeed + turbUy * windScale);
+    } else if (isFireflies) {
+        p.vy = p.baseFallSpeed * settings_.fallSpeed + turbUy * 0.4f;
     } else if (isNightSky) {
         p.vy = p.baseFallSpeed * std::clamp(settings_.fallSpeed, 0.4f, 1.8f);
     } else {
-        p.vy = std::max(18.0f, p.baseFallSpeed * settings_.fallSpeed + turbUy * windScale);
+        p.vy = std::max(10.0f, p.baseFallSpeed * settings_.fallSpeed + turbUy * windScale);
     }
 }
 
@@ -1970,7 +2062,10 @@ void WeatherEngine::Update(float dt, const VirtualScreenBounds& screenBounds) no
 
     const bool isRain = (settings_.kind == WeatherKind::Rain);
     const bool isSnow = (settings_.kind == WeatherKind::Snow);
-    const bool isEmbers = (settings_.kind == WeatherKind::Embers);
+    const bool isBokeh = (settings_.kind == WeatherKind::Bokeh);
+    const bool isEmbers = (settings_.kind == WeatherKind::Embers || isBokeh);
+    const bool isFireflies = (settings_.kind == WeatherKind::Fireflies);
+    const bool isDandelion = (settings_.kind == WeatherKind::Dandelion);
     const bool isLeafOrSakura = (settings_.kind == WeatherKind::Leaves || settings_.kind == WeatherKind::Sakura);
     const bool isNightSky = (settings_.kind == WeatherKind::Starfall || settings_.kind == WeatherKind::Aurora);
     const float audioSens = (settings_.audioReactive && audioFrame_.signalPresent) ? settings_.audioSensitivity : 0.0f;
@@ -2139,8 +2234,8 @@ void WeatherEngine::Update(float dt, const VirtualScreenBounds& screenBounds) no
     }
 
     const float maxVxClamp = isRain ? 1350.0f : 920.0f;
-    const float minVyClamp = isEmbers ? -360.0f : (isRain ? 140.0f : -160.0f);
-    const float maxVyClamp = isEmbers ? 95.0f : (isRain ? 2600.0f : 480.0f);
+    const float minVyClamp = isEmbers ? -360.0f : (isFireflies ? -160.0f : (isRain ? 140.0f : -160.0f));
+    const float maxVyClamp = isEmbers ? 95.0f : (isFireflies ? 160.0f : (isRain ? 2600.0f : 480.0f));
     const float cornerPushGainX = isRain ? 0.78f : 0.66f;
     const float cornerPushGainY = isRain ? 0.36f : 0.38f;
 
@@ -2186,23 +2281,41 @@ void WeatherEngine::Update(float dt, const VirtualScreenBounds& screenBounds) no
             flutterVx = p.swayAmp * audioSwayBoost * (s1 + 0.24f * s2);
             if (isEmbers) {
                 flutterLiftVy = p.baseFallSpeed * smoothedFallSpeed_ * (0.14f * s1);
+            } else if (isFireflies) {
+                flutterLiftVy = FastCos(p.flutterPhase * 0.85f + p.phase) * (24.0f + 10.0f * static_cast<float>(p.layer));
             } else {
-                const float liftCoeff = isLeafOrSakura ? 0.26f : 0.16f;
+                const float liftCoeff = isDandelion ? 0.34f : (isLeafOrSakura ? 0.26f : 0.16f);
                 flutterLiftVy = p.baseFallSpeed * smoothedFallSpeed_ * (0.08f - liftCoeff * s1 * s1);
             }
             if (isLeafOrSakura) {
                 p.rollAngle += (p.spinRate * audioSpinBoost + p.vx * 0.0042f) * clampedDt;
                 if (p.rollAngle > kTwoPi) p.rollAngle -= kTwoPi;
                 else if (p.rollAngle < 0.0f) p.rollAngle += kTwoPi;
+            } else if (isDandelion) {
+                // Dandelion seeds stay mostly upright like miniature parachutes, gently tilting with wind!
+                const float targetTilt = std::clamp(p.vx * 0.0028f + 0.18f * s1, -0.58f, 0.58f);
+                p.rollAngle += (targetTilt - p.rollAngle) * FastOneMinusExpNeg(5.5f * clampedDt);
             }
         }
 
         const float effFallSpeed = smoothedFallSpeed_ * (isNightSky ? 1.0f : audioFallBoost);
-        const float steadyVx = isNightSky ? (baseWindX * windScale + flutterVx * 0.25f) : ((baseWindX + turbUx) * windScale + flutterVx);
+        const float steadyVx = isNightSky
+                                   ? (baseWindX * windScale + flutterVx * 0.25f)
+                                   : (isFireflies
+                                          ? ((baseWindX * 0.24f + turbUx * 0.52f) * windScale + flutterVx)
+                                          : (isBokeh
+                                                 ? ((baseWindX * 0.20f + turbUx * 0.25f) * windScale + flutterVx)
+                                                 : ((baseWindX + turbUx) * windScale + flutterVx)));
         const float steadyVy = isEmbers
-                                   ? std::min(-12.0f, p.baseFallSpeed * smoothedFallSpeed_ * audioEmberLift + turbUy * windScale + flutterLiftVy)
-                                   : (isNightSky ? std::max(1.2f, p.baseFallSpeed * std::clamp(smoothedFallSpeed_, 0.4f, 1.8f))
-                                                 : std::max(14.0f, p.baseFallSpeed * effFallSpeed + turbUy * windScale + flutterLiftVy));
+                                   ? std::min(isBokeh ? -3.5f : -12.0f,
+                                              p.baseFallSpeed * smoothedFallSpeed_ * audioEmberLift +
+                                                  turbUy * windScale * (isBokeh ? 0.30f : 1.0f) + flutterLiftVy)
+                                   : (isFireflies
+                                          ? (p.baseFallSpeed * smoothedFallSpeed_ + flutterLiftVy + turbUy * 0.42f * windScale)
+                                          : (isNightSky
+                                                 ? std::max(1.2f, p.baseFallSpeed * std::clamp(smoothedFallSpeed_, 0.4f, 1.8f))
+                                                 : std::max(isDandelion ? 7.0f : 14.0f,
+                                                            p.baseFallSpeed * effFallSpeed + turbUy * windScale + flutterLiftVy)));
 
         // Unconditionally stable fast Padé drag relaxation toward local air velocity
         // (Faster coupling when sub-bass surges so 808 waves grip snow immediately without 250ms lag!)
@@ -2222,14 +2335,45 @@ void WeatherEngine::Update(float dt, const VirtualScreenBounds& screenBounds) no
                 p.vx = std::clamp(p.vx + kickDirX * frameKickHit * 235.0f * kickLayerGain, -maxVxClamp, maxVxClamp);
                 p.vy = std::clamp(p.vy + frameKickHit * 265.0f * kickLayerGain, minVyClamp, maxVyClamp);
             } else if (isEmbers) {
-                p.vx = std::clamp(p.vx + (radialX * 0.65f + audioWindDir * 0.45f) * frameKickHit * 135.0f * kickLayerGain, -maxVxClamp, maxVxClamp);
-                p.vy = std::clamp(p.vy - frameKickHit * 145.0f * kickLayerGain, minVyClamp, maxVyClamp);
+                const float bScale = isBokeh ? 0.42f : 1.0f;
+                p.vx = std::clamp(p.vx + (radialX * 0.65f + audioWindDir * 0.45f) * frameKickHit * 135.0f * kickLayerGain * bScale, -maxVxClamp, maxVxClamp);
+                p.vy = std::clamp(p.vy - frameKickHit * 145.0f * kickLayerGain * bScale, minVyClamp, maxVyClamp);
+            } else if (isFireflies) {
+                p.vx = std::clamp(p.vx + (radialX * 0.55f + FastSin(p.phase) * 0.5f) * frameKickHit * 92.0f * kickLayerGain, -maxVxClamp, maxVxClamp);
+                p.vy = std::clamp(p.vy - frameKickHit * 58.0f * kickLayerGain, minVyClamp, maxVyClamp);
             } else {
-                // Snow, Autumn Leaves & Sakura: crisp diagonal beat snap proportional to light vs heavy kick!
-                p.vx = std::clamp(p.vx + kickDirX * frameKickHit * 195.0f * kickLayerGain, -maxVxClamp, maxVxClamp);
-                p.vy = std::clamp(p.vy + frameKickHit * 88.0f * kickLayerGain, minVyClamp, maxVyClamp);
+                // Snow, Autumn Leaves, Sakura & Dandelion: crisp diagonal beat snap proportional to light vs heavy kick!
+                const float dScale = isDandelion ? 0.65f : 1.0f;
+                p.vx = std::clamp(p.vx + kickDirX * frameKickHit * 195.0f * kickLayerGain * dScale, -maxVxClamp, maxVxClamp);
+                p.vy = std::clamp(p.vy + frameKickHit * (isDandelion ? -42.0f : 88.0f) * kickLayerGain, minVyClamp, maxVyClamp);
                 if (isLeafOrSakura) {
                     p.rollAngle += frameKickHit * ((p.spinRate >= 0.0f) ? 0.65f : -0.65f) * kickLayerGain;
+                }
+            }
+        }
+
+        // Curious Firefly cursor orbit (soft attraction inside ~175px + gentle tangential swirl + <28px standoff)
+        if (isFireflies && cursorBodyActive) {
+            const float fdx = curBodyCx - p.x;
+            const float fdy = curBodyCy - p.y;
+            const float fDistSq = fdx * fdx + fdy * fdy;
+            constexpr float kFireflyRadius = 178.0f;
+            if (fDistSq > 4.0f && fDistSq < (kFireflyRadius * kFireflyRadius)) {
+                const float fDist = std::sqrt(fDistSq);
+                const float invD = 1.0f / fDist;
+                const float rx = fdx * invD;
+                const float ry = fdy * invD;
+                const float fall = 1.0f - (fDist / kFireflyRadius);
+                const float orbitSign = ((p.variant & 1u) == 0u) ? 1.0f : -1.0f;
+                if (fDist < 30.0f) {
+                    // Gently keep a cozy personal halo around the cursor instead of colliding
+                    p.vx = std::clamp(p.vx - rx * 145.0f * clampedDt, -maxVxClamp, maxVxClamp);
+                    p.vy = std::clamp(p.vy - ry * 145.0f * clampedDt, minVyClamp, maxVyClamp);
+                } else {
+                    const float pull = 95.0f * fall * clampedDt;
+                    const float swirl = 68.0f * fall * clampedDt * orbitSign;
+                    p.vx = std::clamp(p.vx + (rx * pull - ry * swirl), -maxVxClamp, maxVxClamp);
+                    p.vy = std::clamp(p.vy + (ry * pull + rx * swirl), minVyClamp, maxVyClamp);
                 }
             }
         }
@@ -2610,7 +2754,8 @@ void WeatherEngine::Update(float dt, const VirtualScreenBounds& screenBounds) no
         const float killY = isNightSky ? nightSkyKillY
                                        : (domain.canSpawn ? domain.bottomKillY : (static_cast<float>(screenBounds.Bottom()) + 28.0f));
         const float topKillY = domain.canSpawn ? (domain.topY - 38.0f) : (static_cast<float>(screenBounds.top) - 38.0f);
-        const bool outVertical = isEmbers ? (p.y < topKillY) : (p.y > killY);
+        const bool outVertical = isFireflies ? (p.y < topKillY || p.y > killY)
+                                             : (isEmbers ? (p.y < topKillY) : (p.y > killY));
         const bool outOfTargetBounds = (settings_.targetMode == TargetMode::SingleWindow && domain.canSpawn &&
                                         (p.x < domain.minX - 340.0f || p.x > domain.maxX + 340.0f));
 
@@ -2827,6 +2972,28 @@ void WeatherEngine::Update(float dt, const VirtualScreenBounds& screenBounds) no
         UpdateIcicles(clampedDt, cursorSpeed);
         UpdateSettledLeaves(clampedDt, cursorSpeed, baseWindX);
         UpdateClickRipplesAndTyping(clampedDt, screenBounds);
+
+        // Cozy 3-second Pomodoro completion celebration (gentle sparkling shockwave rings + shimmer)
+        if (celebrationTimer_ > 0.0f) {
+            celebrationTimer_ = std::max(0.0f, celebrationTimer_ - clampedDt);
+            celebrationPulseAccum_ += clampedDt;
+            if (celebrationPulseAccum_ >= 0.36f) {
+                celebrationPulseAccum_ = 0.0f;
+                const float cx = static_cast<float>(screenBounds.left) + NextRange(0.22f, 0.78f) * static_cast<float>(screenBounds.width);
+                const float cy = static_cast<float>(screenBounds.top) + NextRange(0.20f, 0.72f) * static_cast<float>(screenBounds.height);
+                for (auto& rp : clickRipples_) {
+                    if (!rp.active) {
+                        rp.active = true;
+                        rp.x = cx;
+                        rp.y = cy;
+                        rp.age = 0.0f;
+                        rp.maxLife = 0.95f;
+                        ++activeRippleCount_;
+                        break;
+                    }
+                }
+            }
+        }
     }
 
     // 10. Cozy Pixel-Art Desktop Diorama (0% CPU when Off) with mouse interaction.
@@ -3188,6 +3355,7 @@ void WeatherEngine::TriggerLightningStrike(const VirtualScreenBounds& screenBoun
     lightningSegCount_ = 0;
     lightningElapsed_ = 0.0f;
     lightningDuration_ = NextRange(0.36f, 0.48f);
+    lightningStrikeFired_ = true;
 
     const float domLeft = hasMonitorClip_ ? static_cast<float>(monitorClipRect_.left) : static_cast<float>(screenBounds.left);
     const float domTop = hasMonitorClip_ ? static_cast<float>(monitorClipRect_.top) : static_cast<float>(screenBounds.top);
@@ -3574,6 +3742,9 @@ D2D1_RECT_F WeatherEngine::ComputeDioramaLocalRect(const VirtualScreenBounds& sc
     } else if (settings_.dioramaPos == DioramaPosition::BottomRight) {
         left = workR - kEdgePadX - w;
     }
+    const float maxTravel = std::max(0.0f, 0.45f * ((workR - workL) - w));
+    left += std::clamp(settings_.dioramaOffsetX, -1.0f, 1.0f) * maxTravel;
+    left = std::clamp(left, workL + 4.0f, std::max(workL + 4.0f, workR - w - 4.0f));
     // Snap to exact integer pixels so Nearest-Neighbor scaling stays 100% razor-sharp!
     left = std::floor(left);
     const float top = std::floor(workB - h + static_cast<float>(scale));
@@ -3711,6 +3882,21 @@ void WeatherEngine::RenderAudioVisualizer(
                 lowCol  = D2D1::ColorF(0.14f, 0.84f, 0.58f, 1.0f);
                 highCol = D2D1::ColorF(0.32f, 0.82f, 0.98f, 1.0f);
                 peakCol = D2D1::ColorF(0.92f, 0.98f, 1.00f, 1.0f);
+                break;
+            case WeatherKind::Fireflies:
+                lowCol  = D2D1::ColorF(0.54f, 0.86f, 0.16f, 1.0f);
+                highCol = D2D1::ColorF(0.92f, 0.96f, 0.42f, 1.0f);
+                peakCol = D2D1::ColorF(1.00f, 1.00f, 0.86f, 1.0f);
+                break;
+            case WeatherKind::Dandelion:
+                lowCol  = D2D1::ColorF(0.76f, 0.88f, 0.62f, 1.0f);
+                highCol = D2D1::ColorF(0.98f, 0.97f, 0.86f, 1.0f);
+                peakCol = D2D1::ColorF(1.00f, 1.00f, 0.96f, 1.0f);
+                break;
+            case WeatherKind::Bokeh:
+                lowCol  = D2D1::ColorF(0.96f, 0.68f, 0.34f, 1.0f);
+                highCol = D2D1::ColorF(0.92f, 0.56f, 0.78f, 1.0f);
+                peakCol = D2D1::ColorF(1.00f, 0.94f, 0.84f, 1.0f);
                 break;
             case WeatherKind::Snow:
             case WeatherKind::Starfall:
@@ -4173,12 +4359,172 @@ bool WeatherEngine::CreateSeasonalSprites(ID2D1DeviceContext* ctx) noexcept {
         }
     }
 
-    return SUCCEEDED(ctx->CreateBitmap(
-        D2D1::SizeU(kEmberDim, kEmberDim),
-        emberBuf.data(),
-        kEmberDim * sizeof(uint32_t),
-        &bmpProps,
-        emberSprite_.ReleaseAndGetAddressOf()));
+    if (FAILED(ctx->CreateBitmap(
+            D2D1::SizeU(kEmberDim, kEmberDim),
+            emberBuf.data(),
+            kEmberDim * sizeof(uint32_t),
+            &bmpProps,
+            emberSprite_.ReleaseAndGetAddressOf()))) {
+        return false;
+    }
+
+    // 4. Summer Meadow Firefly Bioluminescent Orb Sprite (48x48, warm chartreuse-gold core + emerald-amber halo)
+    std::array<uint32_t, kEmberDim * kEmberDim> fireflyBuf{};
+    for (uint32_t y = 0; y < kEmberDim; ++y) {
+        const float dy = (static_cast<float>(y) - embCenter) / embCenter;
+        for (uint32_t x = 0; x < kEmberDim; ++x) {
+            const float dx = (static_cast<float>(x) - embCenter) / embCenter;
+            const float r = std::hypot(dx, dy);
+            if (r >= 1.0f) {
+                fireflyBuf[y * kEmberDim + x] = 0u;
+                continue;
+            }
+            const float t = 1.0f - r;
+            const float halo = t * t * t * 0.76f;
+            const float core = SmoothStep(0.34f, 0.0f, r);
+            const float alpha = std::clamp(halo + core * 0.94f, 0.0f, 1.0f);
+
+            const float rf = std::clamp(0.76f + 0.24f * core, 0.0f, 1.0f) * alpha;
+            const float gf = std::clamp(0.95f + 0.05f * core, 0.0f, 1.0f) * alpha;
+            const float bf = std::clamp(0.18f + 0.74f * core * core, 0.0f, 1.0f) * alpha;
+
+            const uint32_t a8 = static_cast<uint32_t>(alpha * 255.0f + 0.5f);
+            const uint32_t r8 = static_cast<uint32_t>(rf * 255.0f + 0.5f);
+            const uint32_t g8 = static_cast<uint32_t>(gf * 255.0f + 0.5f);
+            const uint32_t b8 = static_cast<uint32_t>(bf * 255.0f + 0.5f);
+            fireflyBuf[y * kEmberDim + x] = (a8 << 24) | (r8 << 16) | (g8 << 8) | b8;
+        }
+    }
+    if (FAILED(ctx->CreateBitmap(
+            D2D1::SizeU(kEmberDim, kEmberDim),
+            fireflyBuf.data(),
+            kEmberDim * sizeof(uint32_t),
+            &bmpProps,
+            fireflySprite_.ReleaseAndGetAddressOf()))) {
+        return false;
+    }
+
+    // 5. Airy Dandelion Seed Sprite (64x64, 2x2 MSAA: delicate pappus umbrella fibers + slender stalk + warm brown achene)
+    static constexpr uint32_t kDandDim = 64u;
+    std::array<uint32_t, kDandDim * kDandDim> dandBuf{};
+    static constexpr float kPappusRaysX[9] = {-0.74f, -0.58f, -0.40f, -0.20f, 0.00f, 0.20f, 0.40f, 0.58f, 0.74f};
+    static constexpr float kPappusRaysY[9] = {-0.50f, -0.68f, -0.80f, -0.87f, -0.90f, -0.87f, -0.80f, -0.68f, -0.50f};
+    for (uint32_t py = 0; py < kDandDim; ++py) {
+        for (uint32_t px = 0; px < kDandDim; ++px) {
+            float accR = 0.0f, accG = 0.0f, accB = 0.0f, accA = 0.0f;
+            for (int sy = 0; sy < 2; ++sy) {
+                for (int sx = 0; sx < 2; ++sx) {
+                    const float x = ((static_cast<float>(px) + (sx ? 0.75f : 0.25f)) / static_cast<float>(kDandDim)) * 2.0f - 1.0f;
+                    const float y = ((static_cast<float>(py) + (sy ? 0.75f : 0.25f)) / static_cast<float>(kDandDim)) * 2.0f - 1.0f;
+
+                    // Slender curved stalk from pappus hub (0, -0.22) down to seed (0, 0.56)
+                    const float dStalk = DistPointToSegment(x, y, 0.0f, -0.24f, 0.015f, 0.56f) - 0.020f;
+                    // Teardrop brown seed achene near bottom (0.015, 0.67)
+                    const float sxOff = (x - 0.015f) / 0.095f;
+                    const float syOff = (y - 0.68f) / 0.19f;
+                    const float dSeed = (std::hypot(sxOff, syOff) - 1.0f) * 0.11f;
+
+                    // Radiating delicate white pappus filaments fanning upward from hub (0, -0.24)
+                    float dFil = 1.0f;
+                    for (int k = 0; k < 9; ++k) {
+                        const float df = DistPointToSegment(x, y, 0.0f, -0.24f, kPappusRaysX[k], kPappusRaysY[k]) - 0.016f;
+                        dFil = std::min(dFil, df);
+                    }
+                    // Soft airy halo cloud across the pappus crown
+                    const float crownR = std::hypot(x / 0.76f, (y + 0.58f) / 0.36f);
+                    const float crownMist = SmoothStep(1.05f, 0.12f, crownR) * 0.34f;
+                    const float hubDot = SmoothStep(0.085f, 0.025f, std::hypot(x, y + 0.24f)) * 0.85f;
+
+                    const float aSeed = SmoothStep(0.026f, -0.016f, dSeed);
+                    const float aStalk = SmoothStep(0.024f, -0.014f, dStalk);
+                    const float aFil = SmoothStep(0.028f, -0.010f, dFil) * 0.90f;
+                    const float alpha = std::clamp(std::max({aSeed, aStalk * 0.86f, aFil, hubDot, crownMist}), 0.0f, 1.0f);
+                    if (alpha <= 0.002f) {
+                        continue;
+                    }
+
+                    float r = 0.99f, g = 0.98f, b = 0.94f;
+                    if (aSeed >= aStalk && aSeed >= aFil && aSeed > 0.35f) {
+                        // Warm toasted chestnut seed
+                        r = 0.56f; g = 0.38f; b = 0.22f;
+                    } else if (aStalk > aFil && aStalk > 0.40f && y > -0.20f) {
+                        // Warm ivory-tan stalk
+                        r = 0.84f; g = 0.76f; b = 0.62f;
+                    }
+                    accR += r * alpha;
+                    accG += g * alpha;
+                    accB += b * alpha;
+                    accA += alpha;
+                }
+            }
+            const float a = std::clamp(accA * 0.25f, 0.0f, 1.0f);
+            if (a > 0.002f) {
+                const uint32_t a8 = static_cast<uint32_t>(a * 255.0f + 0.5f);
+                const uint32_t r8 = static_cast<uint32_t>(std::clamp(accR * 0.25f, 0.0f, 1.0f) * 255.0f + 0.5f);
+                const uint32_t g8 = static_cast<uint32_t>(std::clamp(accG * 0.25f, 0.0f, 1.0f) * 255.0f + 0.5f);
+                const uint32_t b8 = static_cast<uint32_t>(std::clamp(accB * 0.25f, 0.0f, 1.0f) * 255.0f + 0.5f);
+                dandBuf[py * kDandDim + px] = (a8 << 24) | (r8 << 16) | (g8 << 8) | b8;
+            }
+        }
+    }
+    if (FAILED(ctx->CreateBitmap(
+            D2D1::SizeU(kDandDim, kDandDim),
+            dandBuf.data(),
+            kDandDim * sizeof(uint32_t),
+            &bmpProps,
+            dandelionSprite_.ReleaseAndGetAddressOf()))) {
+        return false;
+    }
+
+    // 6. Lo-Fi Optical Bokeh Sprites (64x64 x 3 cozy shades: Warm Honey Gold, Sunset Peach-Rose, Twilight Lavender)
+    static constexpr uint32_t kBokehDim = 64u;
+    std::array<uint32_t, kBokehDim * kBokehDim> bokehBuf{};
+    static constexpr float kBokehRgb[3][3] = {
+        {1.00f, 0.82f, 0.46f},  // Warm Honey Gold
+        {1.00f, 0.64f, 0.72f},  // Sunset Peach-Rose
+        {0.68f, 0.78f, 1.00f},  // Twilight Lavender-Blue
+    };
+    const float bokehCenter = (static_cast<float>(kBokehDim) - 1.0f) * 0.5f;
+    for (size_t v = 0; v < 3; ++v) {
+        bokehBuf.fill(0u);
+        for (uint32_t y = 0; y < kBokehDim; ++y) {
+            const float dy = (static_cast<float>(y) - bokehCenter) / bokehCenter;
+            for (uint32_t x = 0; x < kBokehDim; ++x) {
+                const float dx = (static_cast<float>(x) - bokehCenter) / bokehCenter;
+                const float r = std::hypot(dx, dy);
+                if (r >= 1.0f) {
+                    continue;
+                }
+                // Authentic camera-lens bokeh: soft translucent interior disc + delicate bright optical ring near r ~ 0.76
+                const float disc = SmoothStep(0.98f, 0.68f, r) * 0.48f;
+                const float ring = std::exp(-((r - 0.76f) * (r - 0.76f)) / 0.012f) * 0.42f * SmoothStep(1.0f, 0.86f, r);
+                const float glow = (1.0f - r) * (1.0f - r) * 0.24f;
+                const float alpha = std::clamp(disc + ring + glow, 0.0f, 0.92f);
+                if (alpha <= 0.002f) {
+                    continue;
+                }
+                const float rimLift = ring * 0.30f;
+                const float rf = std::clamp(kBokehRgb[v][0] + rimLift, 0.0f, 1.0f) * alpha;
+                const float gf = std::clamp(kBokehRgb[v][1] + rimLift, 0.0f, 1.0f) * alpha;
+                const float bf = std::clamp(kBokehRgb[v][2] + rimLift, 0.0f, 1.0f) * alpha;
+                const uint32_t a8 = static_cast<uint32_t>(alpha * 255.0f + 0.5f);
+                const uint32_t r8 = static_cast<uint32_t>(rf * 255.0f + 0.5f);
+                const uint32_t g8 = static_cast<uint32_t>(gf * 255.0f + 0.5f);
+                const uint32_t b8 = static_cast<uint32_t>(bf * 255.0f + 0.5f);
+                bokehBuf[y * kBokehDim + x] = (a8 << 24) | (r8 << 16) | (g8 << 8) | b8;
+            }
+        }
+        if (FAILED(ctx->CreateBitmap(
+                D2D1::SizeU(kBokehDim, kBokehDim),
+                bokehBuf.data(),
+                kBokehDim * sizeof(uint32_t),
+                &bmpProps,
+                bokehSprites_[v].ReleaseAndGetAddressOf()))) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 bool WeatherEngine::EnsureGpuResources(ID2D1DeviceContext* ctx, uint32_t deviceGeneration) noexcept {
@@ -4187,7 +4533,8 @@ bool WeatherEngine::EnsureGpuResources(ID2D1DeviceContext* ctx, uint32_t deviceG
     }
 
     if (cachedDeviceGeneration_ == deviceGeneration &&
-        flakeSprite_ && frostCornerSprite_ && emberSprite_ && leafSprites_[0] && sakuraSprites_[0] &&
+        flakeSprite_ && frostCornerSprite_ && emberSprite_ && fireflySprite_ && dandelionSprite_ &&
+        bokehSprites_[0] && leafSprites_[0] && sakuraSprites_[0] &&
         snowFillBrush_ && snowCrustBrush_ && rainStreakBrush_ && splashBrush_ &&
         lightningGlowBrush_ && lightningBoltBrush_ && vizBrush_ && fxBrush_) {
         return true;
@@ -4503,6 +4850,8 @@ void WeatherEngine::Render(
     const D2D1_RECT_F leafSrcRect = D2D1::RectF(0.0f, 0.0f, 64.0f, 64.0f);
     const D2D1_RECT_F sakuraSrcRect = D2D1::RectF(0.0f, 0.0f, 64.0f, 64.0f);
     const D2D1_RECT_F emberSrcRect = D2D1::RectF(0.0f, 0.0f, 48.0f, 48.0f);
+    const D2D1_RECT_F dandSrcRect = D2D1::RectF(0.0f, 0.0f, 64.0f, 64.0f);
+    const D2D1_RECT_F bokehSrcRect = D2D1::RectF(0.0f, 0.0f, 64.0f, 64.0f);
     const WeatherKind kind = settings_.kind;
     const bool isRain = (kind == WeatherKind::Rain);
     const bool isNightSky = (kind == WeatherKind::Starfall || kind == WeatherKind::Aurora);
@@ -4782,6 +5131,44 @@ void WeatherEngine::Render(
             const float glowR = r * (1.0f + std::min(0.68f, 0.48f * audioPulse));
             const D2D1_RECT_F dst = D2D1::RectF(lx - glowR, ly - glowR, lx + glowR, ly + glowR);
             ctx->DrawBitmap(emberSprite_.Get(), dst, opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, emberSrcRect);
+        } else if (kind == WeatherKind::Fireflies) {
+            const float r = p.baseRadius * effPartSize;
+            if (lx + r * 2.4f < 0.0f || lx - r * 2.4f > viewW || ly + r * 2.4f < 0.0f || ly - r * 2.4f > viewH) {
+                return;
+            }
+            const float audioSens = settings_.audioReactive ? settings_.audioSensitivity : 0.0f;
+            const float audioPulse = (audioSens > 0.0f) ? (0.48f * audioPulseBloom_ + 0.18f * audioSnareBloom_) : 0.0f;
+            // Organic bioluminescent firefly breathing cycle (slow warm glow-up & dim-down)
+            const float breathWave = 0.5f + 0.5f * FastSin(simTime_ * (1.45f + 0.35f * static_cast<float>(p.variant)) + p.phase);
+            const float pulse = 0.24f + 0.76f * (breathWave * breathWave) + audioPulse;
+            const float opacity = std::clamp(p.baseOpacity * effPartOpacity * pulse, 0.03f, 1.0f);
+            const float glowR = r * (0.85f + 0.42f * breathWave + std::min(0.50f, 0.35f * audioPulse));
+            const D2D1_RECT_F dst = D2D1::RectF(lx - glowR, ly - glowR, lx + glowR, ly + glowR);
+            ctx->DrawBitmap(fireflySprite_.Get(), dst, opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, emberSrcRect);
+        } else if (kind == WeatherKind::Dandelion) {
+            const float beatScale = 1.0f + std::min(0.24f, audioPulseBloom_ * 0.16f);
+            const float r = p.baseRadius * effPartSize * beatScale;
+            if (lx + r < 0.0f || lx - r > viewW || ly + r < 0.0f || ly - r > viewH) {
+                return;
+            }
+            const float opacity = std::clamp(p.baseOpacity * effPartOpacity * (1.0f + 0.14f * audioPulseBloom_), 0.04f, 1.0f);
+            const float rollDeg = p.rollAngle * 57.29578f;
+            const D2D1::Matrix3x2F xform =
+                D2D1::Matrix3x2F::Rotation(rollDeg) *
+                D2D1::Matrix3x2F::Translation(lx, ly);
+            ctx->SetTransform(xform);
+            ctx->DrawBitmap(dandelionSprite_.Get(), D2D1::RectF(-r, -r, r, r), opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, dandSrcRect);
+        } else if (kind == WeatherKind::Bokeh) {
+            const float audioSens = settings_.audioReactive ? settings_.audioSensitivity : 0.0f;
+            const float breath = 0.88f + 0.12f * FastSin(simTime_ * 0.90f + p.phase);
+            const float audioScale = (audioSens > 0.0f) ? (1.0f + std::min(0.28f, 0.22f * audioPulseBloom_ + 0.12f * audioFrame_.subBass * audioSens)) : 1.0f;
+            const float r = p.baseRadius * effPartSize * breath * audioScale;
+            if (lx + r < 0.0f || lx - r > viewW || ly + r < 0.0f || ly - r > viewH) {
+                return;
+            }
+            const float opacity = std::clamp(p.baseOpacity * effPartOpacity * (0.82f + 0.18f * breath + 0.18f * audioPulseBloom_), 0.03f, 0.85f);
+            ID2D1Bitmap* bmp = bokehSprites_[p.variant % 3u].Get();
+            ctx->DrawBitmap(bmp, D2D1::RectF(lx - r, ly - r, lx + r, ly + r), opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, bokehSrcRect);
         } else if (isNightSky) {
             const float r = p.baseRadius * effPartSize;
             if (lx + r * 3.0f < 0.0f || lx - r * 3.0f > viewW || ly + r * 3.0f < 0.0f || ly - r * 3.0f > viewH) {
@@ -4841,8 +5228,9 @@ void WeatherEngine::Render(
     RenderThunderstorm(ctx, screenBounds);
 
     // 1. Distant & midground parallax particles.
-    // Axis-aligned pre-softened bitmaps (Snow/Embers) skip per-quad MSAA edge shaders for ~35% lower GPU load!
-    const bool useAliasedBitmaps = (kind == WeatherKind::Snow || kind == WeatherKind::Embers);
+    // Axis-aligned pre-softened bitmaps skip per-quad MSAA edge shaders for ~35% lower GPU load!
+    const bool useAliasedBitmaps = (kind == WeatherKind::Snow || kind == WeatherKind::Embers ||
+                                    kind == WeatherKind::Fireflies || kind == WeatherKind::Bokeh);
     if (useAliasedBitmaps) {
         ctx->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
     }

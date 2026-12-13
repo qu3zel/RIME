@@ -174,7 +174,10 @@ enum class WeatherKind : uint8_t {
     Sakura = 3,
     Embers = 4,
     Starfall = 5,
-    Aurora = 6
+    Aurora = 6,
+    Fireflies = 7,
+    Dandelion = 8,
+    Bokeh = 9
 };
 
 enum class TargetMode : uint8_t {
@@ -194,9 +197,12 @@ enum class PresetId : uint8_t {
     NightEmbers = 7,
     Starfall = 8,
     Aurora = 9,
-    UserSlot1 = 10,
-    UserSlot2 = 11,
-    Custom = 12
+    Fireflies = 10,
+    Dandelion = 11,
+    LoFiBokeh = 12,
+    UserSlot1 = 13,
+    UserSlot2 = 14,
+    Custom = 15
 };
 
 enum class ThemePalette : uint8_t {
@@ -241,6 +247,25 @@ enum class AudioVizStyle : uint8_t {
     EdgeGlow = 2
 };
 
+enum class AmbientSoundMode : uint8_t {
+    Auto = 0,
+    Rain = 1,
+    Fireplace = 2,
+    Wind = 3
+};
+
+enum class UiLanguage : uint8_t {
+    Auto = 0,
+    English = 1,
+    Turkish = 2
+};
+
+enum class UiThemeMode : uint8_t {
+    Auto = 0,
+    Dark = 1,
+    Light = 2
+};
+
 enum class DioramaScene : uint8_t {
     Off = 0,
     Auto = 1,
@@ -249,7 +274,9 @@ enum class DioramaScene : uint8_t {
     RainyLamp = 4,
     SakuraShrine = 5,
     Stargazer = 6,
-    RamenStall = 7
+    RamenStall = 7,
+    CoffeeWindow = 8,
+    Lighthouse = 9
 };
 
 enum class DioramaPosition : uint8_t {
@@ -353,9 +380,13 @@ struct AppSettings {
     float audioSensitivity = 1.00f;    // 0.25 .. 2.50
     AudioVizPosition audioVizPos = AudioVizPosition::BottomRight;
     AudioVizStyle audioVizStyle = AudioVizStyle::Bars;
+    bool ambientSound = false;
+    AmbientSoundMode ambientSoundMode = AmbientSoundMode::Auto;
+    float ambientSoundVolume = 0.35f;  // 0.05 .. 1.00
     DioramaScene dioramaScene = DioramaScene::Auto;
     DioramaPosition dioramaPos = DioramaPosition::BottomLeft;
     uint32_t dioramaScale = 3;         // 2 = Small (192x128), 3 = Medium (288x192), 4 = Large (384x256)
+    float dioramaOffsetX = 0.0f;       // -1.00 .. +1.00 fine horizontal nudge along the taskbar
     ThemePalette themePalette = ThemePalette::Default;
     int32_t monitorIndex = -1;         // -1 = All Monitors, 0 = Primary Only, 1..4 = Specific Monitor
     bool liveWeather = false;
@@ -364,15 +395,18 @@ struct AppSettings {
     wchar_t appGentleExes[256]{};      // Comma-separated exe names that auto-throttle to light mode
     std::array<UserPresetSlot, 2> userPresets{};
     FramePacingMode fpsCap = FramePacingMode::Native;
+    UiLanguage uiLanguage = UiLanguage::Auto;
+    UiThemeMode uiTheme = UiThemeMode::Auto;
 
     bool manualPaused = false;
     HWND targetWindow = nullptr;       // Runtime-selected target HWND (not persisted across reboots as raw pointer)
+    wchar_t targetWindowExe[64]{};     // Auto-reconnect target window by exe name when relaunched
 
     void ClampRanges() noexcept {
         auto clampFinite = [](float v, float lo, float hi, float fallback) noexcept -> float {
             return std::isfinite(v) ? std::clamp(v, lo, hi) : fallback;
         };
-        if (static_cast<uint8_t>(kind) > static_cast<uint8_t>(WeatherKind::Aurora)) {
+        if (static_cast<uint8_t>(kind) > static_cast<uint8_t>(WeatherKind::Bokeh)) {
             kind = WeatherKind::Snow;
         }
         if (static_cast<uint8_t>(preset) > static_cast<uint8_t>(PresetId::Custom)) {
@@ -387,6 +421,10 @@ struct AppSettings {
         accumSpeed = clampFinite(accumSpeed, 0.20f, 2.50f, 1.00f);
         maxPileScale = clampFinite(maxPileScale, 0.40f, 1.80f, 1.00f);
         audioSensitivity = clampFinite(audioSensitivity, 0.25f, 2.50f, 1.00f);
+        ambientSoundVolume = clampFinite(ambientSoundVolume, 0.05f, 1.00f, 0.35f);
+        if (static_cast<uint8_t>(ambientSoundMode) > static_cast<uint8_t>(AmbientSoundMode::Wind)) {
+            ambientSoundMode = AmbientSoundMode::Auto;
+        }
         if (static_cast<uint8_t>(audioProfile) > static_cast<uint8_t>(AudioProfile::Chill)) {
             audioProfile = AudioProfile::Balanced;
         }
@@ -396,13 +434,14 @@ struct AppSettings {
         if (static_cast<uint8_t>(audioVizStyle) > static_cast<uint8_t>(AudioVizStyle::EdgeGlow)) {
             audioVizStyle = AudioVizStyle::Bars;
         }
-        if (static_cast<uint8_t>(dioramaScene) > static_cast<uint8_t>(DioramaScene::RamenStall)) {
+        if (static_cast<uint8_t>(dioramaScene) > static_cast<uint8_t>(DioramaScene::Lighthouse)) {
             dioramaScene = DioramaScene::Auto;
         }
         if (static_cast<uint8_t>(dioramaPos) > static_cast<uint8_t>(DioramaPosition::BottomRight)) {
             dioramaPos = DioramaPosition::BottomLeft;
         }
         dioramaScale = std::clamp<uint32_t>(dioramaScale, 2u, 4u);
+        dioramaOffsetX = clampFinite(dioramaOffsetX, -1.00f, 1.00f, 0.00f);
         if (static_cast<uint8_t>(themePalette) > static_cast<uint8_t>(ThemePalette::Gold)) {
             themePalette = ThemePalette::Default;
         }
@@ -417,8 +456,14 @@ struct AppSettings {
             fpsCap != FramePacingMode::Native) {
             fpsCap = FramePacingMode::Native;
         }
+        if (static_cast<uint8_t>(uiLanguage) > static_cast<uint8_t>(UiLanguage::Turkish)) {
+            uiLanguage = UiLanguage::Auto;
+        }
+        if (static_cast<uint8_t>(uiTheme) > static_cast<uint8_t>(UiThemeMode::Light)) {
+            uiTheme = UiThemeMode::Auto;
+        }
         for (auto& up : userPresets) {
-            if (static_cast<uint8_t>(up.kind) > static_cast<uint8_t>(WeatherKind::Aurora)) {
+            if (static_cast<uint8_t>(up.kind) > static_cast<uint8_t>(WeatherKind::Bokeh)) {
                 up.kind = WeatherKind::Snow;
             }
             up.particleCount = std::clamp<uint32_t>(up.particleCount, 50u, 1500u);
@@ -574,6 +619,39 @@ inline void ApplyPresetToSettings(PresetId preset, AppSettings& s) noexcept {
             s.gustiness = 0.50f;
             s.particleSize = 1.00f;
             s.particleOpacity = 0.88f;
+            break;
+
+        case PresetId::Fireflies:
+            s.kind = WeatherKind::Fireflies;
+            s.stormLightning = false;
+            s.particleCount = 135;
+            s.fallSpeed = 0.65f;
+            s.windDirection = 0.08f;
+            s.gustiness = 0.28f;
+            s.particleSize = 1.05f;
+            s.particleOpacity = 0.90f;
+            break;
+
+        case PresetId::Dandelion:
+            s.kind = WeatherKind::Dandelion;
+            s.stormLightning = false;
+            s.particleCount = 130;
+            s.fallSpeed = 0.58f;
+            s.windDirection = 0.26f;
+            s.gustiness = 0.44f;
+            s.particleSize = 1.08f;
+            s.particleOpacity = 0.88f;
+            break;
+
+        case PresetId::LoFiBokeh:
+            s.kind = WeatherKind::Bokeh;
+            s.stormLightning = false;
+            s.particleCount = 75;
+            s.fallSpeed = 0.52f;
+            s.windDirection = 0.06f;
+            s.gustiness = 0.18f;
+            s.particleSize = 1.15f;
+            s.particleOpacity = 0.66f;
             break;
 
         case PresetId::UserSlot1:

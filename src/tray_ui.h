@@ -1,6 +1,7 @@
 #pragma once
 
 #include "types.h"
+#include "update_checker.h"
 
 #include <d2d1_1.h>
 #include <dwrite.h>
@@ -31,6 +32,12 @@ public:
     }
     virtual const wchar_t* GetLastExternalAppExe() const noexcept { return L""; }
     virtual AppRuleAction GetActiveAppRuleAction() const noexcept { return AppRuleAction::None; }
+
+    virtual void TogglePomodoro() noexcept {}
+    virtual int GetPomodoroRemainingSec() const noexcept { return 0; }
+    virtual void OnCheckUpdatesRequested() noexcept {}
+    virtual UpdateCheckState GetUpdateCheckState() const noexcept { return UpdateCheckState::Idle; }
+    virtual const wchar_t* GetUpdateLatestTag() const noexcept { return L""; }
 
     virtual void OnSettingsChanged(const AppSettings& updated, bool immediateSave) noexcept = 0;
     virtual void OnMeltSnowRequested() noexcept = 0;
@@ -77,6 +84,7 @@ public:
     void ToggleFlyout() noexcept;
     void RequestFlyoutRedraw() noexcept;
     void UpdateTrayTooltip() noexcept;
+    void SetSelectedWindowLabel(const wchar_t* label) noexcept;
 
     // Steps all UI spring transitions, open/close fade-slide, and live Hero Header atmosphere
     // at the user's exact Native monitor refresh rate (60/120/144/165/240/360 Hz).
@@ -102,7 +110,9 @@ private:
         AccumSpeed = 6,
         MaxPile = 7,
         AudioGain = 8,
-        Count = 9
+        AmbientVol = 9,
+        DioramaOffset = 10,
+        Count = 11
     };
 
     struct HeaderParticle {
@@ -131,7 +141,10 @@ private:
     void InitHeaderParticles() noexcept;
     void RenderFlyout() noexcept;
     void RenderFlyoutTo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) noexcept;
-    void DrawWeatherHeroIcon(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br, float cx, float cy, WeatherKind kind, bool lightning, D2D1_COLOR_F col) noexcept;
+    void UpdateDwmThemeMode(bool isLight) noexcept;
+    void CommitCityEdit(bool apply, bool explicitSubmit = false) noexcept;
+    void SwitchTab(int targetIdx) noexcept;
+    void DrawWeatherHeroIcon(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br, float cx, float cy, WeatherKind kind, bool lightning, D2D1_COLOR_F col, bool isLight) noexcept;
 
     // Mouse / keyboard interaction helpers (in DIP space)
     D2D1_POINT_2F ClientPxToDip(int pxX, int pxY) const noexcept;
@@ -184,6 +197,10 @@ private:
     bool dropdownOpen_ = false;
     int dropdownScrollOffset_ = 0;
     wchar_t selectedWindowLabel_[152]{};
+    bool editingCity_ = false;
+    wchar_t cityEditBuf_[64]{};
+    bool isLightTheme_ = false;
+    int cachedDwmDark_ = -1;  // -1 unset, 0 light, 1 dark
 
     // Native-Hz Spring & Easing Animation State (zero heap allocations)
     float animClock_ = 0.0f;
@@ -198,8 +215,8 @@ private:
     float moodTopG_ = 0.17f;
     float moodTopB_ = 0.25f;
     std::array<float, 18> toggleAnim_{};
-    std::array<float, 9> sliderVisual_{};
-    std::array<float, 9> sliderHoverAnim_{};
+    std::array<float, 11> sliderVisual_{};
+    std::array<float, 11> sliderHoverAnim_{};
     std::array<HeaderParticle, 24> headerParticles_{};
     float audioUiLevel_ = 0.0f;
     float audioUiBeat_ = 0.0f;

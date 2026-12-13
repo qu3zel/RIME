@@ -843,20 +843,21 @@ void AudioReactor::CaptureLoop() noexcept {
                 if (envEnergy < 0.003f) envEnergy = 0.0f;
                 if (liveBeat < 0.003f) liveBeat = 0.0f;
                 if (liveSnare < 0.003f) liveSnare = 0.0f;
+            }
 
-                // While silent, check every ~1.5s if user switched default audio output (Headphones <-> Speakers).
-                deviceCheckSec += wallDt;
-                if (deviceCheckSec >= 1.5f) {
-                    deviceCheckSec = 0.0f;
-                    ComPtr<IMMDevice> curDefault;
-                    if (SUCCEEDED(enumerator->GetDefaultAudioEndpoint(eRender, eConsole, curDefault.ReleaseAndGetAddressOf())) && curDefault) {
-                        LPWSTR curId = nullptr;
-                        if (SUCCEEDED(curDefault->GetId(&curId)) && curId) {
-                            const bool switched = (activeDeviceId[0] != L'\0' && std::wcscmp(activeDeviceId, curId) != 0);
-                            CoTaskMemFree(curId);
-                            if (switched) {
-                                break;  // Re-bind immediately to the newly selected default playback device!
-                            }
+            // Periodically check if the default Windows output device changed (Headphones <-> Speakers),
+            // even while music is playing or faint background audio is present.
+            deviceCheckSec += wallDt;
+            if (deviceCheckSec >= 2.0f) {
+                deviceCheckSec = 0.0f;
+                ComPtr<IMMDevice> curDefault;
+                if (SUCCEEDED(enumerator->GetDefaultAudioEndpoint(eRender, eConsole, curDefault.ReleaseAndGetAddressOf())) && curDefault) {
+                    LPWSTR curId = nullptr;
+                    if (SUCCEEDED(curDefault->GetId(&curId)) && curId) {
+                        const bool switched = (activeDeviceId[0] != L'\0' && std::wcscmp(activeDeviceId, curId) != 0);
+                        CoTaskMemFree(curId);
+                        if (switched) {
+                            break;  // Re-bind immediately to the newly selected default playback device!
                         }
                     }
                 }

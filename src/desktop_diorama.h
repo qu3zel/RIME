@@ -134,6 +134,8 @@ private:
     void DrawSakuraShrineScene() noexcept;
     void DrawStargazerScene() noexcept;
     void DrawRamenStallScene() noexcept;
+    void DrawCoffeeWindowScene() noexcept;
+    void DrawLighthouseScene() noexcept;
 
     std::array<uint32_t, kCanvasW * kCanvasH> pixels_{};
     std::array<Particle, 24> particles_{};

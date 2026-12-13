@@ -87,6 +87,19 @@ public:
         }
     }
 
+    // Returns true once when a fresh lightning bolt strikes so AmbientSoundEngine can sync thunder!
+    bool ConsumeLightningStrike() noexcept {
+        const bool fired = lightningStrikeFired_;
+        lightningStrikeFired_ = false;
+        return fired;
+    }
+
+    // Triggers a cozy 3-second sparkling celebration burst across the desktop (used by Pomodoro completion).
+    void TriggerCelebrationBurst() noexcept {
+        celebrationTimer_ = 3.0f;
+        celebrationPulseAccum_ = 0.35f;
+    }
+
     // Advances particle simulation, cursor wind, gusts, splashes, melt, and repose relaxation.
     // Zero heap allocations per frame.
     void Update(float dt, const VirtualScreenBounds& screenBounds) noexcept;
@@ -492,6 +505,9 @@ private:
     std::array<ComPtr<ID2D1Bitmap>, 3> leafSprites_;
     std::array<ComPtr<ID2D1Bitmap>, 2> sakuraSprites_;
     ComPtr<ID2D1Bitmap> emberSprite_;
+    ComPtr<ID2D1Bitmap> fireflySprite_;
+    ComPtr<ID2D1Bitmap> dandelionSprite_;
+    std::array<ComPtr<ID2D1Bitmap>, 3> bokehSprites_;
     ComPtr<ID2D1LinearGradientBrush> snowFillBrush_;
     ComPtr<ID2D1SolidColorBrush> snowCrustBrush_;
     ComPtr<ID2D1SolidColorBrush> rainStreakBrush_;
@@ -523,7 +539,10 @@ private:
     std::array<ClickRipple, kMaxClickRipples> clickRipples_{};
     uint32_t activeRippleCount_ = 0;
     bool prevLeftBtnDown_ = false;
+    bool lightningStrikeFired_ = false;
     uint32_t pendingTypingPulses_ = 0;
+    float celebrationTimer_ = 0.0f;
+    float celebrationPulseAccum_ = 0.0f;
 
     uint32_t windowsAccentRgb_ = 0x7DD3FCu;
     D2D1_COLOR_F dayNightTint_{1.0f, 1.0f, 1.0f, 1.0f};

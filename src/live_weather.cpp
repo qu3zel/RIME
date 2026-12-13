@@ -29,7 +29,7 @@ bool HttpGetUtf8(
     }
 
     HINTERNET hSession = WinHttpOpen(
-        L"RimeDesktopWeather/1.1",
+        L"RimeDesktopWeather/1.2",
         WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
         WINHTTP_NO_PROXY_NAME,
         WINHTTP_NO_PROXY_BYPASS,

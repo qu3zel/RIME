@@ -74,14 +74,17 @@ DioramaScene DesktopDiorama::ResolveEffectiveScene(DioramaScene requested, Weath
         return requested;
     }
     switch (weather) {
-        case WeatherKind::Snow:     return DioramaScene::WinterCabin;
-        case WeatherKind::Rain:     return DioramaScene::RainyLamp;
-        case WeatherKind::Sakura:   return DioramaScene::SakuraShrine;
+        case WeatherKind::Snow:      return DioramaScene::WinterCabin;
+        case WeatherKind::Rain:      return DioramaScene::RainyLamp;
+        case WeatherKind::Sakura:
+        case WeatherKind::Dandelion: return DioramaScene::SakuraShrine;
         case WeatherKind::Starfall:
-        case WeatherKind::Aurora:   return DioramaScene::Stargazer;
+        case WeatherKind::Aurora:    return DioramaScene::Stargazer;
+        case WeatherKind::Bokeh:     return DioramaScene::CoffeeWindow;
+        case WeatherKind::Fireflies:
         case WeatherKind::Leaves:
         case WeatherKind::Embers:
-        default:                    return DioramaScene::Campfire;
+        default:                     return DioramaScene::Campfire;
     }
 }
 
@@ -646,6 +649,50 @@ void DesktopDiorama::HandleClick(DioramaScene eff) noexcept {
                 SpawnFx(FxKind::Sparkle, cx, cy, 0, -4.0f, 0, 0.6f, 0xFDE68Au);
             }
             break;
+        case DioramaScene::CoffeeWindow:
+            if (CursorIn(39, 39, 53, 52)) {
+                // Click coffee mug -> fresh steam puff + hearts
+                react_[kR0] = 1.6f;
+                for (int i = 0; i < 6; ++i) {
+                    SpawnFx(FxKind::Puff, 45.0f + RngRange(-3.0f, 3.0f), 40.0f, RngRange(-2.5f, 3.0f), -RngRange(6.0f, 12.0f), 0.0f, RngRange(1.4f, 2.2f), 0xFEF3C7u);
+                }
+                SpawnHearts(45.0f, 36.0f, 2);
+            } else if (CursorIn(58, 34, 82, 53)) {
+                // Pet the ginger window cat -> joyful purr hop & hearts!
+                react_[kR1] = 2.0f;
+                SpawnHearts(69.0f, 34.0f, 3);
+            } else if (CursorIn(30, 38, 39, 52)) {
+                // Click candle -> toggle warm candle glow
+                lightOn_ = !lightOn_;
+                SpawnBurst(35.0f, 41.0f, 8, 16.0f, -8.0f, 0xFDE047u, 0xFB923Cu, 0.9f);
+            } else if (CursorIn(18, 38, 31, 52)) {
+                // Click potted plant -> leafy rustle + sparkles
+                react_[kR2] = 1.4f;
+                SpawnBurst(24.0f, 41.0f, 8, 15.0f, 12.0f, 0x86EFACu, 0x4ADE80u, 0.9f);
+            } else {
+                SpawnFx(FxKind::Sparkle, cx, cy, 0, -4.0f, 0, 0.65f, 0xFDE68Au);
+            }
+            break;
+        case DioramaScene::Lighthouse:
+            if (CursorIn(40, 8, 56, 26)) {
+                // Click lighthouse lantern -> intense beacon flare!
+                react_[kR0] = 1.8f;
+                SpawnBurst(48.0f, 15.0f, 12, 22.0f, 0.0f, 0xFEF08Au, 0xFDE047u, 1.0f);
+            } else if (CursorIn(24, 36, 41, 49)) {
+                // Click keeper's cottage -> toggle cozy window light
+                lightOn_ = !lightOn_;
+                SpawnBurst(32.0f, 42.0f, 6, 14.0f, -4.0f, 0xFDE68Au, 0xFB923Cu, 0.8f);
+            } else if (CursorIn(60, 12, 88, 32)) {
+                // Click seagull -> playful dive & sparkle
+                react_[kR1] = 1.6f;
+                SpawnFx(FxKind::Sparkle, cx, cy, 0, -5.0f, 0, 0.7f, 0xE0F2FEu);
+            } else if (cy >= 52.0f) {
+                // Click ocean waves -> seafoam splash!
+                SpawnBurst(cx, 54.0f, 10, 20.0f, 65.0f, 0xE0F2FEu, 0x7DD3FCu, 0.8f);
+            } else {
+                SpawnFx(FxKind::Sparkle, cx, cy, 0, -4.0f, 0, 0.6f, 0xFEF08Au);
+            }
+            break;
         case DioramaScene::Off:
         case DioramaScene::Auto:
         default:
@@ -661,7 +708,9 @@ void DesktopDiorama::StepParticles(float dt, DioramaScene eff, float wind) noexc
                             (eff == DioramaScene::WinterCabin)  ? 3.2f :
                             (eff == DioramaScene::RainyLamp)    ? 11.0f :
                             (eff == DioramaScene::SakuraShrine) ? 3.8f :
-                            (eff == DioramaScene::RamenStall)   ? 4.4f : 4.0f;
+                            (eff == DioramaScene::RamenStall)   ? 4.4f :
+                            (eff == DioramaScene::CoffeeWindow) ? 3.6f :
+                            (eff == DioramaScene::Lighthouse)   ? 5.0f : 4.0f;
 
     particleSpawnAccum_ += dt * spawnRate;
     while (particleSpawnAccum_ >= 1.0f) {
@@ -706,6 +755,22 @@ void DesktopDiorama::StepParticles(float dt, DioramaScene eff, float wind) noexc
                     pt.vy = -(4.8f + NextRng01() * 3.8f);
                     pt.maxLife = 1.6f + NextRng01() * 1.0f;
                     pt.kind = fromBowl ? 1u : 0u;
+                } else if (eff == DioramaScene::CoffeeWindow) {
+                    // Warm curling coffee steam wisps rising from the ceramic mug
+                    pt.x = 43.0f + NextRng01() * 5.0f;
+                    pt.y = 41.0f;
+                    pt.vx = wind * 3.5f + (NextRng01() - 0.5f) * 2.2f;
+                    pt.vy = -(4.5f + NextRng01() * 3.5f);
+                    pt.maxLife = 1.8f + NextRng01() * 1.1f;
+                    pt.kind = (NextRng01() < 0.5f) ? 0u : 1u;
+                } else if (eff == DioramaScene::Lighthouse) {
+                    // Sea spray mist flecks lifting off rocky surf
+                    pt.x = 12.0f + NextRng01() * 72.0f;
+                    pt.y = 54.0f + NextRng01() * 3.0f;
+                    pt.vx = wind * 12.0f + (NextRng01() - 0.5f) * 8.0f;
+                    pt.vy = -(5.5f + NextRng01() * 8.0f);
+                    pt.maxLife = 0.8f + NextRng01() * 0.7f;
+                    pt.kind = 0u;
                 } else {
                     pt.x = 8.0f + NextRng01() * 80.0f;
                     pt.y = 26.0f + NextRng01() * 26.0f;
@@ -726,8 +791,11 @@ void DesktopDiorama::StepParticles(float dt, DioramaScene eff, float wind) noexc
             pt.active = false;
             continue;
         }
-        if (eff == DioramaScene::Campfire || eff == DioramaScene::WinterCabin || eff == DioramaScene::RamenStall) {
+        if (eff == DioramaScene::Campfire || eff == DioramaScene::WinterCabin ||
+            eff == DioramaScene::RamenStall || eff == DioramaScene::CoffeeWindow) {
             pt.vx += (wind * 9.0f - pt.vx) * std::min(1.0f, dt * 1.6f);
+        } else if (eff == DioramaScene::Lighthouse) {
+            pt.vy += 18.0f * dt;  // Sea spray arcs gently back down to the waves
         } else if (eff == DioramaScene::SakuraShrine) {
             pt.vx += std::sin(animTime_ * 3.2f + pt.y * 0.25f) * 4.0f * dt;
         } else if (eff == DioramaScene::Stargazer) {
@@ -901,6 +969,8 @@ void DesktopDiorama::RasterizeCurrentScene() noexcept {
         case DioramaScene::SakuraShrine: DrawSakuraShrineScene(); break;
         case DioramaScene::Stargazer:    DrawStargazerScene(); break;
         case DioramaScene::RamenStall:   DrawRamenStallScene(); break;
+        case DioramaScene::CoffeeWindow: DrawCoffeeWindowScene(); break;
+        case DioramaScene::Lighthouse:   DrawLighthouseScene(); break;
         case DioramaScene::Off:
         case DioramaScene::Auto:
         default: break;
@@ -1821,6 +1891,302 @@ void DesktopDiorama::DrawRamenStallScene() noexcept {
         if (pt.kind == 0u && u > 0.35f) {
             Plot(sx + 1, static_cast<int>(pt.y), 0xE2E8F0u, static_cast<uint8_t>(a / 2u));
         }
+    }
+}
+
+// =============================================================================
+// Scene 7: Cozy Coffee Window (Lo-Fi café sill, steaming mug, ginger cat, plant, candle)
+// =============================================================================
+void DesktopDiorama::DrawCoffeeWindowScene() noexcept {
+    const int frame = static_cast<int>(animTime_ * 8.0f);
+    const float candle = lightLevel_;
+    const float warmGlow = 0.78f + 0.14f * std::sin(animTime_ * 9.5f) + 0.24f * audioPulseSmooth_ +
+                           0.30f * std::min(1.0f, react_[kR0]);
+    const bool hoverCat = CursorIn(58, 34, 82, 53);
+    const bool hoverMug = CursorIn(39, 39, 53, 52);
+    const bool catPurr = react_[kR1] > 0.0f;
+    const int plantShake = (react_[kR2] > 0.0f) ? ((frame & 1) ? 1 : -1) : 0;
+
+    glowCenterNormX_ = 0.48f;
+    glowCenterNormY_ = 0.62f;
+    glowStrength_ = std::clamp((0.46f + 0.36f * candle) * warmGlow, 0.28f, 1.05f);
+
+    // 1. Twilight window sky backdrop inside the walnut frame (x=15..80, y=10..51)
+    for (int y = 11; y <= 50; ++y) {
+        const float t = static_cast<float>(y - 11) / 39.0f;
+        const uint32_t skyCol = Mix(0x1E294Bu, 0x4A2E52u, t);
+        DrawHLine(16, 79, y, skyCol, 228u);
+    }
+    // Distant cozy city skyline silhouette & glowing tiny apartment lights outside
+    for (int i = 0; i < 6; ++i) {
+        static constexpr int kBx[6] = {18, 28, 38, 50, 61, 70};
+        static constexpr int kBw[6] = {8, 9, 10, 9, 8, 8};
+        static constexpr int kBh[6] = {15, 22, 17, 25, 19, 14};
+        FillRectPx(kBx[i], 51 - kBh[i], kBw[i], kBh[i], 0x171D33u);
+        for (int wy = 51 - kBh[i] + 3; wy < 48; wy += 4) {
+            for (int wx = kBx[i] + 2; wx < kBx[i] + kBw[i] - 2; wx += 3) {
+                if ((Hash2(wx, wy) & 3u) != 0u) {
+                    Plot(wx, wy, ((wx + wy) & 1) ? 0xFDE68Au : 0xFDBA74u, 200u);
+                }
+            }
+        }
+    }
+    // Crescent moon & twinkling twilight stars
+    FillCirclePx(68, 18, 3, 0xFEF3C7u);
+    FillCirclePx(70, 17, 2, 0x222A4Cu);
+    for (const auto& st : std::array<std::pair<int, int>, 5>{{{24, 16}, {35, 20}, {47, 15}, {57, 21}, {22, 26}}}) {
+        const bool tw = (((frame / 3) + st.first) % 3) != 0;
+        Plot(st.first, st.second, 0xF8FAFCu, tw ? 235u : 120u);
+    }
+
+    // 2. Walnut Wooden Window Frame & Mullions
+    FillRectPx(13, 8, 70, 4, 0x451A03u);   // Top lintel
+    DrawHLine(13, 82, 8, 0x78350Fu);
+    FillRectPx(13, 12, 4, 40, 0x5C280Cu);  // Left jamb
+    FillRectPx(79, 12, 4, 40, 0x5C280Cu);  // Right jamb
+    DrawVLine(14, 12, 51, 0x78350Fu);
+    DrawVLine(80, 12, 51, 0x78350Fu);
+    // Center cross mullions
+    FillRectPx(47, 12, 2, 39, 0x4E2109u);
+    FillRectPx(17, 30, 62, 2, 0x4E2109u);
+
+    // 3. Soft Draping Cream Curtains on both outer corners
+    for (int y = 12; y <= 49; ++y) {
+        const int w = 5 - (y - 12) / 14;
+        DrawHLine(17, 17 + w, y, (y & 2) ? 0xD6C7B2u : 0xC4B299u, 220u);
+        DrawHLine(78 - w, 78, y, (y & 2) ? 0xD6C7B2u : 0xC4B299u, 220u);
+    }
+
+    // 4. Warm String Fairy Lights across the top window bar (music reactive!)
+    static constexpr uint32_t kFairy[4] = {0xFEF08Au, 0xFDBA74u, 0xFDE68Au, 0xF9A8D4u};
+    for (int i = 0; i < 9; ++i) {
+        const int fx = 20 + i * 7;
+        const int fy = 13 + ((i & 1) ? 2 : 1);
+        const bool bright = (((frame / 4) + i) % 3 != 0) || audioPulseSmooth_ > 0.24f;
+        Plot(fx, fy, bright ? kFairy[i & 3] : Shade(kFairy[i & 3], 0.55f));
+        if (bright) AddSoftPixelGlow(fx, fy, 4, kFairy[i & 3], 0.24f);
+    }
+
+    // 5. Deep Oak Windowsill & Ground Base
+    FillRectPx(10, 51, 76, 4, 0x8B5A2Bu);
+    DrawHLine(10, 85, 51, 0xB8804Au);      // Warm top edge highlight
+    DrawHLine(10, 85, 54, 0x5C3A21u);
+    FillRectPx(12, 55, 72, 8, 0x3B2314u);  // Interior wall below sill
+    DrawHLine(12, 83, 55, 0x26150Bu);
+
+    // 6. Potted Terracotta Succulent (left sill, x=20..29)
+    {
+        FillRectPx(21, 46, 7, 5, 0xC25934u);
+        DrawHLine(20, 28, 45, 0xDF754Cu);
+        DrawHLine(21, 27, 50, 0x8A371Cu);
+        // Lush pixel leaves
+        FillRectPx(23 + plantShake, 41, 3, 4, 0x22C55Eu);
+        FillRectPx(20 + plantShake, 42, 3, 3, 0x16A34Au);
+        FillRectPx(26 + plantShake, 42, 3, 3, 0x4ADE80u);
+        Plot(24 + plantShake, 40, 0x86EFACu);
+    }
+
+    // 7. Stacked Vintage Books + Flickering Brass Candle (x=31..39)
+    {
+        FillRectPx(31, 49, 8, 2, 0x7F1D1Du);   // Crimson hardcover
+        DrawHLine(32, 38, 49, 0xFEF3C7u);      // Pages edge
+        FillRectPx(32, 47, 7, 2, 0x1E3A5Fu);   // Navy book
+        // Candle body
+        FillRectPx(34, 44, 3, 3, 0xFEF9C3u);
+        DrawHLine(33, 37, 46, 0xD97706u);      // Brass saucer
+        if (candle > 0.25f) {
+            const int flSway = (frame & 1) ? 0 : 1;
+            Plot(35, 43, 0xF97316u);
+            Plot(35 + flSway - 1, 42, 0xFDE047u);
+            Plot(35, 41, 0xFEF9C3u);
+            AddSoftPixelGlow(35, 42, 13, 0xF59E0Bu, 0.30f * candle * warmGlow);
+        }
+    }
+
+    // 8. Steaming Ceramic Coffee Mug (center sill, x=41..50)
+    {
+        FillRectPx(42, 43, 8, 8, 0xF8FAFCu);
+        DrawVLine(49, 44, 50, 0xCBD5E1u);      // Soft right shade
+        DrawHLine(42, 49, 43, 0x78350Fu);      // Rich espresso rim
+        Plot(45, 43, 0xFDE68Au);               // Latte crema dot
+        // Ceramic handle
+        DrawVLine(50, 45, 48, 0xE2E8F0u);
+        Plot(51, 45, 0xE2E8F0u);
+        Plot(51, 48, 0xE2E8F0u);
+        DrawVLine(52, 46, 47, 0xCBD5E1u);
+        // Cute tiny coffee-heart emblem on mug
+        Plot(45, 47, 0xF472B6u);
+        Plot(46, 47, 0xF472B6u);
+        if (hoverMug || react_[kR0] > 0.0f) {
+            AddSoftPixelGlow(46, 46, 9, 0xFDE68Au, 0.22f);
+        }
+    }
+
+    // 9. Cozy Ginger Window Cat perched on right sill (x=61..77)
+    {
+        const int hop = catPurr ? (((frame % 4) < 2) ? 2 : 0) : 0;
+        const int cy = 44 - hop;
+        const uint32_t fur = 0xEA8A3Cu, dark = 0xC2621Du, cream = 0xFEF3C7u;
+        // Fluffy sitting loaf body
+        FillRectPx(62, cy + 1, 10, 6, fur);
+        FillRectPx(64, cy + 3, 5, 4, cream);
+        DrawHLine(62, 71, cy + 6, dark);
+        // Cat head + ears
+        FillRectPx(61, cy - 5, 8, 6, fur);
+        Plot(61, cy - 6, fur); Plot(68, cy - 6, fur);
+        Plot(62, cy - 5, 0xF9A8B8u); Plot(67, cy - 5, 0xF9A8B8u);
+        // Stripes on forehead
+        Plot(64, cy - 5, dark); Plot(66, cy - 5, dark);
+        // Eyes tracking cursor (or blissful happy arcs when petted!)
+        if (catPurr) {
+            DrawHLine(62, 63, cy - 3, 0x1E1B2Eu);
+            DrawHLine(66, 67, cy - 3, 0x1E1B2Eu);
+        } else {
+            const int ex = (cursorActive_ && cursorX_ < 65.0f) ? 0 : 1;
+            const uint32_t eyeCol = hoverCat ? 0xFEF08Au : 0x86EFACu;
+            Plot(62 + ex, cy - 3, eyeCol);
+            Plot(66 + ex - 1, cy - 3, eyeCol);
+        }
+        Plot(64, cy - 1, 0xFB7185u);           // Pink nose
+        // Tail gently swaying over the front edge of the oak sill!
+        const int tailSway = static_cast<int>(std::lround(std::sin(animTime_ * 3.2f) * 1.8f));
+        DrawVLine(72, cy + 4, cy + 9, fur);
+        DrawVLine(72 + tailSway, cy + 10, cy + 12, dark);
+        Plot(72 + tailSway, cy + 13, cream);
+    }
+
+    ApplyOutline(51);
+
+    // 10. Rising Curling Coffee Steam Wisps
+    for (const auto& pt : particles_) {
+        if (!pt.active) continue;
+        const float u = pt.age / pt.maxLife;
+        const uint8_t a = A8((1.0f - u) * 185.0f + 22.0f);
+        const int sx = static_cast<int>(pt.x + std::sin(animTime_ * 3.8f + pt.y * 0.45f) * 1.3f);
+        Plot(sx, static_cast<int>(pt.y), 0xFEF9C3u, a);
+    }
+}
+
+// =============================================================================
+// Scene 8: Stormy Sea Lighthouse (sweeping beam, coastal cliff, keeper cottage, waves)
+// =============================================================================
+void DesktopDiorama::DrawLighthouseScene() noexcept {
+    const int frame = static_cast<int>(animTime_ * 8.0f);
+    const float flare = std::min(1.0f, react_[kR0] / 0.7f);
+    const float beamPower = 0.85f + 0.15f * std::sin(animTime_ * 6.0f) + 0.30f * audioPulseSmooth_ + 0.65f * flare;
+    const float cottageLight = lightLevel_;
+
+    glowCenterNormX_ = 0.50f;
+    glowCenterNormY_ = 0.24f;
+    glowStrength_ = std::clamp(0.75f * beamPower, 0.45f, 1.25f);
+
+    // 1. Sweeping Volumetric Golden Lighthouse Beam (rotates smoothly left <-> right)
+    {
+        const float sweep = std::sin(animTime_ * 1.05f);  // -1 (left) .. +1 (right)
+        const float dirX = (sweep >= 0.0f) ? 1.0f : -1.0f;
+        const float span = 0.28f + 0.72f * std::abs(sweep);
+        const int maxDist = static_cast<int>(44.0f * span);
+        const float tiltY = -0.14f + 0.08f * std::cos(animTime_ * 1.05f);
+        for (int step = 2; step <= maxDist; ++step) {
+            const float u = static_cast<float>(step) / static_cast<float>(std::max(1, maxDist));
+            const int bx = 48 + static_cast<int>(std::lround(dirX * static_cast<float>(step)));
+            const float centerY = 15.0f + static_cast<float>(step) * tiltY;
+            const int halfH = 1 + static_cast<int>(u * 6.5f);
+            for (int dy = -halfH; dy <= halfH; ++dy) {
+                const int by = static_cast<int>(std::lround(centerY)) + dy;
+                const float v = 1.0f - (std::abs(static_cast<float>(dy)) / static_cast<float>(halfH + 1));
+                const float alphaF = (1.0f - u * 0.78f) * v * (95.0f + 55.0f * flare) * std::min(1.2f, beamPower);
+                Plot(bx, by, (u < 0.35f) ? 0xFEF9C3u : 0xFDE047u, A8(alphaF));
+            }
+        }
+        AddSoftPixelGlow(48, 15, 16, 0xFEF08Au, 0.36f * std::min(1.25f, beamPower));
+    }
+
+    // 2. Coastal Slate Cliff Rock (x=19..73, y=45..57)
+    for (int y = 45; y <= 56; ++y) {
+        const int spread = (y - 45) * 2;
+        const int x0 = std::max(16, 26 - spread);
+        const int x1 = std::min(78, 63 + spread);
+        const uint32_t rock = (y < 49) ? 0x475569u : ((y < 53) ? 0x334155u : 0x1E293Bu);
+        DrawHLine(x0, x1, y, rock);
+    }
+    DrawHLine(24, 65, 45, 0x64748Bu);
+    DrawHLine(26, 62, 46, 0x3F6212u);  // Mossy cliff top grass
+
+    // 3. Cozy Keeper's Cottage tucked beside tower (x=25..40, y=38..46)
+    FillRectPx(26, 40, 14, 7, 0xE2E8F0u);
+    DrawVLine(26, 40, 46, 0xCBD5E1u);
+    for (int row = 0; row < 4; ++row) {
+        DrawHLine(24 + row, 41 - row, 39 - row, 0x991B1Bu);
+    }
+    // Warm cottage window (click toggles light!)
+    const uint32_t winCol = (cottageLight > 0.3f) ? 0xFDE047u : 0x334155u;
+    FillRectPx(30, 42, 4, 3, winCol);
+    if (cottageLight > 0.3f) {
+        AddSoftPixelGlow(32, 43, 8, 0xF59E0Bu, 0.25f * cottageLight);
+    }
+    FillRectPx(36, 43, 2, 4, 0x78350Fu);  // Cottage door
+
+    // 4. Tapered Red & White Striped Lighthouse Tower (x=43..53, y=19..46)
+    for (int y = 19; y <= 46; ++y) {
+        const float u = static_cast<float>(y - 19) / 27.0f;
+        const int halfW = 3 + static_cast<int>(u * 2.6f);
+        const bool redStripe = (((y - 19) / 5) & 1) == 0;
+        const uint32_t baseCol = redStripe ? 0xDC2626u : 0xF8FAFCu;
+        const uint32_t shCol = redStripe ? 0x991B1Bu : 0xCBD5E1u;
+        DrawHLine(48 - halfW, 48 + halfW, y, baseCol);
+        Plot(48 + halfW, y, shCol);
+        Plot(48 + halfW - 1, y, Mix(baseCol, shCol, 0.5f));
+    }
+    // Tiny warm glowing porthole windows in tower
+    FillRectPx(47, 29, 2, 2, 0xFEF08Au);
+    FillRectPx(47, 38, 2, 2, 0xFEF08Au);
+
+    // 5. Iron Gallery Balcony + Glass Lantern Room + Crimson Dome
+    FillRectPx(43, 18, 11, 2, 0x1E293Bu);   // Balcony deck
+    DrawHLine(43, 53, 17, 0x475569u);       // Iron rail
+    FillRectPx(45, 13, 7, 5, 0xFEF9C3u);    // Glowing lantern glass
+    DrawVLine(45, 13, 17, 0x334155u);       // Left mullion
+    DrawVLine(51, 13, 17, 0x334155u);       // Right mullion
+    FillRectPx(46, 14, 5, 3, (flare > 0.1f) ? 0xFFFFFFu : 0xFDE047u);
+    // Dome roof + spire
+    DrawHLine(44, 52, 12, 0xB91C1Cu);
+    DrawHLine(45, 51, 11, 0xDC2626u);
+    DrawHLine(47, 49, 10, 0xEF4444u);
+    DrawVLine(48, 7, 9, 0xCBD5E1u);
+
+    // 6. Gliding Coastal Seagull (wings flap gently; dives on click!)
+    {
+        const float dive = (react_[kR1] > 0.0f) ? (std::sin(react_[kR1] * 4.0f) * 4.0f) : 0.0f;
+        const int gx = 73 + static_cast<int>(std::lround(std::sin(animTime_ * 1.3f) * 6.0f));
+        const int gy = 21 + static_cast<int>(std::lround(std::cos(animTime_ * 2.0f) * 2.0f + dive));
+        const int flap = ((frame / 3) & 1) ? -1 : 1;
+        Plot(gx, gy, 0xF8FAFCu);
+        Plot(gx - 1, gy + flap, 0xE2E8F0u);
+        Plot(gx - 2, gy + flap * 2, 0xCBD5E1u);
+        Plot(gx + 1, gy + flap, 0xE2E8F0u);
+        Plot(gx + 2, gy + flap * 2, 0xCBD5E1u);
+    }
+
+    ApplyOutline(55);
+
+    // 7. Rolling Animated Ocean Waves & White Seafoam Crests (y=54..63)
+    for (int y = 54; y <= 63; ++y) {
+        const uint32_t deepCol = (y < 57) ? 0x1D4ED8u : ((y < 60) ? 0x1E3A8Au : 0x172554u);
+        for (int x = 3; x < static_cast<int>(kCanvasW) - 3; ++x) {
+            const float wave = std::sin(static_cast<float>(x) * 0.24f - animTime_ * 3.2f + static_cast<float>(y) * 0.7f);
+            if (y == 54 && wave < 0.15f) continue;
+            const bool isFoam = (y <= 56 && wave > 0.62f) || ((x >= 16 && x <= 78) && y == 55 && wave > 0.30f);
+            const uint32_t col = isFoam ? 0xE0F2FEu : ((wave > 0.25f) ? Mix(deepCol, 0x38BDF8u, 0.35f) : deepCol);
+            Plot(x, y, col, 245u);
+        }
+    }
+
+    // 8. Sea Spray Mist Particles
+    for (const auto& pt : particles_) {
+        if (!pt.active) continue;
+        const float u = pt.age / pt.maxLife;
+        Plot(static_cast<int>(pt.x), static_cast<int>(pt.y), 0xE0F2FEu, A8((1.0f - u) * 200.0f));
     }
 }
 

@@ -1,9 +1,11 @@
+#include "ambient_sound.h"
 #include "audio_reactor.h"
 #include "config.h"
 #include "live_weather.h"
 #include "overlay.h"
 #include "tray_ui.h"
 #include "types.h"
+#include "update_checker.h"
 #include "weather_engine.h"
 #include "window_tracker.h"
 
@@ -101,8 +103,10 @@ public:
         if (!config_.Load(settings_)) {
             config_.SaveImmediate(settings_);
         }
-        // Start in Desktop-Wide mode if Target Window Mode was saved without a live runtime HWND.
-        if (settings_.targetMode == TargetMode::SingleWindow && settings_.targetWindow == nullptr) {
+        // Start in Desktop-Wide mode ONLY if Target Window Mode has neither an HWND nor a saved .exe name.
+        if (settings_.targetMode == TargetMode::SingleWindow &&
+            settings_.targetWindow == nullptr &&
+            settings_.targetWindowExe[0] == L'\0') {
             settings_.targetMode = TargetMode::DesktopWide;
         }
 
@@ -125,6 +129,23 @@ public:
             return false;
         }
         tracker_.SetSettingsHwnd(trayUi_.GetFlyoutHwnd());
+
+        // Immediately match a saved Target Window .exe if its window is already open at startup.
+        if (settings_.targetMode == TargetMode::SingleWindow &&
+            settings_.targetWindow == nullptr &&
+            settings_.targetWindowExe[0] != L'\0') {
+            const uint32_t winCount = tracker_.RefreshSelectableWindows();
+            const SelectableWindowEntry* wins = tracker_.GetSelectableWindows();
+            for (uint32_t i = 0; i < winCount; ++i) {
+                if (wins[i].exeName[0] != L'\0' &&
+                    _wcsicmp(wins[i].exeName, settings_.targetWindowExe) == 0 &&
+                    IsWindow(wins[i].hwnd)) {
+                    settings_.targetWindow = wins[i].hwnd;
+                    trayUi_.SetSelectedWindowLabel(wins[i].displayLabel);
+                    break;
+                }
+            }
+        }
 
         ApplyEffectiveEngineSettings();
         engine_.Initialize(overlay_.GetBounds());
@@ -150,6 +171,7 @@ public:
         UpdateForegroundAppRule();
 
         audioReactor_.SetEnabled(settings_.audioReactive);
+        SyncAmbientSoundState();
         liveWeather_.SetEnabled(settings_.liveWeather, settings_.weatherCity);
         trayUi_.UpdateGlobalHotkeys(settings_.globalHotkeys);
         trayUi_.UpdateTypingRawInput(settings_.typingBreeze);
@@ -258,6 +280,52 @@ public:
                 OnNextPresetRequested();
             }
 
+            // Auto-reconnect Target Window by .exe name every 1.5s if user's chosen app was relaunched!
+            if (settings_.targetMode == TargetMode::SingleWindow &&
+                settings_.targetWindowExe[0] != L'\0' &&
+                (settings_.targetWindow == nullptr || !IsWindow(settings_.targetWindow)) &&
+                qpcFreq_ > 0 && (now.QuadPart - lastTargetReconnectQpc_) >= ((qpcFreq_ * 3) / 2)) {
+                lastTargetReconnectQpc_ = now.QuadPart;
+                const uint32_t winCount = tracker_.RefreshSelectableWindows();
+                const SelectableWindowEntry* wins = tracker_.GetSelectableWindows();
+                for (uint32_t i = 0; i < winCount; ++i) {
+                    if (wins[i].exeName[0] != L'\0' &&
+                        _wcsicmp(wins[i].exeName, settings_.targetWindowExe) == 0 &&
+                        IsWindow(wins[i].hwnd)) {
+                        settings_.targetWindow = wins[i].hwnd;
+                        trayUi_.SetSelectedWindowLabel(wins[i].displayLabel);
+                        ApplyEffectiveEngineSettings();
+                        trayUi_.RequestFlyoutRedraw();
+                        break;
+                    }
+                }
+            }
+
+            // Cozy Pomodoro 25-minute focus timer (0 CPU when idle; triggers 3s particle celebration on finish!)
+            if (pomodoroActive_ && qpcFreq_ > 0) {
+                const double elapsedSec = static_cast<double>(now.QuadPart - pomodoroStartQpc_) / static_cast<double>(qpcFreq_);
+                const int rem = std::max(0, 1500 - static_cast<int>(elapsedSec));
+                if (rem != pomodoroRemainingSec_) {
+                    pomodoroRemainingSec_ = rem;
+                    trayUi_.RequestFlyoutRedraw();
+                }
+                if (rem <= 0) {
+                    pomodoroActive_ = false;
+                    pomodoroRemainingSec_ = 0;
+                    if (!overlayClearedForPause_) {
+                        engine_.TriggerCelebrationBurst();
+                    }
+                    trayUi_.RequestFlyoutRedraw();
+                }
+            }
+
+            // Refresh UI immediately when the async GitHub Update Checker finishes or transitions state.
+            const UpdateCheckState curUpdState = updateChecker_.GetState();
+            if (curUpdState != lastUpdateState_) {
+                lastUpdateState_ = curUpdState;
+                trayUi_.RequestFlyoutRedraw();
+            }
+
             // Evaluate Laptop Battery Auto-Throttle / Power Saver every 4 seconds.
             UpdateBatteryPowerState(now.QuadPart);
 
@@ -307,6 +375,9 @@ public:
                         audioReactor_.SetEnabled(false);
                         engine_.SetAudioFrame(AudioFrameData{});
                     }
+                    if (ambientSound_.IsEnabled()) {
+                        ambientSound_.SetEnabled(false);
+                    }
                     lastAudioEnergy_ = 0.0f;
                     lastAudioBeat_ = 0.0f;
                     lastAudioSignal_ = false;
@@ -336,6 +407,9 @@ public:
             overlayClearedForPause_ = false;
             if (justResumed && settings_.audioReactive && !audioReactor_.IsEnabled()) {
                 audioReactor_.SetEnabled(true);
+            }
+            if (justResumed && settings_.ambientSound && !ambientSound_.IsEnabled()) {
+                SyncAmbientSoundState();
             }
 
             if (justResumed || overlay_.IsFrameDue(now.QuadPart)) {
@@ -380,6 +454,9 @@ public:
                 }
 
                 engine_.Update(dt, overlay_.GetBounds());
+                if (engine_.ConsumeLightningStrike() && ambientSound_.IsEnabled()) {
+                    ambientSound_.TriggerThunder();
+                }
 
                 if (overlay_.BeginFrame()) {
                     engine_.Render(
@@ -410,7 +487,9 @@ public:
 
     void Shutdown() noexcept {
         config_.FlushImmediate();
+        updateChecker_.Shutdown();
         liveWeather_.Shutdown();
+        ambientSound_.Shutdown();
         audioReactor_.Shutdown();
         trayUi_.Shutdown();
         tracker_.Shutdown();
@@ -437,6 +516,42 @@ public:
     }
     const wchar_t* GetLastExternalAppExe() const noexcept override { return lastExternalAppExe_; }
     AppRuleAction GetActiveAppRuleAction() const noexcept override { return activeAppRule_; }
+
+    void TogglePomodoro() noexcept override {
+        if (pomodoroActive_) {
+            pomodoroActive_ = false;
+            pomodoroRemainingSec_ = 0;
+        } else {
+            LARGE_INTEGER now{};
+            QueryPerformanceCounter(&now);
+            pomodoroStartQpc_ = now.QuadPart;
+            pomodoroRemainingSec_ = 1500;  // 25:00
+            pomodoroActive_ = true;
+        }
+        trayUi_.RequestFlyoutRedraw();
+    }
+
+    int GetPomodoroRemainingSec() const noexcept override {
+        return pomodoroActive_ ? pomodoroRemainingSec_ : 0;
+    }
+
+    void OnCheckUpdatesRequested() noexcept override {
+        if (updateChecker_.GetState() == UpdateCheckState::UpdateAvailable) {
+            ShellExecuteW(nullptr, L"open", UpdateChecker::kReleasesUrl, nullptr, nullptr, SW_SHOWNORMAL);
+            return;
+        }
+        updateChecker_.CheckAsync();
+        trayUi_.RequestFlyoutRedraw();
+    }
+
+    UpdateCheckState GetUpdateCheckState() const noexcept override {
+        return updateChecker_.GetState();
+    }
+
+    const wchar_t* GetUpdateLatestTag() const noexcept override {
+        updateChecker_.CopyLatestTag(cachedUpdateTag_, std::size(cachedUpdateTag_));
+        return cachedUpdateTag_;
+    }
 
     const wchar_t* GetLiveWeatherStatus() const noexcept override {
         if (!settings_.liveWeather) {
@@ -509,6 +624,7 @@ public:
 
         UpdateForegroundAppRule();
         ApplyEffectiveEngineSettings();
+        SyncAmbientSoundState();
         trayUi_.UpdateTrayTooltip();
 
         LARGE_INTEGER now{};
@@ -533,10 +649,11 @@ public:
     }
 
     void OnNextPresetRequested() noexcept override {
-        static constexpr PresetId kCycle[10] = {
+        static constexpr PresetId kCycle[13] = {
             PresetId::GentleSnow, PresetId::HeavySnow, PresetId::Blizzard, PresetId::LightRain,
             PresetId::HeavyStorm, PresetId::AutumnLeaves, PresetId::Sakura, PresetId::NightEmbers,
-            PresetId::Starfall, PresetId::Aurora
+            PresetId::Starfall, PresetId::Aurora, PresetId::Fireflies, PresetId::Dandelion,
+            PresetId::LoFiBokeh
         };
         size_t nextIdx = 0;
         for (size_t i = 0; i < std::size(kCycle); ++i) {
@@ -659,6 +776,20 @@ private:
         }
     }
 
+    void SyncAmbientSoundState() noexcept {
+        const bool allowSound =
+            settings_.ambientSound && !overlayClearedForPause_ && !settings_.manualPaused &&
+            !fullscreenAutoPaused_ && !batteryEcoPaused_ && (activeAppRule_ != AppRuleAction::Pause);
+        ambientSound_.SetParams(
+            settings_.ambientSoundMode,
+            settings_.kind,
+            settings_.ambientSoundVolume,
+            settings_.windDirection,
+            settings_.gustiness,
+            settings_.particleCount);
+        ambientSound_.SetEnabled(allowSound);
+    }
+
     void ApplyEffectiveEngineSettings() noexcept {
         if (activeAppRule_ == AppRuleAction::Gentle) {
             AppSettings gentle = settings_;
@@ -716,6 +847,7 @@ private:
     int64_t lastFlyoutPollQpc_ = 0;
     int64_t lastFlyoutAnimQpc_ = 0;
     int64_t lastAutoCycleQpc_ = 0;
+    int64_t lastTargetReconnectQpc_ = 0;
     float lastAudioEnergy_ = 0.0f;
     float lastAudioBeat_ = 0.0f;
     bool lastAudioSignal_ = false;
@@ -735,8 +867,15 @@ private:
     WindowTracker tracker_;
     WeatherEngine engine_;
     AudioReactor audioReactor_;
+    AmbientSoundEngine ambientSound_;
     LiveWeatherClient liveWeather_;
+    UpdateChecker updateChecker_;
+    UpdateCheckState lastUpdateState_ = UpdateCheckState::Idle;
     mutable wchar_t cachedLiveStatus_[128]{};
+    mutable wchar_t cachedUpdateTag_[32]{};
+    bool pomodoroActive_ = false;
+    int64_t pomodoroStartQpc_ = 0;
+    int pomodoroRemainingSec_ = 0;
     TrayUI trayUi_;
 };
 
