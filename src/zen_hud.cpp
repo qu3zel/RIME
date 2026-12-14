@@ -40,6 +40,8 @@ D2D1_RECT_F ComputeTargetMonitorLocalRect(
     const VirtualScreenBounds& screenBounds,
     bool hasMonitorClip,
     const RECT& monitorClipRect,
+    bool hasCachedPrimaryMon,
+    const RECT& cachedPrimaryMon,
     bool hasPrimaryWork,
     const RECT& primaryWork) noexcept {
     if (hasMonitorClip) {
@@ -49,18 +51,19 @@ D2D1_RECT_F ComputeTargetMonitorLocalRect(
             static_cast<float>(monitorClipRect.right - screenBounds.left),
             static_cast<float>(monitorClipRect.bottom - screenBounds.top));
     }
+    if (hasCachedPrimaryMon) {
+        return D2D1::RectF(
+            static_cast<float>(cachedPrimaryMon.left - screenBounds.left),
+            static_cast<float>(cachedPrimaryMon.top - screenBounds.top),
+            static_cast<float>(cachedPrimaryMon.right - screenBounds.left),
+            static_cast<float>(cachedPrimaryMon.bottom - screenBounds.top));
+    }
     if (hasPrimaryWork) {
-        // Recover full monitor rect (including taskbar height) for clean fullscreen coverage
-        const HMONITOR mon = MonitorFromRect(&primaryWork, MONITOR_DEFAULTTOPRIMARY);
-        MONITORINFO mi{};
-        mi.cbSize = sizeof(mi);
-        if (GetMonitorInfoW(mon, &mi)) {
-            return D2D1::RectF(
-                static_cast<float>(mi.rcMonitor.left - screenBounds.left),
-                static_cast<float>(mi.rcMonitor.top - screenBounds.top),
-                static_cast<float>(mi.rcMonitor.right - screenBounds.left),
-                static_cast<float>(mi.rcMonitor.bottom - screenBounds.top));
-        }
+        return D2D1::RectF(
+            static_cast<float>(primaryWork.left - screenBounds.left),
+            static_cast<float>(primaryWork.top - screenBounds.top),
+            static_cast<float>(primaryWork.right - screenBounds.left),
+            static_cast<float>(primaryWork.bottom - screenBounds.top));
     }
     return D2D1::RectF(0.0f, 0.0f, static_cast<float>(screenBounds.width), static_cast<float>(screenBounds.height));
 }
@@ -269,7 +272,7 @@ void WeatherEngine::RenderDesktopWidget(
     constexpr float kPadX = 36.0f;
     constexpr float kPadY = 30.0f;
     const D2D1_RECT_F targetMon = ComputeTargetMonitorLocalRect(
-        screenBounds, hasMonitorClip_, monitorClipRect_, hasPrimaryWorkArea_, primaryWorkArea_);
+        screenBounds, hasMonitorClip_, monitorClipRect_, hasCachedPrimaryMon_, cachedPrimaryMonitorRect_, hasPrimaryWorkArea_, primaryWorkArea_);
     const float uiScale = ComputeHudScale(targetMon);
 
     float anchorX = workL + kPadX * uiScale;
@@ -408,7 +411,7 @@ void WeatherEngine::RenderZenWallpaperBackdrop(
     ctx->FillRectangle(fullRect, fxBrush_.Get());
 
     const D2D1_RECT_F monRect = ComputeTargetMonitorLocalRect(
-        screenBounds, hasMonitorClip_, monitorClipRect_, hasPrimaryWorkArea_, primaryWorkArea_);
+        screenBounds, hasMonitorClip_, monitorClipRect_, hasCachedPrimaryMon_, cachedPrimaryMonitorRect_, hasPrimaryWorkArea_, primaryWorkArea_);
     if (EnsureWallpaperBitmap(ctx, deviceGeneration) && wallpaperBitmap_) {
         const D2D1_SIZE_F bmpSz = wallpaperBitmap_->GetSize();
         const float monW = std::max(1.0f, monRect.right - monRect.left);
@@ -433,7 +436,7 @@ void WeatherEngine::RenderZenWallpaperBackdrop(
 
 D2D1_RECT_F WeatherEngine::ComputeZenDockButtonRect(int btnIndex, const VirtualScreenBounds& screenBounds) const noexcept {
     const D2D1_RECT_F mon = ComputeTargetMonitorLocalRect(
-        screenBounds, hasMonitorClip_, monitorClipRect_, hasPrimaryWorkArea_, primaryWorkArea_);
+        screenBounds, hasMonitorClip_, monitorClipRect_, hasCachedPrimaryMon_, cachedPrimaryMonitorRect_, hasPrimaryWorkArea_, primaryWorkArea_);
     const float uiScale = ComputeHudScale(mon);
     const float cx = 0.5f * (mon.left + mon.right);
     const float dockW = 356.0f * uiScale;
@@ -470,7 +473,7 @@ void WeatherEngine::RenderZenPomodoroHud(
     }
 
     const D2D1_RECT_F mon = ComputeTargetMonitorLocalRect(
-        screenBounds, hasMonitorClip_, monitorClipRect_, hasPrimaryWorkArea_, primaryWorkArea_);
+        screenBounds, hasMonitorClip_, monitorClipRect_, hasCachedPrimaryMon_, cachedPrimaryMonitorRect_, hasPrimaryWorkArea_, primaryWorkArea_);
     const float uiScale = ComputeHudScale(mon);
     const float cx = 0.5f * (mon.left + mon.right);
     const float cy = 0.5f * (mon.top + mon.bottom) - 18.0f * uiScale;

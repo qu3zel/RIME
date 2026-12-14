@@ -99,10 +99,7 @@ D2D1_COLOR_F HexColor(uint32_t rgb, float alpha = 1.0f) noexcept {
 }
 
 constexpr uint32_t kColTextPrimary  = 0xF5F6F8u;
-constexpr uint32_t kColTextSecondary= 0xB4B8C4u;
-constexpr uint32_t kColTextMuted    = 0x868B98u;
 constexpr uint32_t kColWarning      = 0xF5C26Bu;
-constexpr uint32_t kColDropdownBg   = 0x1A1C22u;
 
 bool QuerySystemLightTheme() noexcept {
     HKEY hKey = nullptr;
@@ -121,10 +118,10 @@ bool QuerySystemLightTheme() noexcept {
     return (st == ERROR_SUCCESS) && (val != 0u);
 }
 
-bool ResolveIsLightTheme(UiThemeMode mode) noexcept {
+bool ResolveThemeMode(UiThemeMode mode, bool sysLight) noexcept {
     if (mode == UiThemeMode::Light) return true;
     if (mode == UiThemeMode::Dark)  return false;
-    return QuerySystemLightTheme();
+    return sysLight;
 }
 
 uint32_t AdjustAccentForLightTheme(uint32_t rgb, bool isLight) noexcept {
@@ -612,6 +609,7 @@ bool TrayUI::Initialize(HINSTANCE hInstance, ID2D1Factory1* sharedD2DFactory, IT
     }
 
     InitHeaderParticles();
+    cachedSysLightTheme_ = QuerySystemLightTheme();
 
     if (!CreateTrayWindow() || !CreateFlyoutWindow()) {
         Shutdown();
@@ -939,7 +937,7 @@ void TrayUI::InitHeaderParticles() noexcept {
 void TrayUI::SyncAnimationTargetsImmediate() noexcept {
     if (!host_) return;
     const AppSettings& s = host_->GetAppSettings();
-    UpdateDwmThemeMode(ResolveIsLightTheme(s.uiTheme));
+    UpdateDwmThemeMode(ResolveThemeMode(s.uiTheme, cachedSysLightTheme_));
     const uint32_t acc = AdjustAccentForLightTheme(
         ResolveAdaptiveUiAccentRgb(s.themePalette, s.kind, host_->GetWindowsAccentRgb()),
         isLightTheme_);
@@ -1034,6 +1032,7 @@ void TrayUI::PositionFlyoutNearTray() noexcept {
 void TrayUI::ShowFlyout() noexcept {
     if (!flyoutHwnd_ || !host_) return;
 
+    cachedSysLightTheme_ = QuerySystemLightTheme();
     startWithWindowsCached_ = ConfigManager::IsStartWithWindowsEnabled();
     host_->RefreshTargetWindows();
 
@@ -1237,7 +1236,7 @@ bool TrayUI::StepAnimation(float dt) noexcept {
     tabFadeAlpha_ = ExpApproach(tabFadeAlpha_, 1.0f, 16.0f, cDt);
 
     // 3. Smooth Theme Accent & Hero Mood Color Crossfade
-    UpdateDwmThemeMode(ResolveIsLightTheme(s.uiTheme));
+    UpdateDwmThemeMode(ResolveThemeMode(s.uiTheme, cachedSysLightTheme_));
     const uint32_t acc = AdjustAccentForLightTheme(
         ResolveAdaptiveUiAccentRgb(s.themePalette, s.kind, host_->GetWindowsAccentRgb()),
         isLightTheme_);
@@ -1491,13 +1490,13 @@ void TrayUI::RenderFlyoutTo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) noe
 
     const AppSettings& s = host_->GetAppSettings();
     const bool tr = IsTurkishUi(s.uiLanguage);
-    const bool light = ResolveIsLightTheme(s.uiTheme);
+    const bool light = ResolveThemeMode(s.uiTheme, cachedSysLightTheme_);
     UpdateDwmThemeMode(light);
 
     const EngineStats stats = host_->GetEngineStats();
     const bool autoPausedFs = host_->IsFullscreenAutoPaused();
     const uint32_t nativeHz = host_->GetNativeRefreshHz();
-    const int pomoRem = host_->GetPomodoroRemainingSec();
+    const PomodoroState pomoState = host_->GetPomodoroState();
     const D2D1_COLOR_F accentCol = D2D1::ColorF(accentR_, accentG_, accentB_, 1.0f);
     const float openEase = 1.0f - (1.0f - std::clamp(openAnim_, 0.0f, 1.0f)) * (1.0f - std::clamp(openAnim_, 0.0f, 1.0f));
 
@@ -1764,7 +1763,7 @@ void TrayUI::RenderFlyoutTo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) noe
 
         // Cozy 25-min Pomodoro Focus Timer icon (clean minimalist stopwatch)
         {
-            const bool activePomo = (pomoRem > 0);
+            const bool activePomo = (pomoState.active && pomoState.remainingSec > 0);
             const bool hov = drawIconCircle(kRectFocusBtn, activePomo);
             const float cx = 0.5f * (kRectFocusBtn.left + kRectFocusBtn.right);
             const float cy = 0.5f * (kRectFocusBtn.top + kRectFocusBtn.bottom);
@@ -2343,7 +2342,7 @@ void TrayUI::RenderFlyoutTo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) noe
         if (updState == UpdateCheckState::Checking) {
             wcsncpy_s(updLbl, Tr(tr, L"Checking...", L"Kontrol..."), _TRUNCATE);
         } else if (updState == UpdateCheckState::UpToDate) {
-            wcsncpy_s(updLbl, Tr(tr, L"v1.3.1 ✓", L"v1.3.1 Güncel"), _TRUNCATE);
+            wcsncpy_s(updLbl, Tr(tr, L"v1.3.0 ✓", L"v1.3.0 Güncel"), _TRUNCATE);
         } else if (updState == UpdateCheckState::UpdateAvailable) {
             const wchar_t* tag = host_->GetUpdateLatestTag();
             swprintf_s(updLbl, Tr(tr, L"Install %s", L"Yükle %s"), (tag && tag[0]) ? tag : L"New");
@@ -2406,7 +2405,6 @@ void TrayUI::RenderFlyoutTo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) noe
     wchar_t statusBuf[96]{};
     D2D1_COLOR_F statusCol = HexColor(colTextMuted);
     const AppRuleAction appRule = host_->GetActiveAppRuleAction();
-    const PomodoroState pomoState = host_->GetPomodoroState();
     if (pomoState.active && pomoState.remainingSec > 0) {
         const int mm = pomoState.remainingSec / 60;
         const int ss = pomoState.remainingSec % 60;
@@ -2917,7 +2915,10 @@ void TrayUI::OnFlyoutMouseDown(float mx, float my) noexcept {
         }
         if (PtInRectDip(mx, my, kRectThemeBtn)) {
             s.uiTheme = static_cast<UiThemeMode>((static_cast<uint8_t>(s.uiTheme) + 1u) % 3u);
-            UpdateDwmThemeMode(ResolveIsLightTheme(s.uiTheme));
+            if (s.uiTheme == UiThemeMode::Auto) {
+                cachedSysLightTheme_ = QuerySystemLightTheme();
+            }
+            UpdateDwmThemeMode(ResolveThemeMode(s.uiTheme, cachedSysLightTheme_));
             host_->OnSettingsChanged(s, true);
             return;
         }
@@ -3298,8 +3299,9 @@ LRESULT TrayUI::HandleFlyoutMessage(UINT msg, WPARAM wParam, LPARAM lParam) noex
             }
             break;
         case WM_SETTINGCHANGE:
+            cachedSysLightTheme_ = QuerySystemLightTheme();
             if (host_) {
-                UpdateDwmThemeMode(ResolveIsLightTheme(host_->GetAppSettings().uiTheme));
+                UpdateDwmThemeMode(ResolveThemeMode(host_->GetAppSettings().uiTheme, cachedSysLightTheme_));
                 RequestFlyoutRedraw();
             }
             return 0;

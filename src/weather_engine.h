@@ -40,7 +40,6 @@ public:
     // Applies live settings; triggers smooth snow melt automatically when switching Snow -> Rain
     // or disabling bottom-edge snow.
     void ApplySettings(const AppSettings& settings) noexcept;
-    const AppSettings& GetSettings() const noexcept { return settings_; }
 
     // Smoothly melts all accumulated snow heightmaps to zero over ~1.5 seconds.
     void TriggerSmoothMelt() noexcept;
@@ -72,6 +71,17 @@ public:
     void SetPrimaryWorkArea(const RECT& workArea) noexcept {
         primaryWorkArea_ = workArea;
         hasPrimaryWorkArea_ = (workArea.right > workArea.left && workArea.bottom > workArea.top);
+        hasCachedPrimaryMon_ = false;
+        if (hasPrimaryWorkArea_) {
+            const HMONITOR mon = MonitorFromRect(&workArea, MONITOR_DEFAULTTOPRIMARY);
+            MONITORINFO mi{};
+            mi.cbSize = sizeof(mi);
+            if (GetMonitorInfoW(mon, &mi)) {
+                cachedPrimaryMonitorRect_ = mi.rcMonitor;
+                hasCachedPrimaryMon_ = true;
+            }
+        }
+        ++occlusionStateGen_;
     }
 
     // Optional per-monitor clip region (when monitorIndex >= 0 restricts simulation & rendering to one display).
@@ -82,6 +92,7 @@ public:
             primaryWorkArea_ = workRect;
             hasPrimaryWorkArea_ = true;
         }
+        ++occlusionStateGen_;
     }
 
     // Feeds live Windows Accent RGB (0xRRGGBB) when ThemePalette::WindowsAccent is active.
@@ -291,6 +302,21 @@ private:
         ComPtr<ID2D1PathGeometry> bottomFillGeo;
         ComPtr<ID2D1PathGeometry> bottomCrustGeo;
 
+        struct SnowOccCache {
+            ComPtr<ID2D1Geometry> maskGeo;
+            uint64_t occGen = 0;
+            uint32_t deviceGen = 0;
+            int32_t edgeWorldY = 0;
+            int32_t snowLeft = 0;
+            int32_t snowRight = 0;
+            int32_t screenLeft = 0;
+            int32_t screenTop = 0;
+            int32_t bandCeil = 0;
+            bool fullyOccluded = false;
+            bool valid = false;
+        };
+        std::array<SnowOccCache, 2> snowOccCache_{};
+
         void ResetSlot() noexcept {
             active = false;
             seenInSync = false;
@@ -321,6 +347,10 @@ private:
             topCrustGeo.Reset();
             bottomFillGeo.Reset();
             bottomCrustGeo.Reset();
+            for (auto& sc : snowOccCache_) {
+                sc.maskGeo.Reset();
+                sc.valid = false;
+            }
         }
     };
 
@@ -600,6 +630,25 @@ private:
     std::array<RECT, kMaxFrameExcludes> cachedFrameMaskRects_{};
     uint32_t cachedFrameMaskRectCount_ = 0;
     uint32_t cachedFrameMaskGen_ = 0;
+
+    // Cached per-widget desktop occlusion masks (Diorama, Audio Visualizer, Desktop Widget -> 0 per-frame COM churn!)
+    struct DesktopOccMaskCache {
+        ComPtr<ID2D1Geometry> maskGeo;
+        D2D1_RECT_F localBounds{0.0f, 0.0f, 0.0f, 0.0f};
+        int32_t screenLeft = 0;
+        int32_t screenTop = 0;
+        TargetMode mode = TargetMode::DesktopWide;
+        uint64_t occGen = 0;
+        uint32_t deviceGen = 0;
+        bool fullyOccluded = false;
+        bool valid = false;
+    };
+    static constexpr size_t kDesktopOccCacheSize = 6;
+    mutable std::array<DesktopOccMaskCache, kDesktopOccCacheSize> desktopOccCache_{};
+    mutable uint32_t desktopOccCursor_ = 0;
+    uint64_t occlusionStateGen_ = 1;
+    RECT cachedPrimaryMonitorRect_{0, 0, 1920, 1080};
+    bool hasCachedPrimaryMon_ = false;
 
     // Cached gradient brushes for Aurora (3 curtains) & Edge Glow (3 edges) -> ZERO per-frame COM churn!
     std::array<ComPtr<ID2D1LinearGradientBrush>, 3> auroraGradBrushes_{};

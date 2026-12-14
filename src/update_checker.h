@@ -26,7 +26,7 @@ enum class UpdateCheckState : uint8_t {
 // Zero background network polling, 0 threads when idle.
 class UpdateChecker {
 public:
-    static constexpr const wchar_t* kCurrentVersion = L"1.3.1";
+    static constexpr const wchar_t* kCurrentVersion = L"1.3.0";
     static constexpr int kCurMajor = 1;
     static constexpr int kCurMinor = 3;
     static constexpr int kCurPatch = 0;
@@ -170,7 +170,7 @@ private:
 
     void RunCheck() noexcept {
         HINTERNET session = WinHttpOpen(
-            L"Rime/1.3.1 (Windows)",
+            L"Rime/1.3.0 (Windows)",
             WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
             WINHTTP_NO_PROXY_NAME,
             WINHTTP_NO_PROXY_BYPASS,
@@ -312,7 +312,7 @@ private:
             return;
         }
 
-        HINTERNET session = WinHttpOpen(L"Rime/1.3.1 (Windows)", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+        HINTERNET session = WinHttpOpen(L"Rime/1.3.0 (Windows)", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                                         WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
         if (!session) {
             state_.store(UpdateCheckState::Failed, std::memory_order_release);

@@ -188,6 +188,11 @@ void WeatherEngine::ApplySettings(const AppSettings& settings) noexcept {
     if (prevMode != settings_.targetMode) {
         cachedFrameMaskGeo_.Reset();
         cachedFrameMaskRectCount_ = 0;
+        for (auto& dc : desktopOccCache_) {
+            dc.maskGeo.Reset();
+            dc.valid = false;
+        }
+        ++occlusionStateGen_;
         if (settings_.targetMode != TargetMode::DesktopOnly) {
             desktopFullyCovered_ = false;
         }
@@ -323,6 +328,10 @@ void WeatherEngine::ReleaseGpuResources() noexcept {
     cachedFrameMaskGeo_.Reset();
     cachedFrameMaskGen_ = 0;
     cachedFrameMaskRectCount_ = 0;
+    for (auto& dc : desktopOccCache_) {
+        dc.maskGeo.Reset();
+        dc.valid = false;
+    }
     for (auto& b : auroraGradBrushes_) b.Reset();
     auroraGradGen_ = 0;
     for (auto& b : edgeGlowBrushes_) b.Reset();
@@ -339,6 +348,10 @@ void WeatherEngine::ReleaseGpuResources() noexcept {
         if (slot.active) {
             slot.topGeoDirty = (slot.topMaxH > 0.25f);
             slot.bottomGeoDirty = (slot.bottomMaxH > 0.25f);
+        }
+        for (auto& sc : slot.snowOccCache_) {
+            sc.maskGeo.Reset();
+            sc.valid = false;
         }
     }
 }
@@ -1556,6 +1569,10 @@ void WeatherEngine::SyncSurfaces(
     const WindowEventDiff* diffs,
     uint32_t diffCount,
     float dt) noexcept {
+    bool occChanged = (diffCount > 0);
+    const uint32_t prevActiveCount = activeSlotCount_;
+    std::array<uint8_t, kMaxSurfaceSlots> prevIndices = activeSlotIndices_;
+
     for (uint32_t i = 0; i < diffCount; ++i) {
         const WindowEventDiff& d = diffs[i];
         SurfaceSnowState* slot = FindSurfaceSlot(d.hwnd);
@@ -1590,6 +1607,7 @@ void WeatherEngine::SyncSurfaces(
             if (!slot) {
                 continue;
             }
+            occChanged = true;
         }
 
         if (activeSlotCount_ < kMaxSurfaceSlots) {
@@ -1612,8 +1630,11 @@ void WeatherEngine::SyncSurfaces(
             resizeDiff.oldBounds = slot->bounds;
             resizeDiff.newBounds = surf.bounds;
             HandleWindowResized(*slot, resizeDiff, dt);
-        } else {
+            occChanged = true;
+        } else if (slot->bounds.left != surf.bounds.left || slot->bounds.top != surf.bounds.top ||
+                   slot->bounds.right != surf.bounds.right || slot->bounds.bottom != surf.bounds.bottom) {
             slot->bounds = surf.bounds;
+            occChanged = true;
         }
 
         SpanList newLocalTop = surf.topExposed;
@@ -1646,7 +1667,15 @@ void WeatherEngine::SyncSurfaces(
     for (auto& slot : surfaceSlots_) {
         if (slot.active && !slot.seenInSync) {
             HandleWindowVanished(slot, slot.bounds);
+            occChanged = true;
         }
+    }
+    if (!occChanged && (prevActiveCount != activeSlotCount_ ||
+                        std::memcmp(prevIndices.data(), activeSlotIndices_.data(), activeSlotCount_) != 0)) {
+        occChanged = true;
+    }
+    if (occChanged) {
+        ++occlusionStateGen_;
     }
 }
 
@@ -1655,13 +1684,27 @@ void WeatherEngine::SyncShellAndTaskbarOccluders(
     uint32_t shellCount,
     const RECT* taskbarRects,
     uint32_t taskbarCount) noexcept {
-    shellOccluderCount_ = std::min<uint32_t>(shellCount, static_cast<uint32_t>(kMaxShellOccluders));
-    for (uint32_t i = 0; i < shellOccluderCount_; ++i) {
+    const uint32_t nextShellCount = std::min<uint32_t>(shellCount, static_cast<uint32_t>(kMaxShellOccluders));
+    const uint32_t nextTaskbarCount = std::min<uint32_t>(taskbarCount, static_cast<uint32_t>(kMaxTaskbarOccluders));
+    bool changed = (nextShellCount != shellOccluderCount_) || (nextTaskbarCount != taskbarOccluderCount_);
+    for (uint32_t i = 0; i < nextShellCount; ++i) {
+        if (shellOccluders_[i].left != shellRects[i].left || shellOccluders_[i].top != shellRects[i].top ||
+            shellOccluders_[i].right != shellRects[i].right || shellOccluders_[i].bottom != shellRects[i].bottom) {
+            changed = true;
+        }
         shellOccluders_[i] = shellRects[i];
     }
-    taskbarOccluderCount_ = std::min<uint32_t>(taskbarCount, static_cast<uint32_t>(kMaxTaskbarOccluders));
-    for (uint32_t i = 0; i < taskbarOccluderCount_; ++i) {
+    shellOccluderCount_ = nextShellCount;
+    for (uint32_t i = 0; i < nextTaskbarCount; ++i) {
+        if (taskbarOccluders_[i].left != taskbarRects[i].left || taskbarOccluders_[i].top != taskbarRects[i].top ||
+            taskbarOccluders_[i].right != taskbarRects[i].right || taskbarOccluders_[i].bottom != taskbarRects[i].bottom) {
+            changed = true;
+        }
         taskbarOccluders_[i] = taskbarRects[i];
+    }
+    taskbarOccluderCount_ = nextTaskbarCount;
+    if (changed) {
+        ++occlusionStateGen_;
     }
 }
 
@@ -3646,6 +3689,52 @@ bool WeatherEngine::PushDesktopOnlyOcclusionLayer(
         return false;
     }
 
+    // Fast path: reuse cached mask geometry when window/shell layout & device generation are unchanged!
+    for (const auto& entry : desktopOccCache_) {
+        if (entry.valid &&
+            entry.deviceGen == cachedDeviceGeneration_ &&
+            entry.occGen == occlusionStateGen_ &&
+            entry.mode == settings_.targetMode &&
+            entry.screenLeft == screenBounds.left &&
+            entry.screenTop == screenBounds.top &&
+            entry.localBounds.left == localBounds.left &&
+            entry.localBounds.top == localBounds.top &&
+            entry.localBounds.right == localBounds.right &&
+            entry.localBounds.bottom == localBounds.bottom) {
+            if (entry.fullyOccluded) {
+                if (outFullyOccluded) *outFullyOccluded = true;
+                return false;
+            }
+            if (!entry.maskGeo) {
+                return false;
+            }
+            const D2D1_LAYER_PARAMETERS1 layerParams = D2D1::LayerParameters1(
+                localBounds,
+                entry.maskGeo.Get(),
+                D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                D2D1::Matrix3x2F::Identity(),
+                1.0f,
+                nullptr,
+                D2D1_LAYER_OPTIONS1_NONE);
+            ctx->PushLayer(&layerParams, nullptr);
+            return true;
+        }
+    }
+
+    auto storeCache = [&](bool fullOcc, ID2D1Geometry* maskGeo) noexcept {
+        DesktopOccMaskCache& dst = desktopOccCache_[desktopOccCursor_ % kDesktopOccCacheSize];
+        ++desktopOccCursor_;
+        dst.valid = true;
+        dst.deviceGen = cachedDeviceGeneration_;
+        dst.occGen = occlusionStateGen_;
+        dst.mode = settings_.targetMode;
+        dst.screenLeft = screenBounds.left;
+        dst.screenTop = screenBounds.top;
+        dst.localBounds = localBounds;
+        dst.fullyOccluded = fullOcc;
+        dst.maskGeo = ComPtr<ID2D1Geometry>(maskGeo);
+    };
+
     std::array<RECT, kMaxSurfaceSlots + kMaxShellOccluders> occluders{};
     uint32_t occCount = 0;
     auto collectRect = [&](const RECT& r) -> bool {
@@ -3668,17 +3757,20 @@ bool WeatherEngine::PushDesktopOnlyOcclusionLayer(
             continue;
         }
         if (collectRect(fg.bounds)) {
+            storeCache(true, nullptr);
             return false;
         }
     }
     for (uint32_t i = 0; i < shellOccluderCount_; ++i) {
         if (collectRect(shellOccluders_[i])) {
+            storeCache(true, nullptr);
             return false;
         }
     }
 
     if (occCount == 0u || settings_.targetMode == TargetMode::DesktopOnly) {
         // In DesktopOnly mode all open app windows are already masked out by the global cached frame layer!
+        storeCache(false, nullptr);
         return false;
     }
 
@@ -3723,6 +3815,7 @@ bool WeatherEngine::PushDesktopOnlyOcclusionLayer(
         currentMask = ComPtr<ID2D1Geometry>(nextMask.Get());
     }
 
+    storeCache(false, currentMask.Get());
     const D2D1_LAYER_PARAMETERS1 layerParams = D2D1::LayerParameters1(
         localBounds,
         currentMask.Get(),
@@ -3746,19 +3839,14 @@ D2D1_RECT_F WeatherEngine::ComputeDioramaLocalRect(const VirtualScreenBounds& sc
             workL = static_cast<float>(monitorClipRect_.left) - originX;
             workR = static_cast<float>(monitorClipRect_.right) - originX;
             workB = static_cast<float>(monitorClipRect_.bottom) - originY;
+        } else if (hasCachedPrimaryMon_) {
+            workL = static_cast<float>(cachedPrimaryMonitorRect_.left) - originX;
+            workR = static_cast<float>(cachedPrimaryMonitorRect_.right) - originX;
+            workB = static_cast<float>(cachedPrimaryMonitorRect_.bottom) - originY;
         } else if (hasPrimaryWorkArea_) {
-            const POINT midPt{
-                (primaryWorkArea_.left + primaryWorkArea_.right) / 2,
-                (primaryWorkArea_.top + primaryWorkArea_.bottom) / 2};
-            if (HMONITOR mon = MonitorFromPoint(midPt, MONITOR_DEFAULTTONEAREST)) {
-                MONITORINFO mi{};
-                mi.cbSize = sizeof(mi);
-                if (GetMonitorInfoW(mon, &mi)) {
-                    workL = static_cast<float>(mi.rcMonitor.left) - originX;
-                    workR = static_cast<float>(mi.rcMonitor.right) - originX;
-                    workB = static_cast<float>(mi.rcMonitor.bottom) - originY;
-                }
-            }
+            workL = static_cast<float>(primaryWorkArea_.left) - originX;
+            workR = static_cast<float>(primaryWorkArea_.right) - originX;
+            workB = static_cast<float>(primaryWorkArea_.bottom) - originY;
         }
     } else if (hasPrimaryWorkArea_) {
         workL = static_cast<float>(primaryWorkArea_.left) - originX;
@@ -5330,7 +5418,8 @@ void WeatherEngine::Render(
     //    against higher-Z foreground windows (pixel-accurate height clipping + Windows 11 rounded corners!).
     auto drawEdgeWith2DOcclusion = [&](
                                        int slotOrderIdx,
-                                       const SurfaceSnowState& slot,
+                                       SurfaceSnowState& slot,
+                                       size_t edgeCacheIdx,
                                        int edgeWorldY,
                                        float maxH,
                                        ID2D1PathGeometry* fillGeo,
@@ -5343,98 +5432,139 @@ void WeatherEngine::Render(
 
         const int snowLeft = slot.bounds.left;
         const int snowRight = slot.bounds.right;
-        const int snowTop = edgeWorldY - static_cast<int>(std::ceil(maxH)) - 3;
+        const int reqCeil = static_cast<int>(std::ceil(maxH)) + 3;
         const int snowBottom = edgeWorldY + 2;
 
-        // Collect all foreground windows (j < slotOrderIdx) that intersect this snowbank's 2D bounding box.
-        std::array<RECT, kMaxSurfaceSlots> occluders{};
-        uint32_t occCount = 0;
-        for (int j = 0; j < slotOrderIdx; ++j) {
-            const SurfaceSnowState& fg = surfaceSlots_[activeSlotIndices_[static_cast<size_t>(j)]];
-            if (fg.isDesktopFloor) {
-                continue;
-            }
-            if (slot.isDesktopFloor && fg.bounds.bottom <= edgeWorldY + 6) {
-                continue;
-            }
-            if (fg.bounds.right <= snowLeft || fg.bounds.left >= snowRight ||
-                fg.bounds.bottom <= snowTop || fg.bounds.top >= snowBottom) {
-                continue;
-            }
-            // Fast early-out: if a single foreground window completely covers the entire snowbank, skip drawing!
-            if (fg.bounds.left <= snowLeft && fg.bounds.right >= snowRight &&
-                fg.bounds.top <= snowTop && fg.bounds.bottom >= snowBottom) {
-                return;
-            }
-            if (occCount < occluders.size()) {
-                occluders[occCount++] = fg.bounds;
-            }
+        auto& cache = slot.snowOccCache_[edgeCacheIdx];
+        const bool cacheHit = cache.valid &&
+                              cache.deviceGen == deviceGeneration &&
+                              cache.occGen == occlusionStateGen_ &&
+                              cache.edgeWorldY == edgeWorldY &&
+                              cache.snowLeft == snowLeft &&
+                              cache.snowRight == snowRight &&
+                              cache.screenLeft == screenBounds.left &&
+                              cache.screenTop == screenBounds.top &&
+                              reqCeil <= cache.bandCeil &&
+                              (reqCeil + 12 >= cache.bandCeil);
+
+        if (cacheHit && cache.fullyOccluded) {
+            return;
         }
 
         const float localLeft = static_cast<float>(slot.bounds.left - screenBounds.left);
         const float localEdgeY = static_cast<float>(edgeWorldY - screenBounds.top);
         ctx->SetTransform(D2D1::Matrix3x2F::Translation(localLeft, localEdgeY));
 
-        bool pushedMask = false;
-        if (occCount > 0) {
-            const float localW = static_cast<float>(std::max<int>(1, snowRight - snowLeft));
-            const D2D1_RECT_F localSnowRect = D2D1::RectF(-2.0f, -maxH - 4.0f, localW + 2.0f, 3.0f);
+        const float localW = static_cast<float>(std::max<int>(1, snowRight - snowLeft));
+        int usedBandCeil = cacheHit ? cache.bandCeil : (reqCeil + 8);
+        ID2D1Geometry* maskGeoPtr = cacheHit ? cache.maskGeo.Get() : nullptr;
 
-            ComPtr<ID2D1RectangleGeometry> baseRectGeo;
-            if (SUCCEEDED(factory->CreateRectangleGeometry(localSnowRect, baseRectGeo.ReleaseAndGetAddressOf()))) {
-                ComPtr<ID2D1Geometry> currentMask(baseRectGeo.Get());
-
-                bool maskOk = true;
-                for (uint32_t k = 0; k < occCount; ++k) {
-                    const D2D1_RECT_F occLocal = D2D1::RectF(
-                        static_cast<float>(occluders[k].left - slot.bounds.left),
-                        static_cast<float>(occluders[k].top - edgeWorldY),
-                        static_cast<float>(occluders[k].right - slot.bounds.left),
-                        static_cast<float>(occluders[k].bottom - edgeWorldY));
-
-                    ComPtr<ID2D1RoundedRectangleGeometry> occGeo;
-                    if (FAILED(factory->CreateRoundedRectangleGeometry(
-                            D2D1::RoundedRect(occLocal, 6.0f, 6.0f),
-                            occGeo.ReleaseAndGetAddressOf()))) {
-                        maskOk = false;
-                        break;
-                    }
-
-                    ComPtr<ID2D1PathGeometry> nextMask;
-                    ComPtr<ID2D1GeometrySink> sink;
-                    if (FAILED(factory->CreatePathGeometry(nextMask.ReleaseAndGetAddressOf())) ||
-                        FAILED(nextMask->Open(sink.ReleaseAndGetAddressOf()))) {
-                        maskOk = false;
-                        break;
-                    }
-
-                    const HRESULT combHr = currentMask->CombineWithGeometry(
-                        occGeo.Get(),
-                        D2D1_COMBINE_MODE_EXCLUDE,
-                        nullptr,
-                        0.25f,
-                        sink.Get());
-                    sink->Close();
-                    if (FAILED(combHr)) {
-                        maskOk = false;
-                        break;
-                    }
-                    currentMask = ComPtr<ID2D1Geometry>(nextMask.Get());
+        if (!cacheHit) {
+            const int snowTop = edgeWorldY - usedBandCeil;
+            std::array<RECT, kMaxSurfaceSlots> occluders{};
+            uint32_t occCount = 0;
+            bool fullCov = false;
+            for (int j = 0; j < slotOrderIdx; ++j) {
+                const SurfaceSnowState& fg = surfaceSlots_[activeSlotIndices_[static_cast<size_t>(j)]];
+                if (fg.isDesktopFloor) {
+                    continue;
                 }
-
-                if (maskOk && currentMask) {
-                    const D2D1_LAYER_PARAMETERS1 layerParams = D2D1::LayerParameters1(
-                        localSnowRect,
-                        currentMask.Get(),
-                        D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-                        D2D1::Matrix3x2F::Identity(),
-                        1.0f,
-                        nullptr,
-                        D2D1_LAYER_OPTIONS1_NONE);
-                    ctx->PushLayer(&layerParams, nullptr);
-                    pushedMask = true;
+                if (slot.isDesktopFloor && fg.bounds.bottom <= edgeWorldY + 6) {
+                    continue;
+                }
+                if (fg.bounds.right <= snowLeft || fg.bounds.left >= snowRight ||
+                    fg.bounds.bottom <= snowTop || fg.bounds.top >= snowBottom) {
+                    continue;
+                }
+                if (fg.bounds.left <= snowLeft && fg.bounds.right >= snowRight &&
+                    fg.bounds.top <= edgeWorldY - reqCeil && fg.bounds.bottom >= snowBottom) {
+                    fullCov = true;
+                    break;
+                }
+                if (occCount < occluders.size()) {
+                    occluders[occCount++] = fg.bounds;
                 }
             }
+
+            cache.valid = true;
+            cache.deviceGen = deviceGeneration;
+            cache.occGen = occlusionStateGen_;
+            cache.edgeWorldY = edgeWorldY;
+            cache.snowLeft = snowLeft;
+            cache.snowRight = snowRight;
+            cache.screenLeft = screenBounds.left;
+            cache.screenTop = screenBounds.top;
+            cache.bandCeil = usedBandCeil;
+            cache.fullyOccluded = fullCov;
+            cache.maskGeo.Reset();
+
+            if (fullCov) {
+                return;
+            }
+
+            if (occCount > 0) {
+                const D2D1_RECT_F localSnowRect = D2D1::RectF(-2.0f, -static_cast<float>(usedBandCeil) - 1.0f, localW + 2.0f, 3.0f);
+                ComPtr<ID2D1RectangleGeometry> baseRectGeo;
+                if (SUCCEEDED(factory->CreateRectangleGeometry(localSnowRect, baseRectGeo.ReleaseAndGetAddressOf()))) {
+                    ComPtr<ID2D1Geometry> currentMask(baseRectGeo.Get());
+                    bool maskOk = true;
+                    for (uint32_t k = 0; k < occCount; ++k) {
+                        const D2D1_RECT_F occLocal = D2D1::RectF(
+                            static_cast<float>(occluders[k].left - slot.bounds.left),
+                            static_cast<float>(occluders[k].top - edgeWorldY),
+                            static_cast<float>(occluders[k].right - slot.bounds.left),
+                            static_cast<float>(occluders[k].bottom - edgeWorldY));
+
+                        ComPtr<ID2D1RoundedRectangleGeometry> occGeo;
+                        if (FAILED(factory->CreateRoundedRectangleGeometry(
+                                D2D1::RoundedRect(occLocal, 6.0f, 6.0f),
+                                occGeo.ReleaseAndGetAddressOf()))) {
+                            maskOk = false;
+                            break;
+                        }
+
+                        ComPtr<ID2D1PathGeometry> nextMask;
+                        ComPtr<ID2D1GeometrySink> sink;
+                        if (FAILED(factory->CreatePathGeometry(nextMask.ReleaseAndGetAddressOf())) ||
+                            FAILED(nextMask->Open(sink.ReleaseAndGetAddressOf()))) {
+                            maskOk = false;
+                            break;
+                        }
+
+                        const HRESULT combHr = currentMask->CombineWithGeometry(
+                            occGeo.Get(),
+                            D2D1_COMBINE_MODE_EXCLUDE,
+                            nullptr,
+                            0.25f,
+                            sink.Get());
+                        sink->Close();
+                        if (FAILED(combHr)) {
+                            maskOk = false;
+                            break;
+                        }
+                        currentMask = ComPtr<ID2D1Geometry>(nextMask.Get());
+                    }
+                    if (maskOk && currentMask) {
+                        cache.maskGeo = currentMask;
+                        maskGeoPtr = cache.maskGeo.Get();
+                    }
+                }
+            }
+        }
+
+        bool pushedMask = false;
+        if (maskGeoPtr) {
+            const D2D1_RECT_F localSnowRect = D2D1::RectF(-2.0f, -static_cast<float>(usedBandCeil) - 1.0f, localW + 2.0f, 3.0f);
+            const D2D1_LAYER_PARAMETERS1 layerParams = D2D1::LayerParameters1(
+                localSnowRect,
+                maskGeoPtr,
+                D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                D2D1::Matrix3x2F::Identity(),
+                1.0f,
+                nullptr,
+                D2D1_LAYER_OPTIONS1_NONE);
+            ctx->PushLayer(&layerParams, nullptr);
+            pushedMask = true;
         }
 
         snowFillBrush_->SetStartPoint(D2D1::Point2F(0.0f, -std::max(3.0f, maxH)));
@@ -5479,6 +5609,7 @@ void WeatherEngine::Render(
         drawEdgeWith2DOcclusion(
             sIdx,
             slot,
+            0u,
             slot.bounds.top,
             slot.topMaxH,
             slot.topFillGeo.Get(),
@@ -5489,6 +5620,7 @@ void WeatherEngine::Render(
         drawEdgeWith2DOcclusion(
             sIdx,
             slot,
+            1u,
             slot.bounds.bottom,
             slot.bottomMaxH,
             slot.bottomFillGeo.Get(),

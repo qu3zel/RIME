@@ -1,15 +1,15 @@
 <div align="center">
 
-# Rime `v1.3.1`
+# Rime `v1.3.0`
 
 **Ultra-lightweight, native Windows desktop weather, focus & atmosphere engine**  
 Pure **C++17 · Win32 · Direct3D 11 · Direct2D · DirectWrite · DirectComposition**
 
-*Zero Electron · Zero WebView2 · Zero Qt · Zero .NET · Zero third-party DLLs — one portable **~915 KB** native executable.*
+*Zero Electron · Zero WebView2 · Zero Qt · Zero .NET · Zero third-party DLLs — one portable **~920 KB** native executable.*
 
 <br />
 
-<img src="assets/preview.png" alt="Rime v1.3.1 — Native Desktop Weather & Focus Atmosphere Preview" width="100%" />
+<img src="assets/preview.png" alt="Rime v1.3.0 — Native Desktop Weather & Focus Atmosphere Preview" width="100%" />
 
 </div>
 

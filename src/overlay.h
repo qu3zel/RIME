@@ -42,12 +42,10 @@ public:
 
     // Excludes the overlay from screenshots and screen-sharing (Discord/Zoom/OBS/Teams) on Windows 10 2004+.
     bool SetExcludeFromCapture(bool exclude) noexcept;
-    bool IsExcludedFromCapture() const noexcept { return excludeFromCapture_; }
 
     // Zen Fullscreen Pomodoro immersion: temporarily makes the topmost overlay interactive
     // (accepting Esc, Space, hover & clicks on the ghost dock) without touching Windows taskbar/icons.
     void SetInteractiveZenMode(bool zenActive) noexcept;
-    bool IsInteractiveZenMode() const noexcept { return zenInteractive_; }
     bool ConsumeZenEscape() noexcept;
     bool ConsumeZenSpace() noexcept;
     bool ConsumeZenClick(int* outLocalX, int* outLocalY) noexcept;
@@ -55,7 +53,6 @@ public:
 
     // Frame pacing via high-resolution waitable timer synced to Native monitor refresh rate.
     void SetFramePacing(FramePacingMode mode) noexcept;
-    FramePacingMode GetFramePacing() const noexcept { return pacingMode_; }
     bool IsFrameDue(int64_t nowQpc) noexcept;
     HANDLE ArmWaitTimerForNextFrame(int64_t nowQpc, bool boostToNativeHz = false, bool pausedOverlay = false) noexcept;
 

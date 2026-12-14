@@ -635,10 +635,6 @@ public:
         return pomodoro_;
     }
 
-    int GetPomodoroRemainingSec() const noexcept override {
-        return pomodoro_.active ? pomodoro_.remainingSec : 0;
-    }
-
     void OnCheckUpdatesRequested() noexcept override {
         const UpdateCheckState st = updateChecker_.GetState();
         if (st == UpdateCheckState::UpdateAvailable) {

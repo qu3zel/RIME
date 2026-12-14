@@ -38,7 +38,6 @@ public:
     virtual void SkipPomodoroPhase() noexcept {}
     virtual void SetZenFullscreen(bool enter) noexcept { (void)enter; }
     virtual PomodoroState GetPomodoroState() const noexcept { return PomodoroState{}; }
-    virtual int GetPomodoroRemainingSec() const noexcept { return 0; }
     virtual void OnCheckUpdatesRequested() noexcept {}
     virtual UpdateCheckState GetUpdateCheckState() const noexcept { return UpdateCheckState::Idle; }
     virtual int GetUpdateDownloadProgress() const noexcept { return 0; }
@@ -210,6 +209,7 @@ private:
     bool editingCity_ = false;
     wchar_t cityEditBuf_[64]{};
     bool isLightTheme_ = false;
+    bool cachedSysLightTheme_ = false;
     int cachedDwmDark_ = -1;  // -1 unset, 0 light, 1 dark
 
     // Native-Hz Spring & Easing Animation State (zero heap allocations)
