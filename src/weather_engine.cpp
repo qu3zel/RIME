@@ -733,7 +733,8 @@ WeatherEngine::SpawnDomain WeatherEngine::ComputeSpawnDomain(
     float ambientWindX) noexcept {
     SpawnDomain dom{};
 
-    if (settings_.targetMode != TargetMode::SingleWindow) {
+    const TargetMode effMode = pomodoroState_.zenFullscreen ? TargetMode::DesktopWide : settings_.targetMode;
+    if (effMode != TargetMode::SingleWindow) {
         targetStatus_ = TargetWindowStatus::NoneSelected;
         const float marginX = (settings_.kind == WeatherKind::Rain) ? 260.0f : 130.0f;
         dom.canSpawn = true;
@@ -2136,10 +2137,11 @@ void WeatherEngine::Update(float dt, const VirtualScreenBounds& screenBounds) no
     const float midScreenGust = ComputeGustOffset(simTime_, static_cast<float>(screenBounds.top + screenBounds.height / 2));
     const SpawnDomain domain = ComputeSpawnDomain(screenBounds, baseWindX + midScreenGust);
 
+    const TargetMode effMode = pomodoroState_.zenFullscreen ? TargetMode::DesktopWide : settings_.targetMode;
     const float cursorSpeed = std::sqrt(cursorVx_ * cursorVx_ + cursorVy_ * cursorVy_);
     const float cursorX = static_cast<float>(lastCursorPt_.x);
     const float cursorY = static_cast<float>(lastCursorPt_.y);
-    const bool cursorBlockedByWindow = (settings_.targetMode == TargetMode::DesktopOnly) &&
+    const bool cursorBlockedByWindow = (effMode == TargetMode::DesktopOnly) &&
                                        IsPointInsideAnyOpenWindow(cursorX, cursorY);
     const bool cursorBodyActive = settings_.cursorWind && cursorInitialized_ && !cursorBlockedByWindow;
     const bool applyCursorImpulse = cursorBodyActive && (cursorSpeed > 55.0f);
@@ -2206,7 +2208,7 @@ void WeatherEngine::Update(float dt, const VirtualScreenBounds& screenBounds) no
         }
 
         const float wSpeed = std::sqrt(slot.velX * slot.velX + slot.velY * slot.velY);
-        if (settings_.targetMode != TargetMode::DesktopOnly && wSpeed > 28.0f && movingWinCount < kMaxMovingWindows) {
+        if (!pomodoroState_.zenFullscreen && settings_.targetMode != TargetMode::DesktopOnly && wSpeed > 28.0f && movingWinCount < kMaxMovingWindows) {
             MovingWindowCorners& mw = movingWins[movingWinCount++];
             mw.wLeft = static_cast<float>(slot.bounds.left);
             mw.wTop = static_cast<float>(slot.bounds.top);
@@ -2240,10 +2242,10 @@ void WeatherEngine::Update(float dt, const VirtualScreenBounds& screenBounds) no
     const float cornerPushGainX = isRain ? 0.78f : 0.66f;
     const float cornerPushGainY = isRain ? 0.36f : 0.38f;
 
-    if (isSnow && !meltAllActive_) {
-        if (settings_.targetMode == TargetMode::DesktopWide) {
+    if (isSnow && !meltAllActive_ && !pomodoroState_.zenFullscreen) {
+        if (effMode == TargetMode::DesktopWide) {
             RebuildUnfilledFloorMask(screenBounds);
-        } else if (settings_.targetMode == TargetMode::DesktopOnly) {
+        } else if (effMode == TargetMode::DesktopOnly) {
             unfilledFloorMask_.fill(0u);
         }
     }
@@ -2566,8 +2568,8 @@ void WeatherEngine::Update(float dt, const VirtualScreenBounds& screenBounds) no
         p.x += p.vx * clampedDt;
         p.y += p.vy * clampedDt;
 
-        // Horizontal wrap in DesktopWide & DesktopOnly; in Target Window mode let off-domain particles recycle cleanly.
-        if (settings_.targetMode != TargetMode::SingleWindow && domain.canSpawn) {
+        // Horizontal wrap in DesktopWide & DesktopOnly (and Zen Fullscreen); in Target Window mode let off-domain particles recycle cleanly.
+        if (effMode != TargetMode::SingleWindow && domain.canSpawn) {
             if (p.x < domain.minX) {
                 p.x += (domain.maxX - domain.minX);
             } else if (p.x > domain.maxX) {
@@ -2578,9 +2580,9 @@ void WeatherEngine::Update(float dt, const VirtualScreenBounds& screenBounds) no
         const int ix = static_cast<int>(std::floor(p.x));
         bool absorbed = false;
 
-        // Pass A: Collide against ALL open windows (!isDesktopFloor) FIRST (skipped in DesktopOnly mode!).
+        // Pass A: Collide against ALL open windows (!isDesktopFloor) FIRST (skipped in DesktopOnly & Zen Fullscreen!).
         // Pass B: Collide against the Windows Taskbar floor (isDesktopFloor) LAST, only if no window caught the particle!
-        if (isRain) {
+        if (!pomodoroState_.zenFullscreen && isRain) {
             SurfaceSnowState* bestRainSlot = nullptr;
             float bestLedgeY = 1e9f;
 
@@ -2615,7 +2617,7 @@ void WeatherEngine::Update(float dt, const VirtualScreenBounds& screenBounds) no
                 }
                 absorbed = true;
             }
-        } else if (isSnow && !meltAllActive_) {
+        } else if (!pomodoroState_.zenFullscreen && isSnow && !meltAllActive_) {
             // 1) Check ALL window surfaces (!isDesktopFloor) first (skipped in DesktopOnly mode!)
             SurfaceSnowState* bestWinSlot = nullptr;
             bool bestWinIsBottom = false;
@@ -2718,7 +2720,7 @@ void WeatherEngine::Update(float dt, const VirtualScreenBounds& screenBounds) no
                     const float surfaceY = static_cast<float>(slot.bounds.top) - slot.topHeights[col];
 
                     if (prevY <= surfaceY + 2.5f && p.y >= surfaceY) {
-                        if (settings_.targetMode == TargetMode::DesktopOnly || !HasUnfilledWindowAboveFloorAtX(ix, screenBounds.left)) {
+                        if (effMode == TargetMode::DesktopOnly || !HasUnfilledWindowAboveFloorAtX(ix, screenBounds.left)) {
                             const float baseDeposit = (p.layer == 2) ? 0.85f : (p.layer == 1 ? 0.65f : 0.45f);
                             DepositSnowOnTop(slot, ix, baseDeposit * settings_.accumSpeed, false);
                         }
@@ -2727,7 +2729,7 @@ void WeatherEngine::Update(float dt, const VirtualScreenBounds& screenBounds) no
                     }
                 }
             }
-        } else if (isLeafOrSakura && !meltAllActive_ && p.passTopMask == 0) {
+        } else if (!pomodoroState_.zenFullscreen && isLeafOrSakura && !meltAllActive_ && p.passTopMask == 0) {
             // Organic Autumn Leaf & Sakura Petal settling on exposed window top edges & taskbar floor!
             for (uint32_t sIdx = 0; sIdx < activeSlotCount_; ++sIdx) {
                 SurfaceSnowState& slot = surfaceSlots_[activeSlotIndices_[sIdx]];
@@ -2757,7 +2759,7 @@ void WeatherEngine::Update(float dt, const VirtualScreenBounds& screenBounds) no
         const float topKillY = domain.canSpawn ? (domain.topY - 38.0f) : (static_cast<float>(screenBounds.top) - 38.0f);
         const bool outVertical = isFireflies ? (p.y < topKillY || p.y > killY)
                                              : (isEmbers ? (p.y < topKillY) : (p.y > killY));
-        const bool outOfTargetBounds = (settings_.targetMode == TargetMode::SingleWindow && domain.canSpawn &&
+        const bool outOfTargetBounds = (effMode == TargetMode::SingleWindow && domain.canSpawn &&
                                         (p.x < domain.minX - 340.0f || p.x > domain.maxX + 340.0f));
 
         if (absorbed || outVertical || outOfTargetBounds) {
@@ -2963,7 +2965,7 @@ void WeatherEngine::Update(float dt, const VirtualScreenBounds& screenBounds) no
 
     // 6. Procedural Rime Frost, Thunderstorm, Audio Viz & Phase 2-3 engines
     // (Skip non-essential visual effects while DesktopOnly mode is 100% covered by a maximized window -> min CPU!)
-    if (!desktopFullyCovered_ || settings_.targetMode != TargetMode::DesktopOnly) {
+    if (pomodoroState_.zenFullscreen || !desktopFullyCovered_ || settings_.targetMode != TargetMode::DesktopOnly) {
         UpdateRimeFrost(clampedDt, screenBounds);
         UpdateThunderstorm(clampedDt, screenBounds);
         UpdateAudioVisualizer(clampedDt);
@@ -3107,12 +3109,13 @@ void WeatherEngine::UpdateRimeFrost(float dt, const VirtualScreenBounds& screenB
         }
     };
 
-    // Virtual desktop (or active selected monitor) corners above the Windows taskbar (DesktopWide & DesktopOnly)
-    const bool allowScreenFrost = (settings_.targetMode != TargetMode::SingleWindow);
+    // Virtual desktop (or active selected monitor) corners above the Windows taskbar (or full monitor in Zen Fullscreen)
+    const TargetMode effMode = pomodoroState_.zenFullscreen ? TargetMode::DesktopWide : settings_.targetMode;
+    const bool allowScreenFrost = (effMode != TargetMode::SingleWindow);
     const float sLeft = hasMonitorClip_ ? static_cast<float>(monitorClipRect_.left) : static_cast<float>(screenBounds.left);
     const float sTop = hasMonitorClip_ ? static_cast<float>(monitorClipRect_.top) : static_cast<float>(screenBounds.top);
     const float sRight = hasMonitorClip_ ? static_cast<float>(monitorClipRect_.right) : static_cast<float>(screenBounds.Right());
-    const float sBottom = hasPrimaryWorkArea_
+    const float sBottom = (!pomodoroState_.zenFullscreen && hasPrimaryWorkArea_)
                               ? static_cast<float>(primaryWorkArea_.bottom)
                               : (hasMonitorClip_ ? static_cast<float>(monitorClipRect_.bottom) : static_cast<float>(screenBounds.Bottom()));
     stepCorner(screenCornerFrost_[0], sLeft,  sTop,    allowScreenFrost, 165.0f);
@@ -3131,8 +3134,9 @@ void WeatherEngine::UpdateRimeFrost(float dt, const VirtualScreenBounds& screenB
         slot.idleSec = std::min(slot.idleSec + dt, 60.0f);
         const int w = slot.bounds.right - slot.bounds.left;
         const int h = slot.bounds.bottom - slot.bounds.top;
-        const bool targetOk = (settings_.targetMode == TargetMode::DesktopWide) ||
-                              (settings_.targetMode == TargetMode::SingleWindow && slot.hwnd == settings_.targetWindow);
+        const bool targetOk = !pomodoroState_.zenFullscreen &&
+                              ((effMode == TargetMode::DesktopWide) ||
+                               (effMode == TargetMode::SingleWindow && slot.hwnd == settings_.targetWindow));
         const bool windowEligible = targetOk && (w >= 200) && (h >= 140) && (slot.idleSec > 1.5f);
 
         const bool tlOk = windowEligible && slot.topExposed.Contains(slot.bounds.left + 8);
@@ -3381,7 +3385,7 @@ void WeatherEngine::TriggerLightningStrike(const VirtualScreenBounds& screenBoun
     float maxBoltDepth = domH * NextRange(0.22f, 0.36f);
 
     // In Target Window mode, anchor distant storm flash gracefully above the target window.
-    if (settings_.targetMode == TargetMode::SingleWindow && settings_.targetWindow != nullptr) {
+    if (!pomodoroState_.zenFullscreen && settings_.targetMode == TargetMode::SingleWindow && settings_.targetWindow != nullptr) {
         if (const SurfaceSnowState* target = FindSurfaceSlotConst(settings_.targetWindow)) {
             const float tw = static_cast<float>(target->bounds.right - target->bounds.left);
             minX = static_cast<float>(target->bounds.left) + tw * 0.15f;
@@ -3534,8 +3538,8 @@ void WeatherEngine::RenderThunderstorm(
         ctx->DrawLine(p0, p1, lightningBoltBrush_.Get(), seg.thickness);
     }
 
-    // 3. Dynamic specular lightning reflection along every exposed wet window top edge (disabled in DesktopOnly mode!)
-    if (settings_.targetMode == TargetMode::DesktopOnly) {
+    // 3. Dynamic specular lightning reflection along every exposed wet window top edge (disabled in DesktopOnly & Zen Fullscreen!)
+    if (settings_.targetMode == TargetMode::DesktopOnly || pomodoroState_.zenFullscreen) {
         return;
     }
     for (uint32_t sIdx = 0; sIdx < activeSlotCount_; ++sIdx) {
@@ -3737,7 +3741,26 @@ D2D1_RECT_F WeatherEngine::ComputeDioramaLocalRect(const VirtualScreenBounds& sc
     float workL = 0.0f;
     float workR = static_cast<float>(screenBounds.width);
     float workB = static_cast<float>(screenBounds.height);
-    if (hasPrimaryWorkArea_) {
+    if (pomodoroState_.zenFullscreen) {
+        if (hasMonitorClip_) {
+            workL = static_cast<float>(monitorClipRect_.left) - originX;
+            workR = static_cast<float>(monitorClipRect_.right) - originX;
+            workB = static_cast<float>(monitorClipRect_.bottom) - originY;
+        } else if (hasPrimaryWorkArea_) {
+            const POINT midPt{
+                (primaryWorkArea_.left + primaryWorkArea_.right) / 2,
+                (primaryWorkArea_.top + primaryWorkArea_.bottom) / 2};
+            if (HMONITOR mon = MonitorFromPoint(midPt, MONITOR_DEFAULTTONEAREST)) {
+                MONITORINFO mi{};
+                mi.cbSize = sizeof(mi);
+                if (GetMonitorInfoW(mon, &mi)) {
+                    workL = static_cast<float>(mi.rcMonitor.left) - originX;
+                    workR = static_cast<float>(mi.rcMonitor.right) - originX;
+                    workB = static_cast<float>(mi.rcMonitor.bottom) - originY;
+                }
+            }
+        }
+    } else if (hasPrimaryWorkArea_) {
         workL = static_cast<float>(primaryWorkArea_.left) - originX;
         workR = static_cast<float>(primaryWorkArea_.right) - originX;
         workB = static_cast<float>(primaryWorkArea_.bottom) - originY;
@@ -4868,8 +4891,8 @@ void WeatherEngine::Render(
     const bool isRain = (kind == WeatherKind::Rain);
     const bool isNightSky = (kind == WeatherKind::Starfall || kind == WeatherKind::Aurora);
 
-    // Release WIC wallpaper bitmap immediately when not in Zen Fullscreen (0 extra VRAM waste!)
-    if (!pomodoroState_.zenFullscreen && wallpaperBitmap_) {
+    // Release WIC wallpaper bitmap & attempt flag immediately when not in Zen Fullscreen (0 extra VRAM waste!)
+    if (!pomodoroState_.zenFullscreen && (wallpaperBitmap_ || wallpaperLoadAttempted_)) {
         ReleaseWallpaperResource();
     }
 

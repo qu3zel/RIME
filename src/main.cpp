@@ -11,6 +11,7 @@
 #include "window_tracker.h"
 
 #include <dwmapi.h>
+#include <objbase.h>
 #include <algorithm>
 #include <cwchar>
 #include <memory>
@@ -1104,6 +1105,7 @@ int WINAPI wWinMain(
     PWSTR /*pCmdLine*/,
     int /*nCmdShow*/) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    const HRESULT coHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
     HANDLE rawMutex = CreateMutexW(nullptr, FALSE, rime::kMutexNameGlobal);
     if (!rawMutex && GetLastError() == ERROR_ACCESS_DENIED) {
@@ -1111,15 +1113,31 @@ int WINAPI wWinMain(
     }
     rime::UniqueHandle instanceMutex(rawMutex);
     if (!instanceMutex || GetLastError() == ERROR_ALREADY_EXISTS) {
+        if (SUCCEEDED(coHr)) {
+            CoUninitialize();
+        }
         return 0;
     }
 
-    auto app = std::make_unique<rime::RimeApplication>();
-    if (!app->Initialize(hInstance)) {
-        return 1;
-    }
+    int exitCode = 0;
+    {
+        auto app = std::make_unique<rime::RimeApplication>();
+        if (!app->Initialize(hInstance)) {
+            app->Shutdown();
+            app.reset();
+            instanceMutex.Reset();
+            if (SUCCEEDED(coHr)) {
+                CoUninitialize();
+            }
+            return 1;
+        }
 
-    const int exitCode = app->Run();
-    app->Shutdown();
+        exitCode = app->Run();
+        app->Shutdown();
+    }
+    instanceMutex.Reset();
+    if (SUCCEEDED(coHr)) {
+        CoUninitialize();
+    }
     return exitCode;
 }

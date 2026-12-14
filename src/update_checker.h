@@ -26,7 +26,7 @@ enum class UpdateCheckState : uint8_t {
 // Zero background network polling, 0 threads when idle.
 class UpdateChecker {
 public:
-    static constexpr const wchar_t* kCurrentVersion = L"1.3.0";
+    static constexpr const wchar_t* kCurrentVersion = L"1.3.1";
     static constexpr int kCurMajor = 1;
     static constexpr int kCurMinor = 3;
     static constexpr int kCurPatch = 0;
@@ -170,7 +170,7 @@ private:
 
     void RunCheck() noexcept {
         HINTERNET session = WinHttpOpen(
-            L"Rime/1.3.0 (Windows)",
+            L"Rime/1.3.1 (Windows)",
             WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
             WINHTTP_NO_PROXY_NAME,
             WINHTTP_NO_PROXY_BYPASS,
@@ -203,7 +203,7 @@ private:
         }
 
         bool ok = false;
-        std::vector<char> body(24576, '\0');
+        std::vector<char> body(65536, '\0');
         size_t total = 0;
         if (req && !stopRequested_.load(std::memory_order_acquire) &&
             WinHttpSendRequest(req, L"Accept: application/vnd.github+json\r\n", static_cast<DWORD>(-1L),
@@ -312,7 +312,7 @@ private:
             return;
         }
 
-        HINTERNET session = WinHttpOpen(L"Rime/1.3.0 (Windows)", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+        HINTERNET session = WinHttpOpen(L"Rime/1.3.1 (Windows)", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                                         WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
         if (!session) {
             state_.store(UpdateCheckState::Failed, std::memory_order_release);
@@ -413,16 +413,23 @@ private:
             }
         }
 
-        // Launch a tiny hidden cmd swapper that waits briefly for Rime.exe to exit, moves .new.exe -> .exe, and relaunches
-        wchar_t cmdArgs[MAX_PATH * 3 + 128]{};
+        // Resolve %SystemRoot%\System32\cmd.exe explicitly and wait/retry until exiting process releases Rime.exe.
+        wchar_t sysDir[MAX_PATH]{};
+        wchar_t cmdPath[MAX_PATH + 16]{};
+        if (GetSystemDirectoryW(sysDir, static_cast<UINT>(std::size(sysDir))) > 0) {
+            swprintf_s(cmdPath, L"%s\\cmd.exe", sysDir);
+        } else {
+            wcsncpy_s(cmdPath, L"cmd.exe", _TRUNCATE);
+        }
+        wchar_t cmdArgs[MAX_PATH * 3 + 192]{};
         swprintf_s(
             cmdArgs,
-            L"/c ping 127.0.0.1 -n 2 > nul & move /Y \"%s\" \"%s\" > nul & start \"\" \"%s\"",
+            L"/c for /L %%i in (1,1,24) do (move /Y \"%s\" \"%s\" >nul 2>nul && (start \"\" \"%s\" & exit /b 0) || ping -n 2 127.0.0.1 >nul)",
             newExe, curExe, curExe);
         SHELLEXECUTEINFOW sei{};
         sei.cbSize = sizeof(sei);
         sei.lpVerb = L"open";
-        sei.lpFile = L"cmd.exe";
+        sei.lpFile = cmdPath;
         sei.lpParameters = cmdArgs;
         sei.nShow = SW_HIDE;
         if (!ShellExecuteExW(&sei)) {

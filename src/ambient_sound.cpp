@@ -845,7 +845,10 @@ void AmbientSoundEngine::PlayStandaloneChimeLoop() noexcept {
                         renderClient->ReleaseBuffer(toWrite, 0);
                         totalSent += toWrite;
                     }
-                    Sleep(18);
+                    // Allow the hardware ring buffer tail (~95 ms) to drain smoothly instead of clipping the chime decay.
+                    for (int w = 0; w < 5 && !chimeStopRequested_.load(std::memory_order_acquire); ++w) {
+                        Sleep(20);
+                    }
                 }
                 client->Stop();
             }

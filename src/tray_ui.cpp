@@ -2343,7 +2343,7 @@ void TrayUI::RenderFlyoutTo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) noe
         if (updState == UpdateCheckState::Checking) {
             wcsncpy_s(updLbl, Tr(tr, L"Checking...", L"Kontrol..."), _TRUNCATE);
         } else if (updState == UpdateCheckState::UpToDate) {
-            wcsncpy_s(updLbl, Tr(tr, L"v1.3.0 ✓", L"v1.3.0 Güncel"), _TRUNCATE);
+            wcsncpy_s(updLbl, Tr(tr, L"v1.3.1 ✓", L"v1.3.1 Güncel"), _TRUNCATE);
         } else if (updState == UpdateCheckState::UpdateAvailable) {
             const wchar_t* tag = host_->GetUpdateLatestTag();
             swprintf_s(updLbl, Tr(tr, L"Install %s", L"Yükle %s"), (tag && tag[0]) ? tag : L"New");
@@ -2406,11 +2406,17 @@ void TrayUI::RenderFlyoutTo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) noe
     wchar_t statusBuf[96]{};
     D2D1_COLOR_F statusCol = HexColor(colTextMuted);
     const AppRuleAction appRule = host_->GetActiveAppRuleAction();
-    if (pomoRem > 0) {
-        const int mm = pomoRem / 60;
-        const int ss = pomoRem % 60;
-        swprintf_s(statusBuf, Tr(tr, L"⏱ Focus %02d:%02d · %u Hz", L"⏱ Odak %02d:%02d · %u Hz"), mm, ss, nativeHz);
-        statusCol = accentCol;
+    const PomodoroState pomoState = host_->GetPomodoroState();
+    if (pomoState.active && pomoState.remainingSec > 0) {
+        const int mm = pomoState.remainingSec / 60;
+        const int ss = pomoState.remainingSec % 60;
+        const wchar_t* phaseLbl = pomoState.paused
+                                      ? Tr(tr, L"Paused", L"Duraklatıldı")
+                                      : (pomoState.phase == PomodoroPhase::Focus
+                                             ? Tr(tr, L"Focus", L"Odak")
+                                             : Tr(tr, L"Break", L"Mola"));
+        swprintf_s(statusBuf, L"\x23F1 %s %02d:%02d \x00B7 %u Hz", phaseLbl, mm, ss, nativeHz);
+        statusCol = pomoState.paused ? HexColor(colTextSecondary) : accentCol;
     } else if (s.manualPaused) {
         wcsncpy_s(statusBuf, Tr(tr, L"● Paused · 0% GPU", L"● Duraklatıldı · %0 GPU"), _TRUNCATE);
         statusCol = HexColor(colWarn);
@@ -2788,7 +2794,9 @@ void TrayUI::OnFlyoutMouseDown(float mx, float my) noexcept {
         }
         if (s.ambientSoundMode == AmbientSoundMode::Mixer) {
             for (int ch = 0; ch < 4; ++ch) {
-                if (PtInRectDip(mx, my, RectMixerFader(ch))) {
+                const D2D1_RECT_F mr = RectMixerFader(ch);
+                // Ignore clicks on the left label text so clicking "Rain"/"Fire" never snaps volume to 0%.
+                if (PtInRectDip(mx, my, mr) && mx >= mr.left + 32.0f) {
                     activeSlider_ = static_cast<SliderId>(static_cast<int>(SliderId::MixRain) + ch);
                     SetCapture(flyoutHwnd_);
                     ApplySliderAtX(activeSlider_, mx);

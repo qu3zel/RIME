@@ -36,10 +36,19 @@ bool QueryCurrentWallpaperPath(wchar_t* outPath, size_t outCap) noexcept {
     return false;
 }
 
-D2D1_RECT_F ComputePrimaryLocalRect(
+D2D1_RECT_F ComputeTargetMonitorLocalRect(
     const VirtualScreenBounds& screenBounds,
+    bool hasMonitorClip,
+    const RECT& monitorClipRect,
     bool hasPrimaryWork,
     const RECT& primaryWork) noexcept {
+    if (hasMonitorClip) {
+        return D2D1::RectF(
+            static_cast<float>(monitorClipRect.left - screenBounds.left),
+            static_cast<float>(monitorClipRect.top - screenBounds.top),
+            static_cast<float>(monitorClipRect.right - screenBounds.left),
+            static_cast<float>(monitorClipRect.bottom - screenBounds.top));
+    }
     if (hasPrimaryWork) {
         // Recover full monitor rect (including taskbar height) for clean fullscreen coverage
         const HMONITOR mon = MonitorFromRect(&primaryWork, MONITOR_DEFAULTTOPRIMARY);
@@ -54,6 +63,11 @@ D2D1_RECT_F ComputePrimaryLocalRect(
         }
     }
     return D2D1::RectF(0.0f, 0.0f, static_cast<float>(screenBounds.width), static_cast<float>(screenBounds.height));
+}
+
+float ComputeHudScale(const D2D1_RECT_F& monRect) noexcept {
+    const float h = std::max(1.0f, monRect.bottom - monRect.top);
+    return std::clamp(h / 1080.0f, 0.85f, 1.85f);
 }
 
 bool PtInF(float x, float y, const D2D1_RECT_F& r) noexcept {
@@ -126,6 +140,19 @@ bool WeatherEngine::EnsureHudTextResources() noexcept {
         makeFmt(fmtZenPhase_,    13.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD,   DWRITE_TEXT_ALIGNMENT_CENTER,  DWRITE_PARAGRAPH_ALIGNMENT_CENTER) &&
         makeFmt(fmtZenMeta_,     14.0f, DWRITE_FONT_WEIGHT_NORMAL,      DWRITE_TEXT_ALIGNMENT_CENTER,  DWRITE_PARAGRAPH_ALIGNMENT_CENTER) &&
         makeFmt(fmtZenDock_,     12.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD,   DWRITE_TEXT_ALIGNMENT_CENTER,  DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    if (ok) {
+        auto applyEllipsis = [&](IDWriteTextFormat* fmt) noexcept {
+            if (!fmt) return;
+            ComPtr<IDWriteInlineObject> ellipsis;
+            if (SUCCEEDED(hudDwriteFactory_->CreateEllipsisTrimmingSign(fmt, ellipsis.ReleaseAndGetAddressOf())) && ellipsis) {
+                constexpr DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+                fmt->SetTrimming(&trim, ellipsis.Get());
+            }
+        };
+        applyEllipsis(fmtWidgetMeta_.Get());
+        applyEllipsis(fmtWidgetMedia_.Get());
+        applyEllipsis(fmtZenMeta_.Get());
+    }
     return ok;
 }
 
@@ -241,25 +268,55 @@ void WeatherEngine::RenderDesktopWidget(
     constexpr float kWidgetH = 128.0f;
     constexpr float kPadX = 36.0f;
     constexpr float kPadY = 30.0f;
+    const D2D1_RECT_F targetMon = ComputeTargetMonitorLocalRect(
+        screenBounds, hasMonitorClip_, monitorClipRect_, hasPrimaryWorkArea_, primaryWorkArea_);
+    const float uiScale = ComputeHudScale(targetMon);
 
-    float x = workL + kPadX;
-    float y = workT + kPadY;
+    float anchorX = workL + kPadX * uiScale;
+    float anchorY = workT + kPadY * uiScale;
+    float drawX = anchorX;
+    float drawY = anchorY;
+    D2D1_RECT_F widgetBounds = D2D1::RectF(
+        anchorX - 12.0f * uiScale,
+        anchorY - 8.0f * uiScale,
+        anchorX + (kWidgetW + 12.0f) * uiScale,
+        anchorY + (kWidgetH + 8.0f) * uiScale);
     DWRITE_TEXT_ALIGNMENT align = DWRITE_TEXT_ALIGNMENT_LEADING;
     if (settings_.widgetPos == DesktopWidgetPos::TopCenter) {
-        x = workL + 0.5f * ((workR - workL) - kWidgetW);
-        y = workT + kPadY;
+        anchorX = 0.5f * (workL + workR);
+        anchorY = workT + kPadY * uiScale;
+        drawX = anchorX - 0.5f * kWidgetW;
+        drawY = anchorY;
+        widgetBounds = D2D1::RectF(
+            anchorX - (0.5f * kWidgetW + 12.0f) * uiScale,
+            anchorY - 8.0f * uiScale,
+            anchorX + (0.5f * kWidgetW + 12.0f) * uiScale,
+            anchorY + (kWidgetH + 8.0f) * uiScale);
         align = DWRITE_TEXT_ALIGNMENT_CENTER;
     } else if (settings_.widgetPos == DesktopWidgetPos::TopRight) {
-        x = workR - kPadX - kWidgetW;
-        y = workT + kPadY;
+        anchorX = workR - kPadX * uiScale;
+        anchorY = workT + kPadY * uiScale;
+        drawX = anchorX - kWidgetW;
+        drawY = anchorY;
+        widgetBounds = D2D1::RectF(
+            anchorX - (kWidgetW + 12.0f) * uiScale,
+            anchorY - 8.0f * uiScale,
+            anchorX + 12.0f * uiScale,
+            anchorY + (kWidgetH + 8.0f) * uiScale);
         align = DWRITE_TEXT_ALIGNMENT_TRAILING;
     } else if (settings_.widgetPos == DesktopWidgetPos::BottomLeft) {
-        x = workL + kPadX;
-        y = workB - kPadY - kWidgetH;
+        anchorX = workL + kPadX * uiScale;
+        anchorY = workB - kPadY * uiScale;
+        drawX = anchorX;
+        drawY = anchorY - kWidgetH;
+        widgetBounds = D2D1::RectF(
+            anchorX - 12.0f * uiScale,
+            anchorY - (kWidgetH + 8.0f) * uiScale,
+            anchorX + (kWidgetW + 12.0f) * uiScale,
+            anchorY + 8.0f * uiScale);
         align = DWRITE_TEXT_ALIGNMENT_LEADING;
     }
 
-    const D2D1_RECT_F widgetBounds = D2D1::RectF(x - 12.0f, y - 8.0f, x + kWidgetW + 12.0f, y + kWidgetH + 8.0f);
     bool fullyOccluded = false;
     const bool pushedMask = PushDesktopOnlyOcclusionLayer(factory, ctx, screenBounds, widgetBounds, &fullyOccluded);
     if (fullyOccluded) {
@@ -272,6 +329,7 @@ void WeatherEngine::RenderDesktopWidget(
 
     const bool tr = IsTurkishUi(settings_.uiLanguage);
     const float masterOpa = std::clamp(settings_.particleOpacity, 0.45f, 1.0f);
+    ctx->SetTransform(D2D1::Matrix3x2F::Scale(uiScale, uiScale, D2D1::Point2F(anchorX, anchorY)));
 
     auto drawShadowedText = [&](const wchar_t* txt, IDWriteTextFormat* fmt, const D2D1_RECT_F& r, const D2D1_COLOR_F& col) {
         const UINT32 len = static_cast<UINT32>(std::wcslen(txt));
@@ -283,14 +341,14 @@ void WeatherEngine::RenderDesktopWidget(
         ctx->DrawTextW(txt, len, fmt, r, fxBrush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
     };
 
-    float curY = y;
+    float curY = drawY;
     if (settings_.widgetShowClock) {
         SYSTEMTIME st{};
         GetLocalTime(&st);
 
         wchar_t timeBuf[16]{};
         swprintf_s(timeBuf, L"%02u:%02u", st.wHour, st.wMinute);
-        drawShadowedText(timeBuf, fmtWidgetTime_.Get(), D2D1::RectF(x, curY, x + kWidgetW, curY + 60.0f),
+        drawShadowedText(timeBuf, fmtWidgetTime_.Get(), D2D1::RectF(drawX, curY, drawX + kWidgetW, curY + 60.0f),
                          D2D1::ColorF(0.97f, 0.965f, 0.95f, 0.95f * masterOpa));
         curY += 62.0f;
 
@@ -309,7 +367,7 @@ void WeatherEngine::RenderDesktopWidget(
         } else {
             swprintf_s(metaBuf, L"%s  %u %s", dayStr, st.wDay, monStr);
         }
-        drawShadowedText(metaBuf, fmtWidgetMeta_.Get(), D2D1::RectF(x, curY, x + kWidgetW, curY + 22.0f),
+        drawShadowedText(metaBuf, fmtWidgetMeta_.Get(), D2D1::RectF(drawX, curY, drawX + kWidgetW, curY + 22.0f),
                          D2D1::ColorF(0.90f, 0.90f, 0.88f, 0.72f * masterOpa));
         curY += 26.0f;
     }
@@ -328,10 +386,11 @@ void WeatherEngine::RenderDesktopWidget(
                        mediaNowPlaying_.title);
         }
         const float a = std::clamp(mediaFadeAlpha_ * masterOpa, 0.0f, 1.0f);
-        drawShadowedText(trackBuf, fmtWidgetMedia_.Get(), D2D1::RectF(x, curY, x + kWidgetW, curY + 24.0f),
+        drawShadowedText(trackBuf, fmtWidgetMedia_.Get(), D2D1::RectF(drawX, curY, drawX + kWidgetW, curY + 24.0f),
                          D2D1::ColorF(0.96f, 0.95f, 0.92f, 0.84f * a));
     }
 
+    ctx->SetTransform(D2D1::Matrix3x2F::Identity());
     if (pushedMask) {
         ctx->PopLayer();
     }
@@ -348,7 +407,8 @@ void WeatherEngine::RenderZenWallpaperBackdrop(
     fxBrush_->SetColor(D2D1::ColorF(0.045f, 0.045f, 0.052f, 1.0f));
     ctx->FillRectangle(fullRect, fxBrush_.Get());
 
-    const D2D1_RECT_F monRect = ComputePrimaryLocalRect(screenBounds, hasPrimaryWorkArea_, primaryWorkArea_);
+    const D2D1_RECT_F monRect = ComputeTargetMonitorLocalRect(
+        screenBounds, hasMonitorClip_, monitorClipRect_, hasPrimaryWorkArea_, primaryWorkArea_);
     if (EnsureWallpaperBitmap(ctx, deviceGeneration) && wallpaperBitmap_) {
         const D2D1_SIZE_F bmpSz = wallpaperBitmap_->GetSize();
         const float monW = std::max(1.0f, monRect.right - monRect.left);
@@ -372,21 +432,23 @@ void WeatherEngine::RenderZenWallpaperBackdrop(
 }
 
 D2D1_RECT_F WeatherEngine::ComputeZenDockButtonRect(int btnIndex, const VirtualScreenBounds& screenBounds) const noexcept {
-    const D2D1_RECT_F mon = ComputePrimaryLocalRect(screenBounds, hasPrimaryWorkArea_, primaryWorkArea_);
+    const D2D1_RECT_F mon = ComputeTargetMonitorLocalRect(
+        screenBounds, hasMonitorClip_, monitorClipRect_, hasPrimaryWorkArea_, primaryWorkArea_);
+    const float uiScale = ComputeHudScale(mon);
     const float cx = 0.5f * (mon.left + mon.right);
-    const float dockW = 356.0f;
-    const float dockH = 40.0f;
+    const float dockW = 356.0f * uiScale;
+    const float dockH = 40.0f * uiScale;
     const float dockL = cx - 0.5f * dockW;
-    const float dockT = mon.bottom - 76.0f;
-    constexpr float pad = 4.0f;
-    constexpr float gap = 4.0f;
+    const float dockT = mon.bottom - 76.0f * uiScale;
+    const float pad = 4.0f * uiScale;
+    const float gap = 4.0f * uiScale;
     const float btnW = (dockW - pad * 2.0f - gap * 3.0f) / 4.0f;
     const float x0 = dockL + pad + static_cast<float>(btnIndex) * (btnW + gap);
     return D2D1::RectF(x0, dockT + pad, x0 + btnW, dockT + dockH - pad);
 }
 
 ZenDockAction WeatherEngine::HitTestZenDock(int localX, int localY, const VirtualScreenBounds& screenBounds) const noexcept {
-    if (!pomodoroState_.zenFullscreen) return ZenDockAction::None;
+    if (!pomodoroState_.zenFullscreen || zenDockAlpha_ <= 0.08f) return ZenDockAction::None;
     const float mx = static_cast<float>(localX);
     const float my = static_cast<float>(localY);
     static constexpr ZenDockAction kActions[4] = {
@@ -407,10 +469,14 @@ void WeatherEngine::RenderZenPomodoroHud(
         return;
     }
 
-    const D2D1_RECT_F mon = ComputePrimaryLocalRect(screenBounds, hasPrimaryWorkArea_, primaryWorkArea_);
+    const D2D1_RECT_F mon = ComputeTargetMonitorLocalRect(
+        screenBounds, hasMonitorClip_, monitorClipRect_, hasPrimaryWorkArea_, primaryWorkArea_);
+    const float uiScale = ComputeHudScale(mon);
     const float cx = 0.5f * (mon.left + mon.right);
-    const float cy = 0.5f * (mon.top + mon.bottom) - 18.0f;
+    const float cy = 0.5f * (mon.top + mon.bottom) - 18.0f * uiScale;
     const bool tr = IsTurkishUi(settings_.uiLanguage);
+
+    ctx->SetTransform(D2D1::Matrix3x2F::Scale(uiScale, uiScale, D2D1::Point2F(cx, cy)));
 
     auto drawShadowedCenter = [&](const wchar_t* txt, IDWriteTextFormat* fmt, const D2D1_RECT_F& r, const D2D1_COLOR_F& col) {
         const UINT32 len = static_cast<UINT32>(std::wcslen(txt));
@@ -482,6 +548,7 @@ void WeatherEngine::RenderZenPomodoroHud(
 
     // 6. Auto-hiding Ghost Control Dock (appears smoothly on mouse move, fades to 0 after 2.2s idle!)
     if (zenDockAlpha_ > 0.015f) {
+        ctx->SetTransform(D2D1::Matrix3x2F::Scale(uiScale, uiScale, D2D1::Point2F(cx, mon.bottom)));
         const float dockW = 356.0f;
         const float dockH = 40.0f;
         const float dockL = cx - 0.5f * dockW;
@@ -500,17 +567,24 @@ void WeatherEngine::RenderZenPomodoroHud(
             Tr(tr, L"⏭ Skip",  L"⏭ Geç"),
             Tr(tr, L"✕ Esc",   L"✕ Çık")
         };
+        constexpr float pad = 4.0f;
+        constexpr float gap = 4.0f;
+        const float btnW = (dockW - pad * 2.0f - gap * 3.0f) / 4.0f;
         for (int i = 0; i < 4; ++i) {
-            const D2D1_RECT_F br = ComputeZenDockButtonRect(i, screenBounds);
-            const bool hov = PtInF(static_cast<float>(zenCursorX_), static_cast<float>(zenCursorY_), br);
+            const float x0 = dockL + pad + static_cast<float>(i) * (btnW + gap);
+            const D2D1_RECT_F brLocal = D2D1::RectF(x0, dockT + pad, x0 + btnW, dockT + dockH - pad);
+            const D2D1_RECT_F brHit = ComputeZenDockButtonRect(i, screenBounds);
+            const bool hov = (zenDockAlpha_ > 0.08f) &&
+                             PtInF(static_cast<float>(zenCursorX_), static_cast<float>(zenCursorY_), brHit);
             if (hov || i == 0) {
                 fxBrush_->SetColor(D2D1::ColorF(1.0f, 1.0f, 1.0f, (hov ? 0.16f : 0.07f) * zenDockAlpha_));
-                ctx->FillRoundedRectangle(D2D1::RoundedRect(br, 8.0f, 8.0f), fxBrush_.Get());
+                ctx->FillRoundedRectangle(D2D1::RoundedRect(brLocal, 8.0f, 8.0f), fxBrush_.Get());
             }
             fxBrush_->SetColor(D2D1::ColorF(0.96f, 0.96f, 0.94f, (hov ? 0.98f : 0.82f) * zenDockAlpha_));
-            ctx->DrawTextW(labels[i], static_cast<UINT32>(std::wcslen(labels[i])), fmtZenDock_.Get(), br, fxBrush_.Get());
+            ctx->DrawTextW(labels[i], static_cast<UINT32>(std::wcslen(labels[i])), fmtZenDock_.Get(), brLocal, fxBrush_.Get());
         }
     }
+    ctx->SetTransform(D2D1::Matrix3x2F::Identity());
 }
 
 }  // namespace rime

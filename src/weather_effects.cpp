@@ -823,7 +823,9 @@ void WeatherEngine::UpdateClickRipplesAndTyping(float dt, const VirtualScreenBou
             if (GetCursorPos(&pt)) {
                 const float cx = static_cast<float>(pt.x);
                 const float cy = static_cast<float>(pt.y);
-                const bool blocked = (settings_.targetMode == TargetMode::DesktopOnly) && IsPointInsideAnyOpenWindow(cx, cy);
+                const bool blocked = !pomodoroState_.zenFullscreen &&
+                                     (settings_.targetMode == TargetMode::DesktopOnly) &&
+                                     IsPointInsideAnyOpenWindow(cx, cy);
                 if (!blocked) {
                     for (auto& rp : clickRipples_) {
                         if (!rp.active) {
@@ -880,7 +882,7 @@ void WeatherEngine::UpdateClickRipplesAndTyping(float dt, const VirtualScreenBou
     if (pendingTypingPulses_ > 0) {
         const uint32_t pulses = pendingTypingPulses_;
         pendingTypingPulses_ = 0;
-        if (settings_.typingBreeze && settings_.targetMode != TargetMode::DesktopOnly && activeSlotCount_ > 0) {
+        if (settings_.typingBreeze && !pomodoroState_.zenFullscreen && settings_.targetMode != TargetMode::DesktopOnly && activeSlotCount_ > 0) {
             const SurfaceSnowState& fg = surfaceSlots_[activeSlotIndices_[0]];
             if (!fg.isDesktopFloor) {
                 const float cx = 0.5f * static_cast<float>(fg.bounds.left + fg.bounds.right);
