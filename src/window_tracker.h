@@ -21,6 +21,9 @@ public:
 
     bool Initialize(HWND overlayHwnd, HWND trayHwnd) noexcept;
     void SetSettingsHwnd(HWND settingsHwnd) noexcept { settingsHwnd_ = settingsHwnd; }
+    // Temporarily pauses the system-wide EVENT_OBJECT_LOCATIONCHANGE hook while paused so mouse
+    // movements in fullscreen games or on desktop never wake the idle message loop.
+    void SetLocationHookPaused(bool paused) noexcept;
     void Shutdown() noexcept;
 
     // Updates tracked windows & occlusion spans only when WinEvent triggers fire,
@@ -125,6 +128,7 @@ private:
 
     bool dirty_ = true;
     bool foregroundChanged_ = false;
+    bool locationHookPaused_ = false;
     int64_t lastSnapshotQpc_ = 0;
     int64_t lastMonitorQueryQpc_ = 0;
     float lastSnapshotDeltaSec_ = 1.0f / 60.0f;

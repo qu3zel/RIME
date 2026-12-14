@@ -266,6 +266,21 @@ AudioVizPosition NameToAudioVizPos(const char* val) noexcept {
     return AudioVizPosition::BottomRight;
 }
 
+const char* AmbientDuckToName(AmbientDuckMode m) noexcept {
+    switch (m) {
+        case AmbientDuckMode::Keep:  return "Keep";
+        case AmbientDuckMode::Mute:  return "Mute";
+        case AmbientDuckMode::Lower:
+        default:                     return "Lower";
+    }
+}
+
+AmbientDuckMode NameToAmbientDuck(const char* val) noexcept {
+    if (EqualsIgnoreCaseAscii(val, "Keep")) return AmbientDuckMode::Keep;
+    if (EqualsIgnoreCaseAscii(val, "Mute")) return AmbientDuckMode::Mute;
+    return AmbientDuckMode::Lower;
+}
+
 const char* DioramaSceneToName(DioramaScene s) noexcept {
     switch (s) {
         case DioramaScene::Off:          return "Off";
@@ -434,8 +449,8 @@ void ConfigManager::ResolvePaths() noexcept {
         while (len > 0 && (baseDir[len - 1] == L'\\' || baseDir[len - 1] == L'/')) {
             baseDir[--len] = L'\0';
         }
-        swprintf_s(iniDir_, L"%s\\Rime", baseDir);
-        swprintf_s(iniPath_, L"%s\\rime.ini", iniDir_);
+        _snwprintf_s(iniDir_, std::size(iniDir_), _TRUNCATE, L"%s\\Rime", baseDir);
+        _snwprintf_s(iniPath_, std::size(iniPath_), _TRUNCATE, L"%s\\rime.ini", iniDir_);
     } else {
         iniDir_[0] = L'\0';
         wcsncpy_s(iniPath_, L"rime.ini", _TRUNCATE);
@@ -450,7 +465,7 @@ void ConfigManager::ResolvePaths() noexcept {
         wchar_t* sep = (lastSlash > lastFwd) ? lastSlash : lastFwd;
         if (sep) {
             *(sep + 1) = L'\0';
-            swprintf_s(legacyIniPath_, L"%srime.ini", exePath);
+            _snwprintf_s(legacyIniPath_, std::size(legacyIniPath_), _TRUNCATE, L"%srime.ini", exePath);
         }
     }
 
@@ -541,7 +556,7 @@ bool ConfigManager::LoadFromFile(const wchar_t* filePath, AppSettings& inOutSett
 
         const char* trimmed = TrimLeft(cursor);
         if (*trimmed != '\0' && *trimmed != ';' && *trimmed != '#' && *trimmed != '[') {
-            char lineCopy[512]{};
+            char lineCopy[1024]{};
             strncpy_s(lineCopy, trimmed, _TRUNCATE);
             char* eq = std::strchr(lineCopy, '=');
             if (eq) {
@@ -549,7 +564,7 @@ bool ConfigManager::LoadFromFile(const wchar_t* filePath, AppSettings& inOutSett
                 char* key = lineCopy;
                 TrimRight(key);
                 const char* valStart = TrimLeft(eq + 1);
-                char val[384]{};
+                char val[1024]{};
                 strncpy_s(val, valStart, _TRUNCATE);
                 TrimRight(val);
 
@@ -671,6 +686,10 @@ bool ConfigManager::LoadFromFile(const wchar_t* filePath, AppSettings& inOutSett
                     inOutSettings.ambientMixCrickets = std::strtof(val, nullptr);
                 } else if (EqualsIgnoreCaseAscii(key, "ambient_chime")) {
                     inOutSettings.ambientChime = ParseBoolValue(val, inOutSettings.ambientChime);
+                } else if (EqualsIgnoreCaseAscii(key, "interactive_sfx")) {
+                    inOutSettings.interactiveSfx = ParseBoolValue(val, inOutSettings.interactiveSfx);
+                } else if (EqualsIgnoreCaseAscii(key, "ambient_duck_mode")) {
+                    inOutSettings.ambientDuckMode = NameToAmbientDuck(val);
                 } else if (EqualsIgnoreCaseAscii(key, "desktop_widget")) {
                     inOutSettings.desktopWidget = ParseBoolValue(val, inOutSettings.desktopWidget);
                 } else if (EqualsIgnoreCaseAscii(key, "widget_clock")) {
@@ -730,18 +749,22 @@ void ConfigManager::FlushIfDue(int64_t nowQpc, int64_t qpcFreq) noexcept {
         return;
     }
 
-    // 500 ms debounce during slider dragging.
+    // 500 ms debounce during slider dragging; retry cleanly on transient file sharing locks.
     const int64_t debounceTicks = qpcFreq / 2;
     if ((nowQpc - lastDirtyQpc_) >= debounceTicks) {
-        SaveImmediate(stagedSettings_);
-        savePending_ = false;
+        if (SaveImmediate(stagedSettings_)) {
+            savePending_ = false;
+        } else {
+            lastDirtyQpc_ = nowQpc;
+        }
     }
 }
 
 void ConfigManager::FlushImmediate() noexcept {
     if (savePending_) {
-        SaveImmediate(stagedSettings_);
-        savePending_ = false;
+        if (SaveImmediate(stagedSettings_)) {
+            savePending_ = false;
+        }
     }
 }
 
@@ -764,12 +787,12 @@ bool ConfigManager::SaveImmediate(const AppSettings& settings) noexcept {
         WideCharToMultiByte(CP_UTF8, 0, clean.targetWindowExe, -1, targetExeUtf8, static_cast<int>(sizeof(targetExeUtf8)), nullptr, nullptr);
         targetExeUtf8[sizeof(targetExeUtf8) - 1] = '\0';
     }
-    char pauseExesUtf8[384]{};
+    char pauseExesUtf8[1024]{};
     if (clean.appPauseExes[0] != L'\0') {
         WideCharToMultiByte(CP_UTF8, 0, clean.appPauseExes, -1, pauseExesUtf8, static_cast<int>(sizeof(pauseExesUtf8)), nullptr, nullptr);
         pauseExesUtf8[sizeof(pauseExesUtf8) - 1] = '\0';
     }
-    char gentleExesUtf8[384]{};
+    char gentleExesUtf8[1024]{};
     if (clean.appGentleExes[0] != L'\0') {
         WideCharToMultiByte(CP_UTF8, 0, clean.appGentleExes, -1, gentleExesUtf8, static_cast<int>(sizeof(gentleExesUtf8)), nullptr, nullptr);
         gentleExesUtf8[sizeof(gentleExesUtf8) - 1] = '\0';
@@ -826,6 +849,8 @@ bool ConfigManager::SaveImmediate(const AppSettings& settings) noexcept {
         "ambient_mix_wind=%.3f\r\n"
         "ambient_mix_crickets=%.3f\r\n"
         "ambient_chime=%d\r\n"
+        "interactive_sfx=%d\r\n"
+        "ambient_duck_mode=%s\r\n"
         "desktop_widget=%d\r\n"
         "widget_clock=%d\r\n"
         "widget_media=%d\r\n"
@@ -895,6 +920,8 @@ bool ConfigManager::SaveImmediate(const AppSettings& settings) noexcept {
         static_cast<double>(clean.ambientMixWind),
         static_cast<double>(clean.ambientMixCrickets),
         clean.ambientChime ? 1 : 0,
+        clean.interactiveSfx ? 1 : 0,
+        AmbientDuckToName(clean.ambientDuckMode),
         clean.desktopWidget ? 1 : 0,
         clean.widgetShowClock ? 1 : 0,
         clean.widgetShowMedia ? 1 : 0,
@@ -931,14 +958,13 @@ bool ConfigManager::SaveImmediate(const AppSettings& settings) noexcept {
         return false;
     }
 
-    // Cancel any older debounced write so stale slider state can never overwrite an immediate save.
+    // Stage latest clean settings; clear savePending_ only after write+rename succeeds.
     stagedSettings_ = clean;
-    savePending_ = false;
 
     // Atomic write via temporary sibling file so crashes or power loss never corrupt rime.ini.
-    wchar_t tmpPath[MAX_PATH]{};
-    const int tmpLen = swprintf_s(tmpPath, L"%s.tmp", iniPath_);
-    const bool useAtomicTmp = (tmpLen > 0 && tmpLen < MAX_PATH);
+    wchar_t tmpPath[MAX_PATH + 8]{};
+    const int tmpLen = _snwprintf_s(tmpPath, std::size(tmpPath), _TRUNCATE, L"%s.tmp", iniPath_);
+    const bool useAtomicTmp = (tmpLen > 0 && static_cast<size_t>(tmpLen) < MAX_PATH);
     const wchar_t* writeTarget = useAtomicTmp ? tmpPath : iniPath_;
 
     {
@@ -976,6 +1002,7 @@ bool ConfigManager::SaveImmediate(const AppSettings& settings) noexcept {
             return false;
         }
     }
+    savePending_ = false;
     return true;
 }
 
@@ -987,7 +1014,7 @@ bool ConfigManager::IsStartWithWindowsEnabled() noexcept {
 
     DWORD type = 0;
     wchar_t valueBuf[MAX_PATH + 16]{};
-    DWORD valueBytes = sizeof(valueBuf);
+    DWORD valueBytes = sizeof(valueBuf) - sizeof(wchar_t);
     const LSTATUS status = RegQueryValueExW(
         hKey,
         kRunRegistryValueName,
@@ -997,7 +1024,25 @@ bool ConfigManager::IsStartWithWindowsEnabled() noexcept {
         &valueBytes);
     RegCloseKey(hKey);
 
-    return (status == ERROR_SUCCESS && (type == REG_SZ || type == REG_EXPAND_SZ) && valueBuf[0] != L'\0');
+    if (status != ERROR_SUCCESS || (type != REG_SZ && type != REG_EXPAND_SZ) || valueBuf[0] == L'\0') {
+        return false;
+    }
+    // Verify the registered executable still exists on disk (catches moved portable Rime.exe).
+    wchar_t exePath[MAX_PATH]{};
+    const wchar_t* p = valueBuf;
+    while (*p == L' ' || *p == L'\t') ++p;
+    if (*p == L'"') {
+        ++p;
+        const wchar_t* endQ = std::wcschr(p, L'"');
+        const size_t len = endQ ? static_cast<size_t>(endQ - p) : std::wcslen(p);
+        const size_t copyLen = std::min<size_t>(len, std::size(exePath) - 1u);
+        std::wmemcpy(exePath, p, copyLen);
+        exePath[copyLen] = L'\0';
+    } else {
+        wcsncpy_s(exePath, p, _TRUNCATE);
+    }
+    const DWORD attrs = GetFileAttributesW(exePath);
+    return (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) == 0);
 }
 
 bool ConfigManager::SetStartWithWindows(bool enabled) noexcept {

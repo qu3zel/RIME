@@ -192,21 +192,26 @@ bool OverlayWindow::CreateDeviceResources() noexcept {
         }
     }
 
-    if (FAILED(d3dDevice_.As(&dxgiDevice_))) {
+    auto fail = [this]() noexcept -> bool {
+        ReleaseDeviceResources();
         return false;
+    };
+
+    if (FAILED(d3dDevice_.As(&dxgiDevice_))) {
+        return fail();
     }
 
     // Minimize queued frames to reduce memory footprint and composition latency.
     dxgiDevice_->SetMaximumFrameLatency(1);
 
     if (FAILED(d2dFactory_->CreateDevice(dxgiDevice_.Get(), d2dDevice_.ReleaseAndGetAddressOf()))) {
-        return false;
+        return fail();
     }
 
     if (FAILED(d2dDevice_->CreateDeviceContext(
             D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
             d2dContext_.ReleaseAndGetAddressOf()))) {
-        return false;
+        return fail();
     }
 
     // 1 DIP == 1 physical pixel since the process is Per-Monitor DPI Aware V2.
@@ -216,14 +221,14 @@ bool OverlayWindow::CreateDeviceResources() noexcept {
 
     ComPtr<IDXGIAdapter> dxgiAdapter;
     if (FAILED(dxgiDevice_->GetAdapter(dxgiAdapter.ReleaseAndGetAddressOf()))) {
-        return false;
+        return fail();
     }
 
     ComPtr<IDXGIFactory2> dxgiFactory;
     if (FAILED(dxgiAdapter->GetParent(
             __uuidof(IDXGIFactory2),
             reinterpret_cast<void**>(dxgiFactory.ReleaseAndGetAddressOf())))) {
-        return false;
+        return fail();
     }
 
     DXGI_SWAP_CHAIN_DESC1 scDesc{};
@@ -246,11 +251,11 @@ bool OverlayWindow::CreateDeviceResources() noexcept {
         nullptr,
         swapChain_.ReleaseAndGetAddressOf());
     if (FAILED(hr)) {
-        return false;
+        return fail();
     }
 
     if (!CreateSwapChainTargetBitmap()) {
-        return false;
+        return fail();
     }
 
     hr = DCompositionCreateDevice(
@@ -258,27 +263,27 @@ bool OverlayWindow::CreateDeviceResources() noexcept {
         __uuidof(IDCompositionDevice),
         reinterpret_cast<void**>(dcompDevice_.ReleaseAndGetAddressOf()));
     if (FAILED(hr)) {
-        return false;
+        return fail();
     }
 
     if (FAILED(dcompDevice_->CreateTargetForHwnd(hwnd_, TRUE, dcompTarget_.ReleaseAndGetAddressOf()))) {
-        return false;
+        return fail();
     }
 
     if (FAILED(dcompDevice_->CreateVisual(dcompVisual_.ReleaseAndGetAddressOf()))) {
-        return false;
+        return fail();
     }
 
     if (FAILED(dcompVisual_->SetContent(swapChain_.Get()))) {
-        return false;
+        return fail();
     }
 
     if (FAILED(dcompTarget_->SetRoot(dcompVisual_.Get()))) {
-        return false;
+        return fail();
     }
 
     if (FAILED(dcompDevice_->Commit())) {
-        return false;
+        return fail();
     }
 
     ++deviceGeneration_;
@@ -441,6 +446,8 @@ void OverlayWindow::SetInteractiveZenMode(bool zenActive) noexcept {
     }
 
     if (zenActive) {
+        const HWND curFg = GetForegroundWindow();
+        prevForegroundHwnd_ = (curFg && curFg != hwnd_) ? curFg : nullptr;
         const DWORD zenEx = WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW;
         SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, static_cast<LONG_PTR>(zenEx));
         SetWindowPos(
@@ -473,6 +480,15 @@ void OverlayWindow::SetInteractiveZenMode(bool zenActive) noexcept {
             0,
             0,
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+        // Relinquish foreground activation so transparent click-through overlay never traps keyboard input!
+        if (GetForegroundWindow() == hwnd_) {
+            if (prevForegroundHwnd_ && IsWindow(prevForegroundHwnd_) && IsWindowVisible(prevForegroundHwnd_)) {
+                SetForegroundWindow(prevForegroundHwnd_);
+            } else if (HWND shell = GetShellWindow()) {
+                SetForegroundWindow(shell);
+            }
+        }
+        prevForegroundHwnd_ = nullptr;
     }
 }
 
@@ -527,12 +543,22 @@ bool OverlayWindow::BeginFrame() {
 }
 
 bool OverlayWindow::EndFrame() {
-    if (!d2dContext_ || !swapChain_) {
+    if (!d2dContext_) {
         return false;
     }
 
+    auto isDeviceLostHr = [](HRESULT hr) noexcept -> bool {
+        return hr == D2DERR_RECREATE_TARGET ||
+               hr == DXGI_ERROR_DEVICE_REMOVED ||
+               hr == DXGI_ERROR_DEVICE_RESET ||
+               hr == DXGI_ERROR_DEVICE_HUNG;
+    };
+
     HRESULT hr = d2dContext_->EndDraw();
-    if (hr == D2DERR_RECREATE_TARGET) {
+    if (isDeviceLostHr(hr)) {
+        return CreateDeviceResources();
+    }
+    if (!swapChain_) {
         return CreateDeviceResources();
     }
 
@@ -541,7 +567,7 @@ bool OverlayWindow::EndFrame() {
     DXGI_PRESENT_PARAMETERS presentParams{};
     hr = swapChain_->Present1(0, 0, &presentParams);
 
-    if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
+    if (isDeviceLostHr(hr)) {
         return CreateDeviceResources();
     }
     return SUCCEEDED(hr);

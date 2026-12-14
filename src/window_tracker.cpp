@@ -149,7 +149,32 @@ bool WindowTracker::Initialize(HWND overlayHwnd, HWND trayHwnd) noexcept {
         flags);
 
     dirty_ = true;
+    locationHookPaused_ = false;
     return true;
+}
+
+void WindowTracker::SetLocationHookPaused(bool paused) noexcept {
+    if (paused == locationHookPaused_) {
+        return;
+    }
+    locationHookPaused_ = paused;
+    if (paused) {
+        if (hooks_[4]) {
+            UnhookWinEvent(hooks_[4]);
+            hooks_[4] = nullptr;
+        }
+    } else if (!hooks_[4] && instance_ == this) {
+        constexpr DWORD flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
+        hooks_[4] = SetWinEventHook(
+            EVENT_OBJECT_LOCATIONCHANGE,
+            EVENT_OBJECT_LOCATIONCHANGE,
+            nullptr,
+            &WindowTracker::StaticWinEventProc,
+            0,
+            0,
+            flags);
+        dirty_ = true;
+    }
 }
 
 void WindowTracker::Shutdown() noexcept {
@@ -190,11 +215,10 @@ void WindowTracker::OnWinEvent(DWORD event, HWND hwnd, LONG idObject, LONG idChi
         if (idObject != OBJID_WINDOW || idChild != CHILDID_SELF) {
             return;
         }
-        if (event == EVENT_OBJECT_LOCATIONCHANGE) {
-            const LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
-            if ((style & WS_CHILD) != 0) {
-                return;
-            }
+        // Filter out child control show/hide/destroy/move events so they never trigger full EnumWindows rebuilds!
+        const LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        if ((style & WS_CHILD) != 0) {
+            return;
         }
     }
 
@@ -431,27 +455,117 @@ bool WindowTracker::IsShellPopupOccluder(HWND hwnd, RECT* outBounds, bool* outIs
 
 BOOL CALLBACK WindowTracker::StaticEnumWindowsProc(HWND hwnd, LPARAM lParam) noexcept {
     auto* self = reinterpret_cast<WindowTracker*>(lParam);
+    if (!hwnd || hwnd == self->overlayHwnd_ || hwnd == self->trayHwnd_) {
+        return TRUE;
+    }
+    if (!IsWindowVisible(hwnd) || IsIconic(hwnd)) {
+        return TRUE;
+    }
 
-    RECT shellBounds{};
-    bool isExternalFlyout = false;
-    if (self->pendingShellOccluderCount_ < kMaxShellOccluders &&
-        self->IsShellPopupOccluder(hwnd, &shellBounds, &isExternalFlyout)) {
-        self->pendingShellOccluders_[self->pendingShellOccluderCount_++] = shellBounds;
-        if (isExternalFlyout && self->pendingTopShellFlyoutHwnd_ == nullptr) {
-            self->pendingTopShellFlyoutHwnd_ = hwnd;
+    // Include Rime's own Settings Flyout as a shell occluder so weather never covers our UI.
+    if (self->settingsHwnd_ != nullptr && hwnd == self->settingsHwnd_) {
+        if (self->pendingShellOccluderCount_ < kMaxShellOccluders) {
+            RECT r{};
+            if (GetDwmFrameBounds(hwnd, &r) && (r.right - r.left) > 32 && (r.bottom - r.top) > 32) {
+                self->pendingShellOccluders_[self->pendingShellOccluderCount_++] = r;
+            }
         }
         return TRUE;
     }
 
+    // Perform shared Win32 + DWM checks ONCE per HWND (halves cross-process DWM RPCs!).
+    DWORD cloaked = 0;
+    if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked != 0) {
+        return TRUE;
+    }
+
+    const LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+    if ((style & WS_CHILD) != 0) {
+        return TRUE;
+    }
+
+    const LONG_PTR exStyle = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    if ((exStyle & (WS_EX_LAYERED | WS_EX_TRANSPARENT)) == (WS_EX_LAYERED | WS_EX_TRANSPARENT)) {
+        return TRUE;
+    }
+    BYTE alpha = 255;
+    bool hasAlpha = false;
+    if ((exStyle & WS_EX_LAYERED) != 0) {
+        DWORD lwaFlags = 0;
+        if (GetLayeredWindowAttributes(hwnd, nullptr, &alpha, &lwaFlags) && (lwaFlags & LWA_ALPHA) != 0) {
+            hasAlpha = true;
+            if (alpha < 8u) {
+                return TRUE;
+            }
+        }
+    }
+
+    wchar_t className[64]{};
+    const bool hasClass = (GetClassNameW(hwnd, className, static_cast<int>(std::size(className))) > 0);
+
+    // 1. Check if this window is a Windows Shell popup/flyout occluder
+    if (hasClass && self->pendingShellOccluderCount_ < kMaxShellOccluders && (!hasAlpha || alpha >= 16u)) {
+        bool isShellPopup = IsShellPopupClass(className);
+        if (!isShellPopup && EqualsLiteral(className, L"Windows.UI.Core.CoreWindow")) {
+            wchar_t exe[64]{};
+            QueryProcessExeBaseName(hwnd, exe, std::size(exe));
+            isShellPopup = (_wcsicmp(exe, L"ShellExperienceHost.exe") == 0 ||
+                            _wcsicmp(exe, L"ShellHost.exe") == 0 ||
+                            _wcsicmp(exe, L"StartMenuExperienceHost.exe") == 0 ||
+                            _wcsicmp(exe, L"SearchHost.exe") == 0 ||
+                            _wcsicmp(exe, L"SearchApp.exe") == 0 ||
+                            _wcsicmp(exe, L"Widgets.exe") == 0 ||
+                            _wcsicmp(exe, L"TextInputHost.exe") == 0);
+        }
+        if (isShellPopup) {
+            RECT r{};
+            if (GetDwmFrameBounds(hwnd, &r) && (r.right - r.left) >= 16 && (r.bottom - r.top) >= 16) {
+                const bool inScreen = !(self->cachedScreenBounds_.width > 0 && self->cachedScreenBounds_.height > 0 &&
+                                        (r.right <= self->cachedScreenBounds_.left || r.left >= self->cachedScreenBounds_.Right() ||
+                                         r.bottom <= self->cachedScreenBounds_.top || r.top >= self->cachedScreenBounds_.Bottom()));
+                if (inScreen && !self->IsNearlyFullMonitor(r)) {
+                    self->pendingShellOccluders_[self->pendingShellOccluderCount_++] = r;
+                    // Track the LOWEST-Z topmost external shell flyout so PlaceBelow places overlay beneath ALL open popups!
+                    if ((exStyle & WS_EX_TOPMOST) != 0 || self->pendingTopShellFlyoutHwnd_ == nullptr) {
+                        self->pendingTopShellFlyoutHwnd_ = hwnd;
+                    }
+                    return TRUE;
+                }
+            }
+        }
+    }
+
+    // 2. Otherwise check if this is a normal trackable application window
     if (self->currWindowCount_ >= kMaxTrackedWindows) {
+        return TRUE;
+    }
+    if ((exStyle & WS_EX_TOOLWINDOW) != 0 && (exStyle & WS_EX_APPWINDOW) == 0 && (style & WS_CAPTION) != WS_CAPTION) {
+        return TRUE;
+    }
+    if ((exStyle & WS_EX_NOACTIVATE) != 0 && (exStyle & WS_EX_APPWINDOW) == 0 && (style & WS_CAPTION) != WS_CAPTION) {
+        return TRUE;
+    }
+    if (hasClass && IsIgnoredWindowClass(className)) {
         return TRUE;
     }
 
     RECT bounds{};
-    bool isMaximized = false;
-    if (self->IsTrackableWindow(hwnd, &bounds, &isMaximized)) {
-        self->currWindows_[self->currWindowCount_++] = {hwnd, bounds, isMaximized};
+    if (!GetDwmFrameBounds(hwnd, &bounds)) {
+        return TRUE;
     }
+    if ((bounds.right - bounds.left) < 40 || (bounds.bottom - bounds.top) < 24) {
+        return TRUE;
+    }
+    if (self->cachedScreenBounds_.width > 0 && self->cachedScreenBounds_.height > 0) {
+        if (bounds.right <= self->cachedScreenBounds_.left ||
+            bounds.left >= self->cachedScreenBounds_.Right() ||
+            bounds.bottom <= self->cachedScreenBounds_.top ||
+            bounds.top >= self->cachedScreenBounds_.Bottom()) {
+            return TRUE;
+        }
+    }
+
+    self->currWindows_[self->currWindowCount_++] = {hwnd, bounds, IsZoomed(hwnd) != FALSE};
     return TRUE;
 }
 
@@ -464,8 +578,11 @@ BOOL CALLBACK WindowTracker::StaticEnumShellOccludersProc(HWND hwnd, LPARAM lPar
     bool isExternalFlyout = false;
     if (self->IsShellPopupOccluder(hwnd, &shellBounds, &isExternalFlyout)) {
         self->pendingShellOccluders_[self->pendingShellOccluderCount_++] = shellBounds;
-        if (isExternalFlyout && self->pendingTopShellFlyoutHwnd_ == nullptr) {
-            self->pendingTopShellFlyoutHwnd_ = hwnd;
+        if (isExternalFlyout) {
+            const LONG_PTR exStyle = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            if ((exStyle & WS_EX_TOPMOST) != 0 || self->pendingTopShellFlyoutHwnd_ == nullptr) {
+                self->pendingTopShellFlyoutHwnd_ = hwnd;
+            }
         }
     }
     return TRUE;
@@ -586,16 +703,22 @@ bool WindowTracker::EvaluateFullscreenNow() const noexcept {
         return false;
     }
 
-    // Avoid false positives when taskbar is set to auto-hide (rcWork == rcMonitor) and a standard
-    // captioned desktop window is merely maximized rather than running borderless fullscreen.
-    const LONG_PTR style = GetWindowLongPtrW(fg, GWL_STYLE);
-    const bool hasStandardCaption = ((style & WS_CAPTION) == WS_CAPTION);
-    if (hasStandardCaption && IsZoomed(fg)) {
-        return false;
-    }
-
+    // Trust Windows Shell's explicit fullscreen / presentation state first (catches fullscreen UWP
+    // apps like Netflix/Media Player and borderless fullscreen games that retain WS_CAPTION + WS_MAXIMIZE).
     if (hasQuns && (quns == QUNS_BUSY || quns == QUNS_PRESENTATION_MODE)) {
         return true;
+    }
+
+    // Avoid false positives when taskbar is set to auto-hide (rcWork == rcMonitor) and a desktop
+    // window is merely maximized rather than running true borderless fullscreen.
+    const LONG_PTR style = GetWindowLongPtrW(fg, GWL_STYLE);
+    const bool hasStandardCaption = ((style & WS_CAPTION) == WS_CAPTION);
+    const bool autoHideTaskbar = (mi.rcWork.left == mi.rcMonitor.left &&
+                                  mi.rcWork.top == mi.rcMonitor.top &&
+                                  mi.rcWork.right == mi.rcMonitor.right &&
+                                  mi.rcWork.bottom == mi.rcMonitor.bottom);
+    if (IsZoomed(fg) && (hasStandardCaption || autoHideTaskbar)) {
+        return false;
     }
     return !hasStandardCaption;
 }

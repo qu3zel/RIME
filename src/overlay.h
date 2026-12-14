@@ -59,6 +59,11 @@ public:
     // Detected hardware display refresh rate (e.g. 60, 120, 144, 165, 240, 360 Hz).
     uint32_t GetNativeRefreshHz() const noexcept { return nativeRefreshHz_; }
     int64_t GetNativeRefreshPeriodQpc() const noexcept { return nativeRefreshPeriodQpc_; }
+    uint32_t GetTargetFrameMs() const noexcept {
+        if (pacingMode_ == FramePacingMode::Fps30) return 34u;
+        if (pacingMode_ == FramePacingMode::Fps60) return 17u;
+        return std::max<uint32_t>(4u, (1000u + nativeRefreshHz_ - 1u) / std::max<uint32_t>(30u, nativeRefreshHz_));
+    }
 
     HWND GetHwnd() const noexcept { return hwnd_; }
     ID2D1Factory1* GetD2DFactory() const noexcept { return d2dFactory_.Get(); }
@@ -113,6 +118,7 @@ private:
 
     // Zen Fullscreen interactive state (zero overhead when false)
     bool zenInteractive_ = false;
+    HWND prevForegroundHwnd_ = nullptr;
     bool zenEscapeQueued_ = false;
     bool zenSpaceQueued_ = false;
     bool zenClickQueued_ = false;

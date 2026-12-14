@@ -172,7 +172,7 @@ public:
         SyncMonitorClipAndWorkArea();
         UpdateForegroundAppRule();
 
-        audioReactor_.SetEnabled(settings_.audioReactive);
+        audioReactor_.SetEnabled(settings_.audioReactive && activeAppRule_ != AppRuleAction::Pause);
         SyncAmbientSoundState();
         SyncMediaTrackerState();
         liveWeather_.SetEnabled(settings_.liveWeather, settings_.weatherCity);
@@ -240,36 +240,12 @@ public:
             }
             forceFullscreenReeval_ = false;
 
-            // Evaluate foreground window changes + shell popups/flyouts (System Tray overflow, Quick Settings,
-            // Calendar, Start, Search, Context Menus, Rime Settings Flyout) in lockstep with zero Z-order race!
             const bool fgChanged = tracker_.ConsumeForegroundChangeFlag();
-            const bool flyoutPollDue = (qpcFreq_ > 0 && (now.QuadPart - lastFlyoutPollQpc_) >= (qpcFreq_ / 12));
-            if (fgChanged || flyoutPollDue) {
-                lastFlyoutPollQpc_ = now.QuadPart;
-                if (tracker_.RefreshShellOccluders(overlay_.GetBounds())) {
-                    engine_.SyncShellAndTaskbarOccluders(
-                        tracker_.GetShellOccluders(),
-                        tracker_.GetShellOccluderCount(),
-                        tracker_.GetTaskbarRects(),
-                        tracker_.GetTaskbarRectCount());
-                }
-                const HWND flyout = tracker_.QueryShellFlyout();
-                if (flyout != shellFlyoutHwnd_) {
-                    shellFlyoutHwnd_ = flyout;
-                    if (flyout) {
-                        overlay_.PlaceBelow(flyout);
-                    } else {
-                        overlay_.EnsureTopmost();
-                    }
-                } else if (flyout) {
-                    overlay_.PlaceBelow(flyout);
-                }
-            }
 
             // Evaluate Per-App Rules strictly on foreground window changes (zero idle CPU!).
             if (fgChanged) {
                 UpdateForegroundAppRule();
-                if (!shellFlyoutHwnd_) {
+                if (!shellFlyoutHwnd_ && !overlayClearedForPause_) {
                     overlay_.EnsureTopmost();
                 }
                 if (trayUi_.IsFlyoutVisible()) {
@@ -280,6 +256,7 @@ public:
             // Auto-Cycle Atmosphere every 10 minutes (smoothly crossfades presets when enabled & not paused)
             if (settings_.autoCyclePresets && !settings_.liveWeather &&
                 !settings_.manualPaused && !fullscreenAutoPaused_ && !batteryEcoPaused_ &&
+                activeAppRule_ != AppRuleAction::Pause &&
                 qpcFreq_ > 0 && (now.QuadPart - lastAutoCycleQpc_) >= (qpcFreq_ * 600)) {
                 lastAutoCycleQpc_ = now.QuadPart;
                 OnNextPresetRequested();
@@ -324,15 +301,16 @@ public:
                 }
             }
 
-            // Dedicated Pomodoro Focus & Break state machine (0 CPU when idle; chime + burst on completion!)
+            // Dedicated Pomodoro Focus & Break state machine (sub-second accurate; chime + burst on completion!)
             if (pomodoro_.active && !pomodoro_.paused && qpcFreq_ > 0) {
                 const double elapsedSec = static_cast<double>(now.QuadPart - pomodoroPhaseStartQpc_) / static_cast<double>(qpcFreq_);
-                const int rem = std::max(0, pomodoroBaseRemSec_ - static_cast<int>(elapsedSec));
+                const double remExact = std::max(0.0, pomodoroBaseRemSec_ - elapsedSec);
+                const int rem = static_cast<int>(std::ceil(remExact - 0.001));
                 if (rem != pomodoro_.remainingSec) {
                     pomodoro_.remainingSec = rem;
                     trayUi_.RequestFlyoutRedraw();
                 }
-                if (rem <= 0) {
+                if (remExact <= 0.0) {
                     AdvancePomodoroPhase(true);
                 }
             }
@@ -369,6 +347,8 @@ public:
                     settings_.stormLightning = snap.stormLightning;
                     settings_.ClampRanges();
                     ApplyEffectiveEngineSettings();
+                    SyncAmbientSoundState();
+                    trayUi_.UpdateTrayTooltip();
                     trayUi_.RequestFlyoutRedraw();
                 }
             }
@@ -399,6 +379,7 @@ public:
             if (effectivelyPaused) {
                 if (!overlayClearedForPause_) {
                     overlay_.ClearAndHaltForPause();
+                    tracker_.SetLocationHookPaused(true);
                     if (audioReactor_.IsEnabled()) {
                         audioReactor_.SetEnabled(false);
                         engine_.SetAudioFrame(AudioFrameData{});
@@ -410,6 +391,8 @@ public:
                         mediaTracker_.SetEnabled(false);
                         engine_.SetMediaNowPlaying(MediaNowPlaying{});
                     }
+                    SfxEvent droppedSfx = SfxEvent::None;
+                    while (engine_.ConsumeSfxEvent(&droppedSfx)) {}
                     lastAudioEnergy_ = 0.0f;
                     lastAudioBeat_ = 0.0f;
                     lastAudioSignal_ = false;
@@ -421,9 +404,9 @@ public:
                     QueryPerformanceCounter(&postUiNow);
                     HANDLE timerHandle = overlay_.ArmWaitTimerForNextFrame(postUiNow.QuadPart, true, true);
                     if (timerHandle) {
-                        MsgWaitForMultipleObjectsEx(1, &timerHandle, 16, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+                        MsgWaitForMultipleObjectsEx(1, &timerHandle, 30, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
                     } else {
-                        MsgWaitForMultipleObjectsEx(0, nullptr, 8, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+                        MsgWaitForMultipleObjectsEx(0, nullptr, 16, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
                     }
                 } else {
                     MsgWaitForMultipleObjectsEx(0, nullptr, (fullscreenAutoPaused_ || appRulePaused) ? 400 : 500, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
@@ -437,15 +420,31 @@ public:
 
             const bool justResumed = overlayClearedForPause_;
             overlayClearedForPause_ = false;
-            if (justResumed && settings_.audioReactive && !audioReactor_.IsEnabled()) {
-                audioReactor_.SetEnabled(true);
-            }
-            if (justResumed && settings_.ambientSound && !ambientSound_.IsEnabled()) {
-                SyncAmbientSoundState();
-            }
             if (justResumed) {
+                tracker_.SetLocationHookPaused(false);
+                if (settings_.audioReactive && !audioReactor_.IsEnabled()) {
+                    audioReactor_.SetEnabled(true);
+                }
+                SyncAmbientSoundState();
                 SyncMediaTrackerState();
             }
+
+            auto syncShellZOrder = [&]() noexcept {
+                const HWND flyout = tracker_.QueryShellFlyout();
+                if (flyout != shellFlyoutHwnd_) {
+                    shellFlyoutHwnd_ = flyout;
+                    if (flyout) {
+                        overlay_.PlaceBelow(flyout);
+                    } else {
+                        overlay_.EnsureTopmost();
+                        if (trayUi_.IsFlyoutVisible()) {
+                            SetWindowPos(trayUi_.GetFlyoutHwnd(), HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                        }
+                    }
+                } else if (flyout && fgChanged) {
+                    overlay_.PlaceBelow(flyout);
+                }
+            };
 
             if (justResumed || overlay_.IsFrameDue(now.QuadPart)) {
                 float dt = static_cast<float>(now.QuadPart - lastFrameQpc_) / static_cast<float>(qpcFreq_);
@@ -454,7 +453,9 @@ public:
 
                 const bool displayChanged = overlay_.HandlePendingDisplayChanges();
 
-                if (tracker_.Update(now.QuadPart, qpcFreq_, overlay_.GetBounds(), displayChanged || justResumed)) {
+                const bool trackerUpdated = tracker_.Update(now.QuadPart, qpcFreq_, overlay_.GetBounds(), displayChanged || justResumed || fgChanged);
+                if (trackerUpdated) {
+                    lastFlyoutPollQpc_ = now.QuadPart;
                     engine_.SyncSurfaces(
                         tracker_.GetSurfaces(),
                         tracker_.GetSurfaceCount(),
@@ -467,11 +468,26 @@ public:
                         tracker_.GetTaskbarRects(),
                         tracker_.GetTaskbarRectCount());
                     tracker_.ClearDiffs();
+                    syncShellZOrder();
                     if (displayChanged) {
                         SyncMonitorClipAndWorkArea();
                     }
-                } else if (displayChanged) {
-                    SyncMonitorClipAndWorkArea();
+                } else {
+                    if (displayChanged) {
+                        SyncMonitorClipAndWorkArea();
+                    }
+                    // Lightweight 10 Hz shell popup refresh only when full Update() did not already run this frame.
+                    if (qpcFreq_ > 0 && (now.QuadPart - lastFlyoutPollQpc_) >= (qpcFreq_ / 10)) {
+                        lastFlyoutPollQpc_ = now.QuadPart;
+                        if (tracker_.RefreshShellOccluders(overlay_.GetBounds())) {
+                            engine_.SyncShellAndTaskbarOccluders(
+                                tracker_.GetShellOccluders(),
+                                tracker_.GetShellOccluderCount(),
+                                tracker_.GetTaskbarRects(),
+                                tracker_.GetTaskbarRectCount());
+                        }
+                        syncShellZOrder();
+                    }
                 }
 
                 if (settings_.audioReactive) {
@@ -513,6 +529,20 @@ public:
                 if (engine_.ConsumeLightningStrike() && ambientSound_.IsEnabled()) {
                     ambientSound_.TriggerThunder();
                 }
+                SfxEvent sfxEv = SfxEvent::None;
+                while (engine_.ConsumeSfxEvent(&sfxEv)) {
+                    if (settings_.interactiveSfx && !effectivelyPaused) {
+                        const float sfxVol = std::clamp(0.28f + settings_.ambientSoundVolume * 0.34f, 0.24f, 0.62f);
+                        PlayInteractiveSfx(sfxEv, sfxVol);
+                    }
+                }
+                const bool curAmbientDucked = ambientSound_.IsExternalAudioDucking();
+                if (curAmbientDucked != lastAmbientDucked_) {
+                    lastAmbientDucked_ = curAmbientDucked;
+                    if (trayUi_.IsFlyoutVisible()) {
+                        trayUi_.RequestFlyoutRedraw();
+                    }
+                }
 
                 if (overlay_.BeginFrame()) {
                     engine_.Render(
@@ -531,10 +561,11 @@ public:
             LARGE_INTEGER postRenderNow{};
             QueryPerformanceCounter(&postRenderNow);
             HANDLE timerHandle = overlay_.ArmWaitTimerForNextFrame(postRenderNow.QuadPart, trayUi_.IsFlyoutAnimating());
+            const DWORD waitTimeoutMs = std::max<DWORD>(40u, overlay_.GetTargetFrameMs() + 10u);
             if (timerHandle) {
-                MsgWaitForMultipleObjectsEx(1, &timerHandle, 25, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+                MsgWaitForMultipleObjectsEx(1, &timerHandle, waitTimeoutMs, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
             } else {
-                MsgWaitForMultipleObjectsEx(0, nullptr, 16, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+                MsgWaitForMultipleObjectsEx(0, nullptr, std::max<DWORD>(16u, overlay_.GetTargetFrameMs()), QS_ALLINPUT, MWMO_INPUTAVAILABLE);
             }
         }
 
@@ -572,6 +603,9 @@ public:
         if (outBeat) *outBeat = active ? lastAudioBeat_ : 0.0f;
         if (outSignal) *outSignal = active && lastAudioSignal_;
     }
+    bool IsAmbientAudioDucked() const noexcept override {
+        return ambientSound_.IsExternalAudioDucking();
+    }
     const wchar_t* GetLastExternalAppExe() const noexcept override { return lastExternalAppExe_; }
     AppRuleAction GetActiveAppRuleAction() const noexcept override { return activeAppRule_; }
 
@@ -585,17 +619,23 @@ public:
                 ResetPomodoroToPreset(settings_.pomodoroPreset);
                 pomodoro_.active = true;
             }
-            pomodoroBaseRemSec_ = pomodoro_.remainingSec;
+            pomodoroBaseRemSec_ = static_cast<double>(pomodoro_.remainingSec);
             pomodoroPhaseStartQpc_ = now.QuadPart;
         } else if (!pomodoro_.paused) {
+            if (qpcFreq_ > 0) {
+                const double elapsed = static_cast<double>(now.QuadPart - pomodoroPhaseStartQpc_) / static_cast<double>(qpcFreq_);
+                pomodoroBaseRemSec_ = std::max(0.0, pomodoroBaseRemSec_ - elapsed);
+                pomodoro_.remainingSec = static_cast<int>(std::ceil(pomodoroBaseRemSec_ - 0.001));
+            }
             pomodoro_.paused = true;
-            pomodoroBaseRemSec_ = pomodoro_.remainingSec;
         } else {
             pomodoro_.paused = false;
-            pomodoroBaseRemSec_ = pomodoro_.remainingSec;
             pomodoroPhaseStartQpc_ = now.QuadPart;
         }
         SyncAmbientSoundState();
+        if (settings_.interactiveSfx) {
+            PlayInteractiveSfx(SfxEvent::PomodoroTick, 0.36f);
+        }
         trayUi_.RequestFlyoutRedraw();
     }
 
@@ -604,11 +644,17 @@ public:
         ResetPomodoroToPreset(settings_.pomodoroPreset);
         pomodoro_.zenFullscreen = wasZen;
         SyncAmbientSoundState();
+        if (settings_.interactiveSfx) {
+            PlayInteractiveSfx(SfxEvent::PomodoroTick, 0.32f);
+        }
         trayUi_.RequestFlyoutRedraw();
     }
 
     void SkipPomodoroPhase() noexcept override {
         AdvancePomodoroPhase(false);
+        if (settings_.interactiveSfx) {
+            PlayInteractiveSfx(SfxEvent::PomodoroTick, 0.36f);
+        }
     }
 
     void SetZenFullscreen(bool enter) noexcept override {
@@ -625,6 +671,7 @@ public:
         } else {
             overlay_.SetInteractiveZenMode(false);
             engine_.ReleaseWallpaperResource();
+            overlay_.TrimDxgiMemory();
         }
         SyncAmbientSoundState();
         SyncMediaTrackerState();
@@ -684,6 +731,11 @@ public:
         const ThemePalette prevTheme = settings_.themePalette;
         const PomodoroPreset prevPomoPreset = settings_.pomodoroPreset;
         const bool prevSched = settings_.scheduleEnabled;
+        const PresetId prevSchedDay = settings_.scheduleDayPreset;
+        const PresetId prevSchedNight = settings_.scheduleNightPreset;
+        const int32_t prevSchedDayH = settings_.scheduleDayHour;
+        const int32_t prevSchedNightH = settings_.scheduleNightHour;
+        const bool prevInteractiveSfx = settings_.interactiveSfx;
 
         settings_ = updated;
         settings_.ClampRanges();
@@ -707,8 +759,10 @@ public:
         }
         if (settings_.audioReactive != prevAudioReactive) {
             const bool allowAudioNow =
-                settings_.audioReactive && !overlayClearedForPause_ && !settings_.manualPaused &&
-                !fullscreenAutoPaused_ && !batteryEcoPaused_ && (activeAppRule_ != AppRuleAction::Pause);
+                settings_.audioReactive &&
+                (pomodoro_.zenFullscreen ||
+                 (!overlayClearedForPause_ && !settings_.manualPaused &&
+                  !fullscreenAutoPaused_ && !batteryEcoPaused_ && (activeAppRule_ != AppRuleAction::Pause)));
             audioReactor_.SetEnabled(allowAudioNow);
             if (!allowAudioNow) {
                 engine_.SetAudioFrame(AudioFrameData{});
@@ -737,12 +791,20 @@ public:
         UpdateForegroundAppRule();
         ApplyEffectiveEngineSettings();
         SyncAmbientSoundState();
+        if (settings_.interactiveSfx && !prevInteractiveSfx) {
+            PlayInteractiveSfx(SfxEvent::FrostChime, 0.36f);
+        }
         SyncMediaTrackerState();
         trayUi_.UpdateTrayTooltip();
 
         LARGE_INTEGER now{};
         QueryPerformanceCounter(&now);
-        if (settings_.scheduleEnabled && !prevSched) {
+        const bool schedParamsChanged = (settings_.scheduleDayPreset != prevSchedDay ||
+                                         settings_.scheduleNightPreset != prevSchedNight ||
+                                         settings_.scheduleDayHour != prevSchedDayH ||
+                                         settings_.scheduleNightHour != prevSchedNightH);
+        if (settings_.scheduleEnabled && (!prevSched || schedParamsChanged)) {
+            lastScheduleBucket_ = -1;
             UpdateDayNightSchedule(now.QuadPart, true);
         }
         if (settings_.autoCyclePresets && (!prevAutoCycle || settings_.preset != prevPreset)) {
@@ -756,7 +818,8 @@ public:
     }
 
     void OnMeltSnowRequested() noexcept override {
-        if (settings_.manualPaused || fullscreenAutoPaused_ || batteryEcoPaused_ || activeAppRule_ == AppRuleAction::Pause) {
+        if (!pomodoro_.zenFullscreen &&
+            (settings_.manualPaused || fullscreenAutoPaused_ || batteryEcoPaused_ || activeAppRule_ == AppRuleAction::Pause)) {
             engine_.ClearSnowImmediate();
             overlay_.ClearAndHaltForPause();
         } else {
@@ -869,18 +932,32 @@ private:
         }
     }
 
+    void PlayInteractiveSfx(SfxEvent ev, float volume) noexcept {
+        const bool ducking = ambientSound_.IsExternalAudioDucking();
+        if (ducking && settings_.ambientDuckMode == AmbientDuckMode::Mute) {
+            return;
+        }
+        const float scaled = (ducking && settings_.ambientDuckMode == AmbientDuckMode::Lower)
+                                 ? (volume * 0.45f)
+                                 : volume;
+        ambientSound_.PlaySfx(ev, scaled);
+    }
+
     void UpdateForegroundAppRule() noexcept {
         wchar_t fgExe[64]{};
         tracker_.QueryForegroundExeName(fgExe, std::size(fgExe));
         if (fgExe[0] != L'\0') {
             wcsncpy_s(lastExternalAppExe_, fgExe, _TRUNCATE);
         }
+        // When Rime's own Settings Flyout is foreground, fgExe is empty -> evaluate rules against
+        // the active external app behind the flyout so opening settings never unpauses Rime!
+        const wchar_t* evalExe = (fgExe[0] != L'\0') ? fgExe : lastExternalAppExe_;
 
         AppRuleAction newAction = AppRuleAction::None;
-        if (settings_.perAppRules && fgExe[0] != L'\0') {
-            if (MatchCsvExeName(settings_.appPauseExes, fgExe)) {
+        if (settings_.perAppRules && evalExe[0] != L'\0') {
+            if (MatchCsvExeName(settings_.appPauseExes, evalExe)) {
                 newAction = AppRuleAction::Pause;
-            } else if (MatchCsvExeName(settings_.appGentleExes, fgExe)) {
+            } else if (MatchCsvExeName(settings_.appGentleExes, evalExe)) {
                 newAction = AppRuleAction::Gentle;
             }
         }
@@ -900,18 +977,29 @@ private:
             (pomodoro_.zenFullscreen ||
              (!overlayClearedForPause_ && !settings_.manualPaused &&
               !fullscreenAutoPaused_ && !batteryEcoPaused_ && (activeAppRule_ != AppRuleAction::Pause)));
+        // When Pomodoro Focus auto-cues ambient sound and user left desktop ambient in Auto mode,
+        // cue cozy Fireplace hearth crackle unless active weather already uses Rain or Embers!
+        AmbientSoundMode effAmbMode = settings_.ambientSoundMode;
+        if (zenForceAmbient && !settings_.ambientSound && effAmbMode == AmbientSoundMode::Auto &&
+            settings_.kind != WeatherKind::Rain && settings_.kind != WeatherKind::Embers) {
+            effAmbMode = AmbientSoundMode::Fireplace;
+        }
+        const bool isBlizzard = (settings_.preset == PresetId::Blizzard) ||
+                                (settings_.kind == WeatherKind::Snow && settings_.gustiness >= 0.65f);
         ambientSound_.SetParams(
-            settings_.ambientSoundMode,
+            effAmbMode,
             settings_.kind,
             settings_.ambientSoundVolume,
             settings_.windDirection,
             settings_.gustiness,
-            settings_.particleCount);
+            settings_.particleCount,
+            isBlizzard);
         ambientSound_.SetMixerLevels(
             settings_.ambientMixRain,
             settings_.ambientMixFire,
             settings_.ambientMixWind,
             settings_.ambientMixCrickets);
+        ambientSound_.SetDuckMode(settings_.ambientDuckMode);
         ambientSound_.SetEnabled(allowSound);
     }
 
@@ -1061,6 +1149,7 @@ private:
     float lastAudioEnergy_ = 0.0f;
     float lastAudioBeat_ = 0.0f;
     bool lastAudioSignal_ = false;
+    bool lastAmbientDucked_ = false;
     HWND shellFlyoutHwnd_ = nullptr;
     uint32_t windowsAccentRgb_ = 0x7DD3FCu;
     AppRuleAction activeAppRule_ = AppRuleAction::None;
@@ -1087,7 +1176,7 @@ private:
     mutable wchar_t cachedUpdateTag_[32]{};
     PomodoroState pomodoro_{};
     int64_t pomodoroPhaseStartQpc_ = 0;
-    int pomodoroBaseRemSec_ = 1500;
+    double pomodoroBaseRemSec_ = 1500.0;
     int64_t lastSchedulePollQpc_ = 0;
     int lastScheduleBucket_ = -1;
     TrayUI trayUi_;
@@ -1103,10 +1192,9 @@ int WINAPI wWinMain(
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     const HRESULT coHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
-    HANDLE rawMutex = CreateMutexW(nullptr, FALSE, rime::kMutexNameGlobal);
-    if (!rawMutex && GetLastError() == ERROR_ACCESS_DENIED) {
-        rawMutex = CreateMutexW(nullptr, FALSE, rime::kMutexNameLocal);
-    }
+    // Per-session single-instance mutex: allows multi-user Windows sessions cleanly and prevents
+    // elevated + unelevated duplicates in the same desktop session.
+    HANDLE rawMutex = CreateMutexW(nullptr, FALSE, rime::kMutexNameLocal);
     rime::UniqueHandle instanceMutex(rawMutex);
     if (!instanceMutex || GetLastError() == ERROR_ALREADY_EXISTS) {
         if (SUCCEEDED(coHr)) {

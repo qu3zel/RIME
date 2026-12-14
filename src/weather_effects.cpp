@@ -118,12 +118,22 @@ void WeatherEngine::UpdateStarfall(float dt, const VirtualScreenBounds& screenBo
         return;
     }
 
-    const float domL = hasMonitorClip_ ? static_cast<float>(monitorClipRect_.left) : static_cast<float>(screenBounds.left);
-    const float domT = hasMonitorClip_ ? static_cast<float>(monitorClipRect_.top) : static_cast<float>(screenBounds.top);
-    const float domW = hasMonitorClip_ ? static_cast<float>(monitorClipRect_.right - monitorClipRect_.left)
-                                       : static_cast<float>(screenBounds.width);
-    const float domH = hasMonitorClip_ ? static_cast<float>(monitorClipRect_.bottom - monitorClipRect_.top)
-                                       : static_cast<float>(screenBounds.height);
+    float domL = hasMonitorClip_ ? static_cast<float>(monitorClipRect_.left) : static_cast<float>(screenBounds.left);
+    float domT = hasMonitorClip_ ? static_cast<float>(monitorClipRect_.top) : static_cast<float>(screenBounds.top);
+    float domW = hasMonitorClip_ ? static_cast<float>(monitorClipRect_.right - monitorClipRect_.left)
+                                 : static_cast<float>(screenBounds.width);
+    float domH = hasMonitorClip_ ? static_cast<float>(monitorClipRect_.bottom - monitorClipRect_.top)
+                                 : static_cast<float>(screenBounds.height);
+    if (!pomodoroState_.zenFullscreen && settings_.targetMode == TargetMode::SingleWindow && settings_.targetWindow != nullptr) {
+        if (const SurfaceSnowState* tgt = FindSurfaceSlotConst(settings_.targetWindow)) {
+            domL = static_cast<float>(tgt->bounds.left);
+            domT = static_cast<float>(tgt->bounds.top);
+            domW = static_cast<float>(std::max<LONG>(1, tgt->bounds.right - tgt->bounds.left));
+            domH = static_cast<float>(std::max<LONG>(1, tgt->bounds.bottom - tgt->bounds.top));
+        } else {
+            return;
+        }
+    }
 
     auto spawnMeteor = [&]() {
         for (auto& m : meteors_) {
@@ -220,12 +230,22 @@ void WeatherEngine::RenderAurora(
 
     const float originX = static_cast<float>(screenBounds.left);
     const float originY = static_cast<float>(screenBounds.top);
-    const float areaL = hasMonitorClip_ ? (static_cast<float>(monitorClipRect_.left) - originX) : 0.0f;
-    const float areaT = hasMonitorClip_ ? (static_cast<float>(monitorClipRect_.top) - originY) : 0.0f;
-    const float areaW = hasMonitorClip_ ? static_cast<float>(monitorClipRect_.right - monitorClipRect_.left)
-                                        : static_cast<float>(screenBounds.width);
-    const float areaH = hasMonitorClip_ ? static_cast<float>(monitorClipRect_.bottom - monitorClipRect_.top)
-                                        : static_cast<float>(screenBounds.height);
+    float areaL = hasMonitorClip_ ? (static_cast<float>(monitorClipRect_.left) - originX) : 0.0f;
+    float areaT = hasMonitorClip_ ? (static_cast<float>(monitorClipRect_.top) - originY) : 0.0f;
+    float areaW = hasMonitorClip_ ? static_cast<float>(monitorClipRect_.right - monitorClipRect_.left)
+                                  : static_cast<float>(screenBounds.width);
+    float areaH = hasMonitorClip_ ? static_cast<float>(monitorClipRect_.bottom - monitorClipRect_.top)
+                                  : static_cast<float>(screenBounds.height);
+    if (!pomodoroState_.zenFullscreen && settings_.targetMode == TargetMode::SingleWindow && settings_.targetWindow != nullptr) {
+        if (const SurfaceSnowState* tgt = FindSurfaceSlotConst(settings_.targetWindow)) {
+            areaL = static_cast<float>(tgt->bounds.left) - originX;
+            areaT = static_cast<float>(tgt->bounds.top) - originY;
+            areaW = static_cast<float>(std::max<LONG>(1, tgt->bounds.right - tgt->bounds.left));
+            areaH = static_cast<float>(std::max<LONG>(1, tgt->bounds.bottom - tgt->bounds.top));
+        } else {
+            return;
+        }
+    }
 
     const float audioLift = settings_.audioReactive
                                 ? std::clamp((audioFrame_.subBass * 0.45f + audioPulseBloom_ * 0.35f) * settings_.audioSensitivity, 0.0f, 0.65f)
@@ -482,7 +502,7 @@ void WeatherEngine::DetachWindowIcicles(SurfaceSnowState& state, float inheritVx
         }
         if (detachAll || NextFloat01() < 0.65f) {
             const float wx = static_cast<float>(state.bounds.left) + ic.xRel;
-            const float wy = static_cast<float>(ic.onBottom ? state.bounds.bottom : state.bounds.top);
+            const float wy = static_cast<float>(state.bounds.top);
             SpawnIcicleShard(wx, wy + ic.length * 0.4f, inheritVx * 0.35f + NextRange(-35.0f, 35.0f), std::max(20.0f, inheritVy * 0.25f + 35.0f), ic.length, ic.baseWidth);
             ic.active = false;
             ic.length = 0.0f;
@@ -491,6 +511,7 @@ void WeatherEngine::DetachWindowIcicles(SurfaceSnowState& state, float inheritVx
 }
 
 void WeatherEngine::UpdateIcicles(float dt, float cursorSpeed) noexcept {
+    icicleSnapCooldown_ = std::max(0.0f, icicleSnapCooldown_ - dt);
     const bool allowGrow = settings_.icicles && (settings_.kind == WeatherKind::Snow) && !meltAllActive_;
     const float curX = static_cast<float>(lastCursorPt_.x);
     const float curY = static_cast<float>(lastCursorPt_.y);
@@ -521,7 +542,6 @@ void WeatherEngine::UpdateIcicles(float dt, float cursorSpeed) noexcept {
                         ic.length = 1.2f;
                         ic.maxLen = NextRange(9.0f, 22.0f) * std::clamp(settings_.maxPileScale, 0.65f, 1.45f);
                         ic.baseWidth = NextRange(2.8f, 4.8f);
-                        ic.onBottom = false;
                     }
                     break;
                 }
@@ -533,12 +553,13 @@ void WeatherEngine::UpdateIcicles(float dt, float cursorSpeed) noexcept {
                 continue;
             }
             const float wx = static_cast<float>(slot.bounds.left) + ic.xRel;
-            const float wy = static_cast<float>(ic.onBottom ? slot.bounds.bottom : slot.bounds.top);
+            const float wy = static_cast<float>(slot.bounds.top);
 
-            // Cursor collision breaks icicles into falling crystal shards!
+            // Cursor collision breaks ONLY unoccluded visible icicles into falling crystal shards!
             if (cursorInitialized_ && settings_.cursorWind && cursorSpeed > 45.0f &&
                 wx >= curMinX && wx <= curMaxX &&
-                (wy + ic.length) >= curMinY && wy <= curMaxY) {
+                (wy + ic.length) >= curMinY && wy <= curMaxY &&
+                !IsPointOccludedByForeground(static_cast<int>(sIdx), wx, wy + ic.length * 0.5f)) {
                 SpawnIcicleShard(
                     wx,
                     wy + ic.length * 0.5f,
@@ -546,6 +567,10 @@ void WeatherEngine::UpdateIcicles(float dt, float cursorSpeed) noexcept {
                     std::max(25.0f, cursorVy_ * 0.20f + 45.0f),
                     ic.length,
                     ic.baseWidth);
+                if (icicleSnapCooldown_ <= 0.0f) {
+                    PushSfx(SfxEvent::IcicleSnap);
+                    icicleSnapCooldown_ = 0.11f;
+                }
                 ic.active = false;
                 ic.length = 0.0f;
                 continue;
@@ -606,7 +631,7 @@ void WeatherEngine::RenderIciclesAndShards(ID2D1DeviceContext* ctx, const Virtua
         for (const auto& ic : slot.icicles) {
             if (!ic.active || ic.length < 1.2f) continue;
             const float wx = static_cast<float>(slot.bounds.left) + ic.xRel;
-            const float wy = static_cast<float>(ic.onBottom ? slot.bounds.bottom : slot.bounds.top);
+            const float wy = static_cast<float>(slot.bounds.top);
             if (IsPointOccludedByForeground(sIdx, wx, wy + ic.length * 0.5f)) {
                 continue;
             }
@@ -728,8 +753,19 @@ void WeatherEngine::UpdateSettledLeaves(float dt, float cursorSpeed, float ambie
             continue;
         }
 
-        const SurfaceSnowState* slot = FindSurfaceSlotConst(sl.hwnd);
-        if (!slot) {
+        int orderIdx = -1;
+        const SurfaceSnowState* slot = nullptr;
+        for (uint32_t i = 0; i < activeSlotCount_; ++i) {
+            const SurfaceSnowState& cand = surfaceSlots_[activeSlotIndices_[i]];
+            if (cand.hwnd == sl.hwnd) {
+                slot = &cand;
+                orderIdx = static_cast<int>(i);
+                break;
+            }
+        }
+        if (!slot ||
+            (settings_.targetMode == TargetMode::SingleWindow && slot->hwnd != settings_.targetWindow) ||
+            (settings_.targetMode == TargetMode::DesktopOnly && !slot->isDesktopFloor)) {
             sl.active = false;
             continue;
         }
@@ -737,15 +773,19 @@ void WeatherEngine::UpdateSettledLeaves(float dt, float cursorSpeed, float ambie
         const float wx = static_cast<float>(slot->bounds.left) + sl.xRel;
         const float wy = static_cast<float>(slot->bounds.top) - sl.yLift;
 
-        // Cursor sweep or strong wind gust lifts settled leaves back into the air!
+        // Cursor sweep (strictly on unoccluded leaves!) or strong wind gust lifts settled leaves back into the air!
         const bool cursorHit = cursorInitialized_ && settings_.cursorWind && cursorSpeed > 65.0f &&
-                               std::abs(wx - curX) < 38.0f && std::abs(wy - curY) < 30.0f;
+                               std::abs(wx - curX) < 38.0f && std::abs(wy - curY) < 30.0f &&
+                               !IsPointOccludedByForeground(orderIdx, wx, wy);
         const bool gustLift = (gustBlowChance > 0.0f && NextFloat01() < gustBlowChance);
         if (cursorHit || gustLift) {
             // Re-inject into a nearby active particle slot so the leaf visibly takes flight!
             for (uint32_t i = 0; i < desiredParticleCount_; ++i) {
                 if (!particles_[i].spawned || particles_[i].y > static_cast<float>(lastBounds_.Bottom()) - 60.0f) {
                     WeatherParticle& p = particles_[i];
+                    if (p.kindTag != static_cast<uint8_t>(settings_.kind)) {
+                        ConfigureParticleProfile(p, settings_.kind);
+                    }
                     p.spawned = true;
                     p.x = wx;
                     p.y = wy - 2.0f;
@@ -823,9 +863,51 @@ void WeatherEngine::UpdateClickRipplesAndTyping(float dt, const VirtualScreenBou
             if (GetCursorPos(&pt)) {
                 const float cx = static_cast<float>(pt.x);
                 const float cy = static_cast<float>(pt.y);
-                const bool blocked = !pomodoroState_.zenFullscreen &&
-                                     (settings_.targetMode == TargetMode::DesktopOnly) &&
-                                     IsPointInsideAnyOpenWindow(cx, cy);
+                bool blocked = false;
+                if (pomodoroState_.zenFullscreen) {
+                    if (HitTestZenDock(pt.x - screenBounds.left, pt.y - screenBounds.top, screenBounds) != ZenDockAction::None) {
+                        blocked = true;
+                    }
+                    if (!blocked && hasMonitorClip_ &&
+                        (pt.x < monitorClipRect_.left || pt.x >= monitorClipRect_.right ||
+                         pt.y < monitorClipRect_.top || pt.y >= monitorClipRect_.bottom)) {
+                        blocked = true;
+                    }
+                } else {
+                    if (hasMonitorClip_ && settings_.targetMode != TargetMode::SingleWindow &&
+                        (pt.x < monitorClipRect_.left || pt.x >= monitorClipRect_.right ||
+                         pt.y < monitorClipRect_.top || pt.y >= monitorClipRect_.bottom)) {
+                        blocked = true;
+                    }
+                    if (!blocked && settings_.targetMode == TargetMode::DesktopOnly && IsPointInsideAnyOpenWindow(cx, cy)) {
+                        blocked = true;
+                    }
+                    if (!blocked && settings_.targetMode == TargetMode::SingleWindow) {
+                        const SurfaceSnowState* tgt = settings_.targetWindow ? FindSurfaceSlotConst(settings_.targetWindow) : nullptr;
+                        if (!tgt || pt.x < tgt->bounds.left || pt.x >= tgt->bounds.right ||
+                            pt.y < tgt->bounds.top || pt.y >= tgt->bounds.bottom) {
+                            blocked = true;
+                        }
+                    }
+                    if (!blocked) {
+                        for (uint32_t i = 0; i < taskbarOccluderCount_; ++i) {
+                            const RECT& tb = taskbarOccluders_[i];
+                            if (pt.x >= tb.left && pt.x < tb.right && pt.y >= tb.top && pt.y < tb.bottom) {
+                                blocked = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!blocked) {
+                        for (uint32_t i = 0; i < shellOccluderCount_; ++i) {
+                            const RECT& sh = shellOccluders_[i];
+                            if (pt.x >= sh.left && pt.x < sh.right && pt.y >= sh.top && pt.y < sh.bottom) {
+                                blocked = true;
+                                break;
+                            }
+                        }
+                    }
+                }
                 if (!blocked) {
                     for (auto& rp : clickRipples_) {
                         if (!rp.active) {
@@ -836,6 +918,7 @@ void WeatherEngine::UpdateClickRipplesAndTyping(float dt, const VirtualScreenBou
                             rp.maxLife = 0.42f;
                             rp.maxRadius = (settings_.kind == WeatherKind::Rain) ? 72.0f : 112.0f;
                             ++activeRippleCount_;
+                            PushSfx((settings_.kind == WeatherKind::Rain) ? SfxEvent::WaterPlink : SfxEvent::FrostChime);
                             break;
                         }
                     }
@@ -909,6 +992,9 @@ void WeatherEngine::UpdateClickRipplesAndTyping(float dt, const VirtualScreenBou
                     for (uint32_t i = 0; i < desiredParticleCount_; ++i) {
                         if (!particles_[i].spawned || particles_[i].y < static_cast<float>(screenBounds.top) + 40.0f) {
                             WeatherParticle& p = particles_[i];
+                            if (p.kindTag != static_cast<uint8_t>(settings_.kind)) {
+                                ConfigureParticleProfile(p, settings_.kind);
+                            }
                             p.spawned = true;
                             p.x = cx + NextRange(-0.35f, 0.35f) * static_cast<float>(fg.bounds.right - fg.bounds.left);
                             p.y = cy + NextRange(-0.15f, 0.35f) * static_cast<float>(fg.bounds.bottom - fg.bounds.top);

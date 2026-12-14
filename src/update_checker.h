@@ -2,6 +2,7 @@
 
 #include "types.h"
 
+#include <objbase.h>
 #include <shellapi.h>
 #include <winhttp.h>
 #include <atomic>
@@ -132,29 +133,48 @@ public:
     }
 
 private:
-    void JoinThread() noexcept {
-        stopRequested_.store(true, std::memory_order_release);
-        CloseActiveHttpHandles();
-        if (threadHandle_) {
-            WaitForSingleObject(threadHandle_, 3000);
-            CloseHandle(threadHandle_);
-            threadHandle_ = nullptr;
+    struct ScopedHttpHandle {
+        HINTERNET h = nullptr;
+        explicit ScopedHttpHandle(HINTERNET handle = nullptr) noexcept : h(handle) {}
+        ~ScopedHttpHandle() noexcept { if (h) WinHttpCloseHandle(h); }
+        ScopedHttpHandle(const ScopedHttpHandle&) = delete;
+        ScopedHttpHandle& operator=(const ScopedHttpHandle&) = delete;
+        explicit operator bool() const noexcept { return h != nullptr; }
+    };
+
+    static HINTERNET OpenWinHttpSession() noexcept {
+        HINTERNET s = WinHttpOpen(
+            L"Rime/1.3.0 (Windows)",
+            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+            WINHTTP_NO_PROXY_NAME,
+            WINHTTP_NO_PROXY_BYPASS,
+            0);
+        if (!s) {
+            s = WinHttpOpen(
+                L"Rime/1.3.0 (Windows)",
+                WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                WINHTTP_NO_PROXY_NAME,
+                WINHTTP_NO_PROXY_BYPASS,
+                0);
+        }
+        return s;
+    }
+
+    static void OpenReleasesPageSafe() noexcept {
+        const HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        ShellExecuteW(nullptr, L"open", kReleasesUrl, nullptr, nullptr, SW_SHOWNORMAL);
+        if (SUCCEEDED(hr)) {
+            CoUninitialize();
         }
     }
 
-    void CloseActiveHttpHandles() noexcept {
-        AcquireSRWLockExclusive(&lock_);
-        HINTERNET req = activeReq_;
-        HINTERNET conn = activeConn_;
-        HINTERNET sess = activeSession_;
-        activeReq_ = nullptr;
-        activeConn_ = nullptr;
-        activeSession_ = nullptr;
-        ReleaseSRWLockExclusive(&lock_);
-
-        if (req) WinHttpCloseHandle(req);
-        if (conn) WinHttpCloseHandle(conn);
-        if (sess) WinHttpCloseHandle(sess);
+    void JoinThread() noexcept {
+        stopRequested_.store(true, std::memory_order_release);
+        if (threadHandle_) {
+            WaitForSingleObject(threadHandle_, 7000);
+            CloseHandle(threadHandle_);
+            threadHandle_ = nullptr;
+        }
     }
 
     static DWORD WINAPI ThreadEntry(LPVOID param) noexcept {
@@ -169,65 +189,46 @@ private:
     }
 
     void RunCheck() noexcept {
-        HINTERNET session = WinHttpOpen(
-            L"Rime/1.3.0 (Windows)",
-            WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-            WINHTTP_NO_PROXY_NAME,
-            WINHTTP_NO_PROXY_BYPASS,
-            0);
+        ScopedHttpHandle session(OpenWinHttpSession());
         if (!session) {
             state_.store(UpdateCheckState::Failed, std::memory_order_release);
             return;
         }
-        WinHttpSetTimeouts(session, 4000, 4000, 4000, 5000);
+        WinHttpSetTimeouts(session.h, 3500, 3500, 3500, 4500);
 
-        AcquireSRWLockExclusive(&lock_);
-        activeSession_ = session;
-        ReleaseSRWLockExclusive(&lock_);
-
-        HINTERNET conn = stopRequested_.load(std::memory_order_acquire)
-                             ? nullptr
-                             : WinHttpConnect(session, L"api.github.com", INTERNET_DEFAULT_HTTPS_PORT, 0);
-        if (conn) {
-            AcquireSRWLockExclusive(&lock_);
-            activeConn_ = conn;
-            ReleaseSRWLockExclusive(&lock_);
-        }
-        HINTERNET req = (conn && !stopRequested_.load(std::memory_order_acquire)) ? WinHttpOpenRequest(
-            conn, L"GET", L"/repos/qu3zel/RIME/releases/latest",
-            nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE) : nullptr;
-        if (req) {
-            AcquireSRWLockExclusive(&lock_);
-            activeReq_ = req;
-            ReleaseSRWLockExclusive(&lock_);
-        }
+        ScopedHttpHandle conn(stopRequested_.load(std::memory_order_acquire)
+                                  ? nullptr
+                                  : WinHttpConnect(session.h, L"api.github.com", INTERNET_DEFAULT_HTTPS_PORT, 0));
+        ScopedHttpHandle req((conn && !stopRequested_.load(std::memory_order_acquire))
+                                 ? WinHttpOpenRequest(
+                                       conn.h, L"GET", L"/repos/qu3zel/RIME/releases/latest",
+                                       nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE)
+                                 : nullptr);
 
         bool ok = false;
         std::vector<char> body(65536, '\0');
         size_t total = 0;
         if (req && !stopRequested_.load(std::memory_order_acquire) &&
-            WinHttpSendRequest(req, L"Accept: application/vnd.github+json\r\n", static_cast<DWORD>(-1L),
+            WinHttpSendRequest(req.h, L"Accept: application/vnd.github+json\r\n", static_cast<DWORD>(-1L),
                                WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
-            WinHttpReceiveResponse(req, nullptr)) {
+            WinHttpReceiveResponse(req.h, nullptr)) {
             DWORD statusCode = 0;
             DWORD statusSize = sizeof(statusCode);
-            WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+            WinHttpQueryHeaders(req.h, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                                 WINHTTP_HEADER_NAME_BY_INDEX, &statusCode, &statusSize, WINHTTP_NO_HEADER_INDEX);
             if (statusCode == 200) {
                 while (total + 1 < body.size() && !stopRequested_.load(std::memory_order_acquire)) {
                     DWORD avail = 0;
-                    if (!WinHttpQueryDataAvailable(req, &avail) || avail == 0) break;
+                    if (!WinHttpQueryDataAvailable(req.h, &avail) || avail == 0) break;
                     const DWORD toRead = static_cast<DWORD>(std::min<size_t>(avail, body.size() - 1 - total));
                     DWORD got = 0;
-                    if (!WinHttpReadData(req, body.data() + total, toRead, &got) || got == 0) break;
+                    if (!WinHttpReadData(req.h, body.data() + total, toRead, &got) || got == 0) break;
                     total += got;
                 }
                 body[total] = '\0';
                 ok = (total > 16);
             }
         }
-
-        CloseActiveHttpHandles();
 
         if (stopRequested_.load(std::memory_order_acquire)) {
             return;
@@ -307,81 +308,85 @@ private:
         uc.lpszUrlPath = urlPath;
         uc.dwUrlPathLength = static_cast<DWORD>(std::size(urlPath));
         if (!WinHttpCrackUrl(url, 0, 0, &uc) || hostName[0] == L'\0') {
-            ShellExecuteW(nullptr, L"open", kReleasesUrl, nullptr, nullptr, SW_SHOWNORMAL);
+            OpenReleasesPageSafe();
             state_.store(UpdateCheckState::UpdateAvailable, std::memory_order_release);
             return;
         }
 
-        HINTERNET session = WinHttpOpen(L"Rime/1.3.0 (Windows)", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-                                        WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-        if (!session) {
-            state_.store(UpdateCheckState::Failed, std::memory_order_release);
-            return;
-        }
-        WinHttpSetTimeouts(session, 6000, 6000, 6000, 15000);
-        AcquireSRWLockExclusive(&lock_);
-        activeSession_ = session;
-        ReleaseSRWLockExclusive(&lock_);
-
-        HINTERNET conn = stopRequested_.load(std::memory_order_acquire)
-                             ? nullptr
-                             : WinHttpConnect(session, hostName, uc.nPort, 0);
-        if (conn) {
-            AcquireSRWLockExclusive(&lock_);
-            activeConn_ = conn;
-            ReleaseSRWLockExclusive(&lock_);
-        }
-        const DWORD reqFlags = (uc.nScheme == INTERNET_SCHEME_HTTPS) ? WINHTTP_FLAG_SECURE : 0u;
-        HINTERNET req = (conn && !stopRequested_.load(std::memory_order_acquire))
-                            ? WinHttpOpenRequest(conn, L"GET", urlPath, nullptr, WINHTTP_NO_REFERER,
-                                                 WINHTTP_DEFAULT_ACCEPT_TYPES, reqFlags)
-                            : nullptr;
-        if (req) {
-            AcquireSRWLockExclusive(&lock_);
-            activeReq_ = req;
-            ReleaseSRWLockExclusive(&lock_);
-        }
-
         std::vector<uint8_t> exeBytes;
         bool downloadOk = false;
-        if (req && !stopRequested_.load(std::memory_order_acquire) &&
-            WinHttpSendRequest(req, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
-            WinHttpReceiveResponse(req, nullptr)) {
-            DWORD statusCode = 0, statusSize = sizeof(statusCode);
-            WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                                WINHTTP_HEADER_NAME_BY_INDEX, &statusCode, &statusSize, WINHTTP_NO_HEADER_INDEX);
-            DWORD contentLen = 0, clSize = sizeof(contentLen);
-            WinHttpQueryHeaders(req, WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER,
-                                WINHTTP_HEADER_NAME_BY_INDEX, &contentLen, &clSize, WINHTTP_NO_HEADER_INDEX);
+        {
+            ScopedHttpHandle session(OpenWinHttpSession());
+            if (!session) {
+                state_.store(UpdateCheckState::Failed, std::memory_order_release);
+                return;
+            }
+            WinHttpSetTimeouts(session.h, 4000, 4000, 4000, 6000);
 
-            if (statusCode == 200 && contentLen <= 16u * 1024u * 1024u) {
-                exeBytes.reserve(contentLen > 0 ? contentLen : (1024u * 1024u));
-                uint8_t chunk[16384]{};
-                while (!stopRequested_.load(std::memory_order_acquire)) {
-                    DWORD avail = 0;
-                    if (!WinHttpQueryDataAvailable(req, &avail) || avail == 0) break;
-                    const DWORD toRead = std::min<DWORD>(avail, static_cast<DWORD>(sizeof(chunk)));
-                    DWORD got = 0;
-                    if (!WinHttpReadData(req, chunk, toRead, &got) || got == 0) break;
-                    if (exeBytes.size() + got > 16u * 1024u * 1024u) {
-                        exeBytes.clear();
-                        break;
+            ScopedHttpHandle conn(stopRequested_.load(std::memory_order_acquire)
+                                      ? nullptr
+                                      : WinHttpConnect(session.h, hostName, uc.nPort, 0));
+            const DWORD reqFlags = (uc.nScheme == INTERNET_SCHEME_HTTPS) ? WINHTTP_FLAG_SECURE : 0u;
+            ScopedHttpHandle req((conn && !stopRequested_.load(std::memory_order_acquire))
+                                     ? WinHttpOpenRequest(conn.h, L"GET", urlPath, nullptr, WINHTTP_NO_REFERER,
+                                                          WINHTTP_DEFAULT_ACCEPT_TYPES, reqFlags)
+                                     : nullptr);
+
+            if (req && !stopRequested_.load(std::memory_order_acquire) &&
+                WinHttpSendRequest(req.h, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+                WinHttpReceiveResponse(req.h, nullptr)) {
+                DWORD statusCode = 0, statusSize = sizeof(statusCode);
+                WinHttpQueryHeaders(req.h, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                                    WINHTTP_HEADER_NAME_BY_INDEX, &statusCode, &statusSize, WINHTTP_NO_HEADER_INDEX);
+                DWORD contentLen = 0, clSize = sizeof(contentLen);
+                const bool hasContentLen = WinHttpQueryHeaders(
+                    req.h, WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER,
+                    WINHTTP_HEADER_NAME_BY_INDEX, &contentLen, &clSize, WINHTTP_NO_HEADER_INDEX) != FALSE;
+
+                if (statusCode == 200 && (!hasContentLen || contentLen <= 16u * 1024u * 1024u)) {
+                    exeBytes.reserve((hasContentLen && contentLen > 0) ? contentLen : (1024u * 1024u));
+                    uint8_t chunk[16384]{};
+                    bool cleanEof = false;
+                    while (!stopRequested_.load(std::memory_order_acquire)) {
+                        DWORD avail = 0;
+                        if (!WinHttpQueryDataAvailable(req.h, &avail)) {
+                            break;  // Network error -> NOT clean EOF
+                        }
+                        if (avail == 0) {
+                            cleanEof = true;
+                            break;
+                        }
+                        const DWORD toRead = std::min<DWORD>(avail, static_cast<DWORD>(sizeof(chunk)));
+                        DWORD got = 0;
+                        if (!WinHttpReadData(req.h, chunk, toRead, &got)) {
+                            break;  // Network error -> NOT clean EOF
+                        }
+                        if (got == 0) {
+                            cleanEof = true;
+                            break;
+                        }
+                        if (exeBytes.size() + got > 16u * 1024u * 1024u) {
+                            exeBytes.clear();
+                            break;
+                        }
+                        exeBytes.insert(exeBytes.end(), chunk, chunk + got);
+                        if (hasContentLen && contentLen > 0) {
+                            downloadPct_.store(std::clamp(static_cast<int>((exeBytes.size() * 100u) / contentLen), 1, 99),
+                                               std::memory_order_relaxed);
+                        }
                     }
-                    exeBytes.insert(exeBytes.end(), chunk, chunk + got);
-                    if (contentLen > 0) {
-                        downloadPct_.store(std::clamp(static_cast<int>((exeBytes.size() * 100u) / contentLen), 1, 99),
-                                           std::memory_order_relaxed);
-                    }
+                    const bool lengthMatches = !hasContentLen || (contentLen == 0) ||
+                                               (exeBytes.size() == static_cast<size_t>(contentLen));
+                    downloadOk = cleanEof && lengthMatches &&
+                                 ValidatePeExecutable(exeBytes.data(), exeBytes.size());
                 }
-                downloadOk = ValidatePeExecutable(exeBytes.data(), exeBytes.size());
             }
         }
 
-        CloseActiveHttpHandles();
         if (stopRequested_.load(std::memory_order_acquire)) return;
 
         if (!downloadOk) {
-            ShellExecuteW(nullptr, L"open", kReleasesUrl, nullptr, nullptr, SW_SHOWNORMAL);
+            OpenReleasesPageSafe();
             state_.store(UpdateCheckState::Failed, std::memory_order_release);
             return;
         }
@@ -394,12 +399,15 @@ private:
         }
 
         wchar_t newExe[MAX_PATH]{};
-        swprintf_s(newExe, L"%s.new.exe", curExe);
+        if (_snwprintf_s(newExe, std::size(newExe), _TRUNCATE, L"%s.new.exe", curExe) < 0) {
+            state_.store(UpdateCheckState::Failed, std::memory_order_release);
+            return;
+        }
         {
             UniqueHandle f(CreateFileW(newExe, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
             if (!f) {
                 // Read-only folder fallback (e.g. Program Files): open Releases page gracefully
-                ShellExecuteW(nullptr, L"open", kReleasesUrl, nullptr, nullptr, SW_SHOWNORMAL);
+                OpenReleasesPageSafe();
                 state_.store(UpdateCheckState::Failed, std::memory_order_release);
                 return;
             }
@@ -417,26 +425,33 @@ private:
         wchar_t sysDir[MAX_PATH]{};
         wchar_t cmdPath[MAX_PATH + 16]{};
         if (GetSystemDirectoryW(sysDir, static_cast<UINT>(std::size(sysDir))) > 0) {
-            swprintf_s(cmdPath, L"%s\\cmd.exe", sysDir);
+            _snwprintf_s(cmdPath, std::size(cmdPath), _TRUNCATE, L"%s\\cmd.exe", sysDir);
         } else {
             wcsncpy_s(cmdPath, L"cmd.exe", _TRUNCATE);
         }
-        wchar_t cmdArgs[MAX_PATH * 3 + 192]{};
-        swprintf_s(
-            cmdArgs,
-            L"/c for /L %%i in (1,1,24) do (move /Y \"%s\" \"%s\" >nul 2>nul && (start \"\" \"%s\" & exit /b 0) || ping -n 2 127.0.0.1 >nul)",
-            newExe, curExe, curExe);
-        SHELLEXECUTEINFOW sei{};
-        sei.cbSize = sizeof(sei);
-        sei.lpVerb = L"open";
-        sei.lpFile = cmdPath;
-        sei.lpParameters = cmdArgs;
-        sei.nShow = SW_HIDE;
-        if (!ShellExecuteExW(&sei)) {
+        wchar_t cmdLine[MAX_PATH * 4 + 256]{};
+        if (_snwprintf_s(
+                cmdLine,
+                std::size(cmdLine),
+                _TRUNCATE,
+                L"\"%s\" /c for /L %%i in (1,1,24) do (move /Y \"%s\" \"%s\" >nul 2>nul && (start \"\" \"%s\" & exit /b 0) || ping -n 2 127.0.0.1 >nul)",
+                cmdPath, newExe, curExe, curExe) < 0) {
             DeleteFileW(newExe);
             state_.store(UpdateCheckState::Failed, std::memory_order_release);
             return;
         }
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        si.dwFlags = STARTF_USESHOWWINDOW;
+        si.wShowWindow = SW_HIDE;
+        PROCESS_INFORMATION pi{};
+        if (!CreateProcessW(cmdPath, cmdLine, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+            DeleteFileW(newExe);
+            state_.store(UpdateCheckState::Failed, std::memory_order_release);
+            return;
+        }
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
 
         downloadPct_.store(100, std::memory_order_release);
         restartRequested_.store(true, std::memory_order_release);
@@ -451,9 +466,6 @@ private:
     std::atomic<bool> stopRequested_{false};
     std::atomic<bool> restartRequested_{false};
     bool isDownloadJob_ = false;
-    HINTERNET activeSession_ = nullptr;
-    HINTERNET activeConn_ = nullptr;
-    HINTERNET activeReq_ = nullptr;
     HANDLE threadHandle_ = nullptr;
 };
 

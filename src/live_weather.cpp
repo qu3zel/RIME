@@ -17,8 +17,6 @@ bool HttpGetUtf8(
     const wchar_t* path,
     char* outBuf,
     size_t outBufSize,
-    SRWLOCK* sessionLock,
-    void** activeSessionSlot,
     HANDLE stopEvent) noexcept {
     if (!outBuf || outBufSize < 2) {
         return false;
@@ -29,33 +27,32 @@ bool HttpGetUtf8(
     }
 
     HINTERNET hSession = WinHttpOpen(
-        L"RimeDesktopWeather/1.2",
+        L"RimeDesktopWeather/1.3",
         WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
         WINHTTP_NO_PROXY_NAME,
         WINHTTP_NO_PROXY_BYPASS,
         0);
     if (!hSession) {
-        return false;
-    }
-
-    if (sessionLock && activeSessionSlot) {
-        AcquireSRWLockExclusive(sessionLock);
-        if (stopEvent && WaitForSingleObject(stopEvent, 0) == WAIT_OBJECT_0) {
-            ReleaseSRWLockExclusive(sessionLock);
-            WinHttpCloseHandle(hSession);
+        hSession = WinHttpOpen(
+            L"RimeDesktopWeather/1.3",
+            WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+            WINHTTP_NO_PROXY_NAME,
+            WINHTTP_NO_PROXY_BYPASS,
+            0);
+        if (!hSession) {
             return false;
         }
-        *activeSessionSlot = hSession;
-        ReleaseSRWLockExclusive(sessionLock);
     }
 
-    WinHttpSetTimeouts(hSession, 5000, 6000, 6000, 8000);
+    WinHttpSetTimeouts(hSession, 3500, 4000, 4000, 5000);
 
-    HINTERNET hConnect = WinHttpConnect(hSession, host, INTERNET_DEFAULT_HTTPS_PORT, 0);
+    HINTERNET hConnect = (stopEvent && WaitForSingleObject(stopEvent, 0) == WAIT_OBJECT_0)
+                             ? nullptr
+                             : WinHttpConnect(hSession, host, INTERNET_DEFAULT_HTTPS_PORT, 0);
     HINTERNET hRequest = nullptr;
     bool ok = false;
 
-    if (hConnect) {
+    if (hConnect && (!stopEvent || WaitForSingleObject(stopEvent, 0) != WAIT_OBJECT_0)) {
         hRequest = WinHttpOpenRequest(
             hConnect,
             L"GET",
@@ -66,7 +63,7 @@ bool HttpGetUtf8(
             WINHTTP_FLAG_SECURE);
     }
 
-    if (hRequest &&
+    if (hRequest && (!stopEvent || WaitForSingleObject(stopEvent, 0) != WAIT_OBJECT_0) &&
         WinHttpSendRequest(hRequest, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
         WinHttpReceiveResponse(hRequest, nullptr)) {
         DWORD statusCode = 0;
@@ -80,7 +77,8 @@ bool HttpGetUtf8(
                 WINHTTP_NO_HEADER_INDEX) &&
             statusCode >= 200 && statusCode < 300) {
             size_t totalRead = 0;
-            while (totalRead + 1 < outBufSize) {
+            while (totalRead + 1 < outBufSize &&
+                   (!stopEvent || WaitForSingleObject(stopEvent, 0) != WAIT_OBJECT_0)) {
                 DWORD avail = 0;
                 if (!WinHttpQueryDataAvailable(hRequest, &avail) || avail == 0) {
                     break;
@@ -103,43 +101,30 @@ bool HttpGetUtf8(
     if (hConnect) {
         WinHttpCloseHandle(hConnect);
     }
-
-    HINTERNET toClose = hSession;
-    if (sessionLock && activeSessionSlot) {
-        AcquireSRWLockExclusive(sessionLock);
-        if (*activeSessionSlot == hSession) {
-            *activeSessionSlot = nullptr;
-        } else {
-            // Shutdown() already took ownership and closed hSession to abort the blocking call.
-            toClose = nullptr;
-        }
-        ReleaseSRWLockExclusive(sessionLock);
-    }
-    if (toClose) {
-        WinHttpCloseHandle(toClose);
-    }
+    WinHttpCloseHandle(hSession);
     return ok;
 }
 
 const char* FindJsonValueStart(const char* json, const char* key) noexcept {
     char pattern[64]{};
     std::snprintf(pattern, sizeof(pattern), "\"%s\"", key);
-    const char* p = std::strstr(json, pattern);
-    if (!p) {
-        return nullptr;
+    const size_t patLen = std::strlen(pattern);
+    const char* cursor = json;
+    while (const char* p = std::strstr(cursor, pattern)) {
+        const char* after = p + patLen;
+        while (*after == ' ' || *after == '\t' || *after == '\r' || *after == '\n') {
+            ++after;
+        }
+        if (*after == ':') {
+            ++after;
+            while (*after == ' ' || *after == '\t' || *after == '\r' || *after == '\n') {
+                ++after;
+            }
+            return after;
+        }
+        cursor = p + patLen;
     }
-    p += std::strlen(pattern);
-    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') {
-        ++p;
-    }
-    if (*p != ':') {
-        return nullptr;
-    }
-    ++p;
-    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') {
-        ++p;
-    }
-    return p;
+    return nullptr;
 }
 
 bool ExtractJsonDouble(const char* json, const char* key, double* outVal) noexcept {
@@ -228,7 +213,6 @@ void LiveWeatherClient::SetEnabled(bool enabled, const wchar_t* optionalCity) no
     // If the worker is already running and the user cycled cities in the UI,
     // update the city atomically and wake the worker with ZERO UI thread blocking!
     if (enabled_ && threadHandle_ && wakeupEvent_) {
-        HINTERNET abortSession = nullptr;
         bool changed = false;
         AcquireSRWLockExclusive(&lock_);
         if (std::wcscmp(newCity, configuredCity_) != 0) {
@@ -236,16 +220,11 @@ void LiveWeatherClient::SetEnabled(bool enabled, const wchar_t* optionalCity) no
             ++cityGeneration_;
             hasPendingUpdate_ = false;
             wcsncpy_s(statusText_, L"Live: Syncing weather...", _TRUNCATE);
-            abortSession = static_cast<HINTERNET>(activeHttpSession_);
-            activeHttpSession_ = nullptr;
             changed = true;
         }
         ReleaseSRWLockExclusive(&lock_);
 
         if (changed) {
-            if (abortSession) {
-                WinHttpCloseHandle(abortSession);
-            }
             SetEvent(wakeupEvent_.Get());
         }
         return;
@@ -284,18 +263,8 @@ void LiveWeatherClient::Shutdown() noexcept {
     if (stopEvent_) {
         SetEvent(stopEvent_.Get());
     }
-    // Abort any in-flight blocking WinHTTP call immediately so thread join never stalls on exit.
-    HINTERNET abortSession = nullptr;
-    AcquireSRWLockExclusive(&lock_);
-    abortSession = static_cast<HINTERNET>(activeHttpSession_);
-    activeHttpSession_ = nullptr;
-    ReleaseSRWLockExclusive(&lock_);
-    if (abortSession) {
-        WinHttpCloseHandle(abortSession);
-    }
-
     if (threadHandle_) {
-        WaitForSingleObject(threadHandle_.Get(), 5000);
+        WaitForSingleObject(threadHandle_.Get(), 6000);
         threadHandle_.Reset();
     }
     stopEvent_.Reset();
@@ -345,13 +314,21 @@ DWORD WINAPI LiveWeatherClient::ThreadProc(LPVOID param) noexcept {
     return 0;
 }
 
-bool LiveWeatherClient::FetchAndBuildSnapshot(LiveWeatherSnapshot& outSnap) noexcept {
+bool LiveWeatherClient::FetchAndBuildSnapshot(uint32_t expectedGen, LiveWeatherSnapshot& outSnap) noexcept {
     double lat = 0.0;
     double lon = 0.0;
     char cityUtf8[64]{};
     char buf[4096]{};
 
     bool haveCoords = false;
+
+    auto isStale = [&]() noexcept -> bool {
+        if (stopEvent_ && WaitForSingleObject(stopEvent_.Get(), 0) == WAIT_OBJECT_0) return true;
+        AcquireSRWLockShared(&lock_);
+        const bool stale = (cityGeneration_ != expectedGen);
+        ReleaseSRWLockShared(&lock_);
+        return stale;
+    };
 
     wchar_t cityQuery[64]{};
     AcquireSRWLockShared(&lock_);
@@ -363,23 +340,25 @@ bool LiveWeatherClient::FetchAndBuildSnapshot(LiveWeatherSnapshot& outSnap) noex
         wchar_t encodedCity[192]{};
         UrlEncodeAsciiQuery(cityQuery, encodedCity, std::size(encodedCity));
         wchar_t geoPath[320]{};
-        swprintf_s(geoPath, L"/v1/search?name=%s&count=1&format=json", encodedCity);
-        if (HttpGetUtf8(L"geocoding-api.open-meteo.com", geoPath, buf, sizeof(buf), &lock_, &activeHttpSession_, stopEvent_.Get())) {
+        _snwprintf_s(geoPath, std::size(geoPath), _TRUNCATE, L"/v1/search?name=%s&count=1&format=json", encodedCity);
+        if (HttpGetUtf8(L"geocoding-api.open-meteo.com", geoPath, buf, sizeof(buf), stopEvent_.Get())) {
             if (ExtractJsonDouble(buf, "latitude", &lat) && ExtractJsonDouble(buf, "longitude", &lon)) {
                 ExtractJsonString(buf, "name", cityUtf8, sizeof(cityUtf8));
                 haveCoords = true;
             }
         }
+        if (isStale()) return false;
     }
 
     // 2. Automatic IP geolocation fallback (HTTPS, no API key)
     if (!haveCoords) {
-        if (HttpGetUtf8(L"get.geojs.io", L"/v1/ip/geo.json", buf, sizeof(buf), &lock_, &activeHttpSession_, stopEvent_.Get())) {
+        if (HttpGetUtf8(L"get.geojs.io", L"/v1/ip/geo.json", buf, sizeof(buf), stopEvent_.Get())) {
             if (ExtractJsonDouble(buf, "latitude", &lat) && ExtractJsonDouble(buf, "longitude", &lon)) {
                 ExtractJsonString(buf, "city", cityUtf8, sizeof(cityUtf8));
                 haveCoords = true;
             }
         }
+        if (isStale()) return false;
     }
 
     if (!haveCoords) {
@@ -392,13 +371,15 @@ bool LiveWeatherClient::FetchAndBuildSnapshot(LiveWeatherSnapshot& outSnap) noex
 
     // 3. Fetch real-time current weather from Open-Meteo (HTTPS, zero API key)
     wchar_t wxPath[320]{};
-    swprintf_s(
+    _snwprintf_s(
         wxPath,
+        std::size(wxPath),
+        _TRUNCATE,
         L"/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,weather_code,wind_speed_10m,wind_direction_10m,precipitation,snowfall",
         lat,
         lon);
 
-    if (!HttpGetUtf8(L"api.open-meteo.com", wxPath, buf, sizeof(buf), &lock_, &activeHttpSession_, stopEvent_.Get())) {
+    if (!HttpGetUtf8(L"api.open-meteo.com", wxPath, buf, sizeof(buf), stopEvent_.Get()) || isStale()) {
         return false;
     }
 
@@ -419,8 +400,10 @@ bool LiveWeatherClient::FetchAndBuildSnapshot(LiveWeatherSnapshot& outSnap) noex
     double precipMm = 0.0;
     double snowCm = 0.0;
 
-    ExtractJsonDouble(brace, "temperature_2m", &tempC);
-    ExtractJsonDouble(brace, "weather_code", &wmoDouble);
+    if (!ExtractJsonDouble(brace, "temperature_2m", &tempC) ||
+        !ExtractJsonDouble(brace, "weather_code", &wmoDouble)) {
+        return false;
+    }
     ExtractJsonDouble(brace, "wind_speed_10m", &windKmh);
     ExtractJsonDouble(brace, "wind_direction_10m", &windDeg);
     ExtractJsonDouble(brace, "precipitation", &precipMm);
@@ -514,7 +497,7 @@ void LiveWeatherClient::WorkerLoop() noexcept {
         LiveWeatherSnapshot snap{};
         DWORD waitMs = 15u * 60u * 1000u;  // 15-minute refresh on success
 
-        const bool ok = FetchAndBuildSnapshot(snap);
+        const bool ok = FetchAndBuildSnapshot(startGen, snap);
 
         bool cityChangedMidFlight = false;
         AcquireSRWLockExclusive(&lock_);
@@ -532,6 +515,7 @@ void LiveWeatherClient::WorkerLoop() noexcept {
         ReleaseSRWLockExclusive(&lock_);
 
         if (cityChangedMidFlight) {
+            if (wakeupEvent_) ResetEvent(wakeupEvent_.Get());
             continue;
         }
 

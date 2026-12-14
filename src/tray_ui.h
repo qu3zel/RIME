@@ -30,6 +30,7 @@ public:
         if (outBeat) *outBeat = 0.0f;
         if (outSignal) *outSignal = false;
     }
+    virtual bool IsAmbientAudioDucked() const noexcept { return false; }
     virtual const wchar_t* GetLastExternalAppExe() const noexcept { return L""; }
     virtual AppRuleAction GetActiveAppRuleAction() const noexcept { return AppRuleAction::None; }
 
@@ -77,7 +78,13 @@ public:
     bool IsTrayInstalled() const noexcept { return trayInstalled_; }
     bool EnsureTrayIconInstalled() noexcept { return trayInstalled_ ? true : InstallTrayIcon(); }
     bool IsFlyoutVisible() const noexcept { return flyoutVisible_; }
-    bool IsFlyoutAnimating() const noexcept { return flyoutVisible_ || closingAnim_; }
+    bool IsFlyoutAnimating() const noexcept {
+        if (closingAnim_) return true;
+        if (!flyoutVisible_) return false;
+        if (flyoutDirty_ || springsActive_ || openAnim_ < 0.999f || activeSlider_ != SliderId::None) return true;
+        if (host_ && !host_->GetAppSettings().manualPaused) return true;
+        return editingCity_;
+    }
 
     // Synchronizes global Win32 hotkeys (Ctrl+Alt+P/M/N) and privacy-safe Raw Input typing pulse.
     void UpdateGlobalHotkeys(bool enabled) noexcept;
@@ -195,6 +202,11 @@ private:
     bool pinned_ = false;
     bool trackingMouseLeave_ = false;
     bool startWithWindowsCached_ = false;
+    bool flyoutDirty_ = false;
+    bool springsActive_ = false;
+    bool lastCaretOn_ = false;
+    float ambientPaintAccum_ = 0.0f;
+    ULONGLONG lastAutoHideTickMs_ = 0;
     float dpiScale_ = 1.0f;
     int flyoutRestX_ = 0;
     int flyoutRestY_ = 0;
@@ -226,7 +238,7 @@ private:
     float moodTopB_ = 0.25f;
     std::array<float, 24> toggleAnim_{};
     std::array<float, 15> sliderVisual_{};
-    std::array<float, 15> sliderHoverAnim_{};
+    std::array<float, 11> sliderHoverAnim_{};
     std::array<HeaderParticle, 24> headerParticles_{};
     float audioUiLevel_ = 0.0f;
     float audioUiBeat_ = 0.0f;

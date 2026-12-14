@@ -492,7 +492,9 @@ void AudioReactor::CaptureLoop() noexcept {
 
         while (!shouldStop()) {
             // Ultra-low-latency 1.8 ms active polling via high-res kernel timer; relaxes to 35 ms during silence (~0% CPU!).
-            const float pollMs = (silenceSec > 0.55f) ? 35.0f : 1.8f;
+            // Match WASAPI shared-mode ~10ms packet cadence (8ms active = 4.5x fewer wakeups than 1.8ms spin,
+            // while keeping <8ms beat latency; 40ms when silent).
+            const float pollMs = (silenceSec > 0.55f) ? 40.0f : 8.0f;
             if (!waitHighResMs(pollMs)) {
                 break;
             }
@@ -507,8 +509,8 @@ void AudioReactor::CaptureLoop() noexcept {
 
             UINT32 packetFrames = 0;
             HRESULT hr = captureClient->GetNextPacketSize(&packetFrames);
-            if (hr == AUDCLNT_E_DEVICE_INVALIDATED) {
-                break;
+            if (FAILED(hr)) {
+                break;  // Re-open WASAPI client cleanly on device invalidation or AudioSrv restart
             }
 
             float sumSqFull = 0.0f;
@@ -528,6 +530,8 @@ void AudioReactor::CaptureLoop() noexcept {
             auto processMonoSample = [&](float mono) noexcept {
                 if (!std::isfinite(mono)) {
                     mono = 0.0f;
+                } else {
+                    mono = std::clamp(mono, -16.0f, 16.0f);  // Prevent finite float overflow to Inf/NaN in AGC!
                 }
                 ws->PushSample(mono);
                 sumSqFull += mono * mono;
@@ -577,11 +581,8 @@ void AudioReactor::CaptureLoop() noexcept {
                 UINT32 numFrames = 0;
                 DWORD flags = 0;
                 hr = captureClient->GetBuffer(&data, &numFrames, &flags, nullptr, nullptr);
-                if (hr == AUDCLNT_E_DEVICE_INVALIDATED) {
-                    deviceLost = true;
-                    break;
-                }
                 if (FAILED(hr)) {
+                    deviceLost = true;
                     break;
                 }
 
@@ -622,9 +623,11 @@ void AudioReactor::CaptureLoop() noexcept {
                             const BYTE* fPtr = data + static_cast<size_t>(f) * frameBytes;
                             for (uint32_t c = 0; c < channels; ++c) {
                                 const BYTE* p = fPtr + static_cast<size_t>(c) * 3u;
-                                int32_t v = static_cast<int32_t>(p[0]) |
-                                            (static_cast<int32_t>(p[1]) << 8) |
-                                            (static_cast<int32_t>(static_cast<int8_t>(p[2])) << 16);
+                                const uint32_t u = static_cast<uint32_t>(p[0]) |
+                                                   (static_cast<uint32_t>(p[1]) << 8) |
+                                                   (static_cast<uint32_t>(p[2]) << 16);
+                                const int32_t v = (u & 0x800000u) ? static_cast<int32_t>(u | 0xFF000000u)
+                                                                  : static_cast<int32_t>(u);
                                 mono += static_cast<float>(v) * kInvI24;
                             }
                             processMonoSample(mono * invCh);
@@ -646,7 +649,7 @@ void AudioReactor::CaptureLoop() noexcept {
 
                 captureClient->ReleaseBuffer(numFrames);
                 hr = captureClient->GetNextPacketSize(&packetFrames);
-                if (hr == AUDCLNT_E_DEVICE_INVALIDATED) {
+                if (FAILED(hr)) {
                     deviceLost = true;
                     break;
                 }
@@ -683,7 +686,6 @@ void AudioReactor::CaptureLoop() noexcept {
                 const bool hasSignal = (rmsFull > 0.00008f);
                 if (hasSignal) {
                     silenceSec = 0.0f;
-                    deviceCheckSec = 0.0f;
 
                     // Dual-horizon adaptive loudness AGC:
                     // Tracks both instantaneous peaks and long-term song RMS so quiet lo-fi and loud EDM
@@ -816,7 +818,10 @@ void AudioReactor::CaptureLoop() noexcept {
             }
 
             // Smooth silence decay + gentle AGC re-centering between tracks so quiet next songs react immediately!
-            if (silenceSec > 0.035f) {
+            const bool alreadyZeroed = (silenceSec >= 2.0f && envEnergy == 0.0f && envSub == 0.0f &&
+                                        envKick == 0.0f && envMid == 0.0f && envTreble == 0.0f &&
+                                        liveBeat == 0.0f && liveSnare == 0.0f);
+            if (silenceSec > 0.035f && !alreadyZeroed) {
                 const float decay = std::exp(-12.5f * wallDt);
                 if (silenceSec > 0.45f) {
                     const float recenter = 1.0f - std::exp(-1.2f * wallDt);
@@ -863,23 +868,25 @@ void AudioReactor::CaptureLoop() noexcept {
                 }
             }
 
-            const float combinedBass = std::clamp(std::max({envSub, envKick, (envSub * 0.48f + envKick * 0.52f)}), 0.0f, 1.0f);
+            if (totalFrames > 0 || !alreadyZeroed) {
+                const float combinedBass = std::clamp(std::max({envSub, envKick, (envSub * 0.48f + envKick * 0.52f)}), 0.0f, 1.0f);
 
-            AcquireSRWLockExclusive(&lock_);
-            latestFrame_.bands = ws->smoothBands;
-            latestFrame_.subBass = envSub;
-            latestFrame_.kickBass = envKick;
-            latestFrame_.upperBass = envUpper;
-            latestFrame_.bass = combinedBass;
-            latestFrame_.mid = envMid;
-            latestFrame_.treble = envTreble;
-            latestFrame_.energy = envEnergy;
-            latestFrame_.beat = liveBeat;
-            latestFrame_.snare = liveSnare;
-            latestFrame_.beatSerial = beatSerial;
-            latestFrame_.lastBeatStrength = lastBeatStrength;
-            latestFrame_.signalPresent = (silenceSec < 1.2f);
-            ReleaseSRWLockExclusive(&lock_);
+                AcquireSRWLockExclusive(&lock_);
+                latestFrame_.bands = ws->smoothBands;
+                latestFrame_.subBass = envSub;
+                latestFrame_.kickBass = envKick;
+                latestFrame_.upperBass = envUpper;
+                latestFrame_.bass = combinedBass;
+                latestFrame_.mid = envMid;
+                latestFrame_.treble = envTreble;
+                latestFrame_.energy = envEnergy;
+                latestFrame_.beat = liveBeat;
+                latestFrame_.snare = liveSnare;
+                latestFrame_.beatSerial = beatSerial;
+                latestFrame_.lastBeatStrength = lastBeatStrength;
+                latestFrame_.signalPresent = (silenceSec < 1.2f);
+                ReleaseSRWLockExclusive(&lock_);
+            }
         }
 
         audioClient->Stop();

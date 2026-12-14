@@ -237,10 +237,12 @@ void DesktopDiorama::AddSoftPixelGlow(int cx, int cy, int radius, uint32_t rgb, 
     const int y1 = std::min<int>(static_cast<int>(kCanvasH) - 1, cy + radius);
     for (int y = y0; y <= y1; ++y) {
         const float dy = static_cast<float>(y - cy) * invR;
+        const float dy2 = dy * dy;
         for (int x = x0; x <= x1; ++x) {
             const float dx = static_cast<float>(x - cx) * invR;
-            const float d = std::sqrt(dx * dx + dy * dy);
-            if (d < 1.0f) {
+            const float d2 = dx * dx + dy2;
+            if (d2 < 1.0f) {
+                const float d = std::sqrt(d2);
                 const float fall = (1.0f - d) * (1.0f - d);
                 const uint8_t a = A8(fall * peakAlpha * 255.0f);
                 if (a > 2u) {
@@ -341,12 +343,10 @@ void DesktopDiorama::DrawChibiHead(int x, int y, const Chibi& c, int lookX, int 
         Plot(e1, ey + 1, 0x7A4A3Au);
         Plot(e2, ey + 1, 0x7A4A3Au);
     } else {
-        Plot(e1, ey, 0x1B1726u);
-        Plot(e1, ey + 1, 0x1B1726u);
-        Plot(e2, ey, 0x1B1726u);
-        Plot(e2, ey + 1, 0x1B1726u);
         Plot(e1, ey, 0x3B3552u);
+        Plot(e1, ey + 1, 0x1B1726u);
         Plot(e2, ey, 0x3B3552u);
+        Plot(e2, ey + 1, 0x1B1726u);
     }
     // Mouth
     if (mouth == 0) {
@@ -402,10 +402,6 @@ void DesktopDiorama::LookToward(int headX, int headY, int defX, int* outX, int* 
     const float g = std::sin(animTime_ * 0.55f + static_cast<float>(headX) * 0.7f);
     *outX = (g > 0.93f) ? -defX : defX;
     *outY = 0;
-}
-
-float DesktopDiorama::Pulse(float seconds) const noexcept {
-    return std::clamp(seconds, 0.0f, 1.0f);
 }
 
 // =============================================================================
@@ -535,96 +531,121 @@ void DesktopDiorama::HandleClick(DioramaScene eff) noexcept {
         case DioramaScene::Campfire:
             if (CursorIn(38, 30, 58, 56)) {
                 react_[kR0] = 0.9f;
+                pendingSfx_ = SfxEvent::CampfirePoke;
                 SpawnBurst(48.0f, 40.0f, 16, 30.0f, 22.0f, 0xFACC15u, 0xFB923Cu, 1.1f);
                 for (int i = 0; i < 3; ++i) SpawnFx(FxKind::Sparkle, 48.0f + RngRange(-6, 6), 34.0f + RngRange(-4, 3), 0, -6.0f, 0, 0.7f, 0xFDE68Au);
             } else if (CursorIn(17, 34, 37, 56)) {
                 react_[kR1] = 1.5f;
+                pendingSfx_ = SfxEvent::FrostChime;
                 SpawnHearts(26.0f, 34.0f, 2);
-            } else if (CursorIn(59, 34, 79, 56)) {
-                react_[kR2] = 1.5f;
-                SpawnFx(FxKind::Sparkle, 59.0f, 40.0f, 0, 0, 0, 0.6f, 0xFFFFFFu);
-                SpawnHearts(69.0f, 34.0f, 2);
-            } else if (CursorIn(75, 42, 94, 57)) {
+            } else if (CursorIn(74, 42, 94, 57)) {
+                // Test sleeping puppy BEFORE right camper so clicking the pup's head (x=75..81) wakes the pup!
                 react_[kR3] = 2.4f;
+                pendingSfx_ = SfxEvent::PuppyYip;
                 SpawnFx(FxKind::Bang, 84.0f, 38.0f, 0, -4.0f, 0, 1.0f, 0xFACC15u);
                 SpawnHearts(84.0f, 42.0f, 2);
+            } else if (CursorIn(59, 34, 74, 56)) {
+                react_[kR2] = 1.5f;
+                pendingSfx_ = SfxEvent::FrostChime;
+                SpawnFx(FxKind::Sparkle, 59.0f, 40.0f, 0, 0, 0, 0.6f, 0xFFFFFFu);
+                SpawnHearts(69.0f, 34.0f, 2);
             } else {
+                pendingSfx_ = SfxEvent::CampfirePoke;
                 SpawnFx(FxKind::Sparkle, cx, cy, 0, -4.0f, 0, 0.6f, 0xFDE68Au);
             }
             break;
         case DioramaScene::WinterCabin:
             if (CursorIn(67, 33, 86, 58)) {
                 react_[kR0] = 0.7f;
+                pendingSfx_ = SfxEvent::SnowCrunch;
                 SpawnBurst(76.0f, 48.0f, 10, 18.0f, 30.0f, 0xFFFFFFu, 0xDBEAFEu, 0.8f);
                 SpawnHearts(76.0f, 34.0f, 1);
+            } else if (CursorIn(36, 12, 47, 24) && birdClock_ < 0.0f) {
+                birdClock_ = 0.0f;
+                pendingSfx_ = SfxEvent::FrostChime;
             } else if (CursorIn(48, 4, 62, 31)) {
                 react_[kR2] = 1.2f;
+                pendingSfx_ = SfxEvent::SteamHiss;
                 for (int i = 0; i < 5; ++i) SpawnFx(FxKind::Puff, 54.0f + RngRange(-1, 2), 18.0f, RngRange(1.5f, 6.0f), -RngRange(5.0f, 11.0f), 0, RngRange(1.6f, 2.4f), 0xE2E8F0u);
             } else if (CursorIn(3, 22, 25, 58)) {
                 react_[kR3] = 1.0f;
+                pendingSfx_ = SfxEvent::SnowCrunch;
                 for (int i = 0; i < 9; ++i) SpawnFx(FxKind::Puff, 7.0f + RngRange(0, 14), 28.0f + RngRange(0, 12), RngRange(-3, 3), RngRange(3, 8), 26.0f, 1.3f, 0xF8FAFCu);
             } else if (CursorIn(30, 42, 40, 57)) {
                 react_[kR4] = 2.6f;
+                pendingSfx_ = SfxEvent::LightSwitch;
             } else if (CursorIn(24, 36, 64, 56)) {
                 lightOn_ = !lightOn_;
+                pendingSfx_ = SfxEvent::LightSwitch;
                 SpawnFx(FxKind::Sparkle, 50.0f, 44.0f, 0, 0, 0, 0.5f, 0xFDE68Au);
             } else if (CursorIn(30, 10, 66, 35) && birdClock_ < 0.0f) {
                 birdClock_ = 0.0f;
+                pendingSfx_ = SfxEvent::FrostChime;
             } else {
+                pendingSfx_ = SfxEvent::SnowCrunch;
                 SpawnFx(FxKind::Sparkle, cx, cy, 0, 4.0f, 0, 0.6f, 0xBFDBFEu);
-            }
-            if (CursorIn(36, 12, 52, 24) && birdClock_ < 0.0f) {
-                birdClock_ = 0.0f;
             }
             break;
         case DioramaScene::RainyLamp:
             if (CursorIn(16, 6, 34, 58)) {
                 react_[kR0] = 1.1f;
+                pendingSfx_ = SfxEvent::LightSwitch;
             } else if (CursorIn(38, 22, 66, 58)) {
                 react_[kR1] = 1.3f;
+                pendingSfx_ = SfxEvent::WaterPlink;
                 SpawnBurst(52.0f, 31.0f, 12, 24.0f, 40.0f, 0xBAE6FDu, 0xFFFFFFu, 0.9f);
                 SpawnHearts(52.0f, 22.0f, 1);
             } else if (CursorIn(64, 42, 80, 58)) {
                 react_[kR2] = 2.2f;
+                pendingSfx_ = SfxEvent::CatPurr;
                 SpawnHearts(70.0f, 42.0f, 3);
             } else {
+                pendingSfx_ = SfxEvent::WaterPlink;
                 SpawnFx(FxKind::Ripple, cx, 57.0f, 0, 0, 0, 0.8f, 0xBAE6FDu);
                 SpawnBurst(cx, 56.0f, 6, 14.0f, 60.0f, 0xBAE6FDu, 0xFFFFFFu, 0.6f);
             }
             break;
         case DioramaScene::SakuraShrine:
-            if (CursorIn(2, 2, 56, 28)) {
+            if (CursorIn(33, 22, 47, 29)) {
+                react_[kR3] = 2.0f;
+                pendingSfx_ = SfxEvent::WindBell;
+            } else if (CursorIn(2, 2, 56, 28)) {
                 react_[kR0] = 1.6f;
+                pendingSfx_ = SfxEvent::WindBell;
                 for (int i = 0; i < 16; ++i) {
                     SpawnFx(FxKind::Dot, 8.0f + RngRange(0, 42), 12.0f + RngRange(0, 10), RngRange(-4, 8), RngRange(4, 12), 6.0f, RngRange(1.8f, 3.0f), (i & 1) ? 0xF9A8D4u : 0xFCE7F3u);
                 }
             } else if (CursorIn(28, 30, 52, 48)) {
                 react_[kR1] = 2.8f;
+                pendingSfx_ = SfxEvent::CatPurr;
                 SpawnHearts(40.0f, 30.0f, 2);
             } else if (CursorIn(62, 28, 82, 58)) {
                 react_[kR2] = 1.5f;
+                pendingSfx_ = SfxEvent::CampfirePoke;
                 SpawnBurst(71.0f, 38.0f, 10, 16.0f, -4.0f, 0xFDE047u, 0xFB923Cu, 1.3f);
             } else {
+                pendingSfx_ = SfxEvent::WindBell;
                 SpawnFx(FxKind::Sparkle, cx, cy, 0, 4.0f, 0, 0.6f, 0xF9A8D4u);
-            }
-            if (CursorIn(33, 22, 47, 34)) {
-                react_[kR3] = 2.0f;
             }
             break;
         case DioramaScene::Stargazer:
             if (CursorIn(54, 34, 68, 57)) {
                 react_[kR0] = 1.6f;
+                pendingSfx_ = SfxEvent::FrostChime;
                 SpawnHearts(61.0f, 33.0f, 1);
             } else if (CursorIn(12, 30, 45, 57)) {
                 lightOn_ = !lightOn_;
                 react_[kR1] = 1.0f;
+                pendingSfx_ = SfxEvent::LightSwitch;
                 for (int i = 0; i < 4; ++i) SpawnFx(FxKind::Dot, 28.0f + RngRange(-3, 3), 46.0f, RngRange(-8, 8), -RngRange(6, 14), 0, RngRange(0.8f, 1.6f), 0xBEF264u);
             } else if (CursorIn(66, 28, 84, 56)) {
                 react_[kR2] = 1.2f;
+                pendingSfx_ = SfxEvent::StarSparkle;
                 SpawnFx(FxKind::Sparkle, 72.0f + std::cos(aimAngle_) * 14.0f, 43.0f - std::sin(aimAngle_) * 14.0f, 0, 0, 0, 0.9f, 0xBAE6FDu);
             } else {
                 // Sky click: launch a shooting star from the cursor
                 react_[kR3] = 0.8f;
+                pendingSfx_ = SfxEvent::StarSparkle;
                 SpawnFx(FxKind::Streak, cx, cy, RngRange(52.0f, 70.0f), RngRange(20.0f, 32.0f), 0, 0.9f, 0x7DD3FCu);
                 SpawnFx(FxKind::Sparkle, cx, cy, 0, 0, 0, 0.5f, 0xFEF9C3u);
             }
@@ -632,20 +653,25 @@ void DesktopDiorama::HandleClick(DioramaScene eff) noexcept {
         case DioramaScene::RamenStall:
             if (CursorIn(8, 22, 22, 42)) {
                 react_[kR0] = 1.6f;
+                pendingSfx_ = SfxEvent::WindBell;
                 SpawnBurst(15.0f, 32.0f, 10, 18.0f, -6.0f, 0xFDE047u, 0xFB7185u, 1.0f);
             } else if (CursorIn(24, 26, 52, 46)) {
                 react_[kR1] = 1.6f;
+                pendingSfx_ = SfxEvent::SteamHiss;
                 for (int i = 0; i < 6; ++i) {
                     SpawnFx(FxKind::Puff, 31.0f + RngRange(-4.0f, 4.0f), 39.0f, RngRange(-3.0f, 4.0f), -RngRange(7.0f, 13.0f), 0.0f, RngRange(1.3f, 2.1f), 0xF8FAFCu);
                 }
                 SpawnHearts(43.0f, 30.0f, 2);
             } else if (CursorIn(54, 34, 71, 56)) {
                 react_[kR2] = 1.6f;
+                pendingSfx_ = SfxEvent::MugClink;
                 SpawnHearts(62.0f, 34.0f, 2);
             } else if (CursorIn(73, 42, 88, 57)) {
                 react_[kR3] = 1.8f;
+                pendingSfx_ = SfxEvent::CatPurr;
                 SpawnHearts(80.0f, 41.0f, 3);
             } else {
+                pendingSfx_ = SfxEvent::SteamHiss;
                 SpawnFx(FxKind::Sparkle, cx, cy, 0, -4.0f, 0, 0.6f, 0xFDE68Au);
             }
             break;
@@ -653,6 +679,7 @@ void DesktopDiorama::HandleClick(DioramaScene eff) noexcept {
             if (CursorIn(39, 39, 53, 52)) {
                 // Click coffee mug -> fresh steam puff + hearts
                 react_[kR0] = 1.6f;
+                pendingSfx_ = SfxEvent::MugClink;
                 for (int i = 0; i < 6; ++i) {
                     SpawnFx(FxKind::Puff, 45.0f + RngRange(-3.0f, 3.0f), 40.0f, RngRange(-2.5f, 3.0f), -RngRange(6.0f, 12.0f), 0.0f, RngRange(1.4f, 2.2f), 0xFEF3C7u);
                 }
@@ -660,36 +687,45 @@ void DesktopDiorama::HandleClick(DioramaScene eff) noexcept {
             } else if (CursorIn(58, 34, 82, 53)) {
                 // Pet the ginger window cat -> joyful purr hop & hearts!
                 react_[kR1] = 2.0f;
+                pendingSfx_ = SfxEvent::CatPurr;
                 SpawnHearts(69.0f, 34.0f, 3);
             } else if (CursorIn(30, 38, 39, 52)) {
                 // Click candle -> toggle warm candle glow
                 lightOn_ = !lightOn_;
+                pendingSfx_ = SfxEvent::CampfirePoke;
                 SpawnBurst(35.0f, 41.0f, 8, 16.0f, -8.0f, 0xFDE047u, 0xFB923Cu, 0.9f);
             } else if (CursorIn(18, 38, 31, 52)) {
                 // Click potted plant -> leafy rustle + sparkles
                 react_[kR2] = 1.4f;
+                pendingSfx_ = SfxEvent::FrostChime;
                 SpawnBurst(24.0f, 41.0f, 8, 15.0f, 12.0f, 0x86EFACu, 0x4ADE80u, 0.9f);
             } else {
+                pendingSfx_ = SfxEvent::MugClink;
                 SpawnFx(FxKind::Sparkle, cx, cy, 0, -4.0f, 0, 0.65f, 0xFDE68Au);
             }
             break;
         case DioramaScene::Lighthouse:
             if (CursorIn(40, 8, 56, 26)) {
-                // Click lighthouse lantern -> intense beacon flare!
+                // Click lighthouse lantern -> intense beacon flare + distant foghorn!
                 react_[kR0] = 1.8f;
+                pendingSfx_ = SfxEvent::Foghorn;
                 SpawnBurst(48.0f, 15.0f, 12, 22.0f, 0.0f, 0xFEF08Au, 0xFDE047u, 1.0f);
             } else if (CursorIn(24, 36, 41, 49)) {
                 // Click keeper's cottage -> toggle cozy window light
                 lightOn_ = !lightOn_;
+                pendingSfx_ = SfxEvent::LightSwitch;
                 SpawnBurst(32.0f, 42.0f, 6, 14.0f, -4.0f, 0xFDE68Au, 0xFB923Cu, 0.8f);
             } else if (CursorIn(60, 12, 88, 32)) {
                 // Click seagull -> playful dive & sparkle
                 react_[kR1] = 1.6f;
+                pendingSfx_ = SfxEvent::FrostChime;
                 SpawnFx(FxKind::Sparkle, cx, cy, 0, -5.0f, 0, 0.7f, 0xE0F2FEu);
             } else if (cy >= 52.0f) {
                 // Click ocean waves -> seafoam splash!
+                pendingSfx_ = SfxEvent::WaterPlink;
                 SpawnBurst(cx, 54.0f, 10, 20.0f, 65.0f, 0xE0F2FEu, 0x7DD3FCu, 0.8f);
             } else {
+                pendingSfx_ = SfxEvent::Foghorn;
                 SpawnFx(FxKind::Sparkle, cx, cy, 0, -4.0f, 0, 0.6f, 0xFEF08Au);
             }
             break;
@@ -837,10 +873,23 @@ void DesktopDiorama::StepParticles(float dt, DioramaScene eff, float wind) noexc
 // =============================================================================
 // Update
 // =============================================================================
+void DesktopDiorama::ResetForOff() noexcept {
+    if (lastEffectiveScene_ == DioramaScene::Off && !canvasBitmap_ && !warmHaloBrush_) {
+        return;
+    }
+    lastEffectiveScene_ = DioramaScene::Off;
+    cursorActive_ = false;
+    pendingSfx_ = SfxEvent::None;
+    for (auto& pt : particles_) pt.active = false;
+    for (auto& f : fx_) f.active = false;
+    react_.fill(0.0f);
+    ReleaseGpuResources();
+}
+
 void DesktopDiorama::Update(const DioramaUpdateInput& in) noexcept {
     const DioramaScene eff = ResolveEffectiveScene(in.scene, in.activeWeather);
     if (eff == DioramaScene::Off) {
-        lastEffectiveScene_ = DioramaScene::Off;
+        ResetForOff();
         return;
     }
 
@@ -857,15 +906,20 @@ void DesktopDiorama::Update(const DioramaUpdateInput& in) noexcept {
         bitmapDirty_ = true;
     }
 
+    // When hidden (occluded behind a maximized window OR disabled in Fullscreen Zen),
+    // ignore clicks/hover and skip particle/FX simulation completely (0% hidden CPU & zero phantom SFX!).
+    if (!in.visible) {
+        cursorActive_ = false;
+        return;
+    }
+
     animTime_ = in.simTime;
     cursorActive_ = in.cursorActive;
     cursorX_ = in.cursorX;
     cursorY_ = in.cursorY;
     windSmooth_ += (in.windDirection - windSmooth_) * std::min(1.0f, in.dt * 4.0f);
 
-    const float targetBass = in.audioReactive ? std::clamp(in.audioSubBass, 0.0f, 1.0f) : 0.0f;
     const float targetPulse = in.audioReactive ? std::clamp(in.audioPulse, 0.0f, 1.0f) : 0.0f;
-    audioBassSmooth_ += (targetBass - audioBassSmooth_) * std::min(1.0f, in.dt * 12.0f);
     audioPulseSmooth_ += (targetPulse - audioPulseSmooth_) * std::min(1.0f, in.dt * 16.0f);
 
     for (float& r : react_) {

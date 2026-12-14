@@ -94,7 +94,8 @@ void WeatherEngine::ReleaseWallpaperResource() noexcept {
 }
 
 bool WeatherEngine::EnsureHudTextResources() noexcept {
-    if (fmtWidgetTime_ && fmtZenTime_) {
+    if (fmtWidgetTime_ && fmtWidgetMeta_ && fmtWidgetMedia_ &&
+        fmtZenTime_ && fmtZenPhase_ && fmtZenMeta_ && fmtZenDock_) {
         return true;
     }
     if (!hudDwriteFactory_) {
@@ -346,8 +347,10 @@ void WeatherEngine::RenderDesktopWidget(
 
     float curY = drawY;
     if (settings_.widgetShowClock) {
-        SYSTEMTIME st{};
-        GetLocalTime(&st);
+        const SYSTEMTIME& st = (cachedHudLocalTime_.wYear != 0) ? cachedHudLocalTime_ : [&]() -> const SYSTEMTIME& {
+            GetLocalTime(&cachedHudLocalTime_);
+            return cachedHudLocalTime_;
+        }();
 
         wchar_t timeBuf[16]{};
         swprintf_s(timeBuf, L"%02u:%02u", st.wHour, st.wMinute);
@@ -406,13 +409,19 @@ void WeatherEngine::RenderZenWallpaperBackdrop(
     if (!ctx || !fxBrush_) return;
 
     const D2D1_RECT_F fullRect = D2D1::RectF(0.0f, 0.0f, static_cast<float>(screenBounds.width), static_cast<float>(screenBounds.height));
-    // Warm obsidian base guarantees zero transparent gaps on multi-monitor edges
-    fxBrush_->SetColor(D2D1::ColorF(0.045f, 0.045f, 0.052f, 1.0f));
-    ctx->FillRectangle(fullRect, fxBrush_.Get());
-
     const D2D1_RECT_F monRect = ComputeTargetMonitorLocalRect(
         screenBounds, hasMonitorClip_, monitorClipRect_, hasCachedPrimaryMon_, cachedPrimaryMonitorRect_, hasPrimaryWorkArea_, primaryWorkArea_);
-    if (EnsureWallpaperBitmap(ctx, deviceGeneration) && wallpaperBitmap_) {
+    const bool hasWallpaper = EnsureWallpaperBitmap(ctx, deviceGeneration) && wallpaperBitmap_;
+    const bool wallpaperCoversAll = hasWallpaper &&
+                                    monRect.left <= fullRect.left + 1.0f && monRect.top <= fullRect.top + 1.0f &&
+                                    monRect.right >= fullRect.right - 1.0f && monRect.bottom >= fullRect.bottom - 1.0f;
+    if (!wallpaperCoversAll) {
+        // Warm obsidian base only when wallpaper is missing or doesn't span all monitors (avoids 100% redundant fill!)
+        fxBrush_->SetColor(D2D1::ColorF(0.045f, 0.045f, 0.052f, 1.0f));
+        ctx->FillRectangle(fullRect, fxBrush_.Get());
+    }
+
+    if (hasWallpaper) {
         const D2D1_SIZE_F bmpSz = wallpaperBitmap_->GetSize();
         const float monW = std::max(1.0f, monRect.right - monRect.left);
         const float monH = std::max(1.0f, monRect.bottom - monRect.top);

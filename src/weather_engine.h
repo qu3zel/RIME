@@ -114,6 +114,17 @@ public:
         return fired;
     }
 
+    // Consumes the next queued interactive / easter-egg SFX event emitted by dioramas or weather physics.
+    bool ConsumeSfxEvent(SfxEvent* outEvent) noexcept {
+        if (!outEvent || pendingSfxCount_ == 0u) {
+            return false;
+        }
+        *outEvent = pendingSfx_[pendingSfxHead_];
+        pendingSfxHead_ = (pendingSfxHead_ + 1u) % kMaxPendingSfx;
+        --pendingSfxCount_;
+        return true;
+    }
+
     // Triggers a cozy 3-second sparkling celebration burst across the desktop (used by Pomodoro completion).
     void TriggerCelebrationBurst() noexcept {
         celebrationTimer_ = 3.0f;
@@ -229,7 +240,6 @@ private:
         float length = 0.0f;    // Current length [0..maxLen]
         float maxLen = 18.0f;
         float baseWidth = 4.0f;
-        bool onBottom = false;
     };
 
     struct IcicleShard {
@@ -278,8 +288,6 @@ private:
 
         SpanList topExposed{};
         SpanList bottomExposed{};
-        SpanList localTopExposed{};
-        SpanList localBottomExposed{};
 
         std::array<float, kMaxHeightmapCols> topHeights{};
         std::array<float, kMaxHeightmapCols> bottomHeights{};
@@ -296,6 +304,8 @@ private:
         bool bottomNeedsRelax = false;
         bool topGeoDirty = false;
         bool bottomGeoDirty = false;
+        float topGeoRebuildTimer = 0.0f;
+        float bottomGeoRebuildTimer = 0.0f;
 
         ComPtr<ID2D1PathGeometry> topFillGeo;
         ComPtr<ID2D1PathGeometry> topCrustGeo;
@@ -327,8 +337,6 @@ private:
             numCols = 0;
             topExposed.Clear();
             bottomExposed.Clear();
-            localTopExposed.Clear();
-            localBottomExposed.Clear();
             topMaxH = 0.0f;
             bottomMaxH = 0.0f;
             velX = 0.0f;
@@ -343,6 +351,8 @@ private:
             bottomNeedsRelax = false;
             topGeoDirty = false;
             bottomGeoDirty = false;
+            topGeoRebuildTimer = 0.0f;
+            bottomGeoRebuildTimer = 0.0f;
             topFillGeo.Reset();
             topCrustGeo.Reset();
             bottomFillGeo.Reset();
@@ -605,6 +615,19 @@ private:
     uint32_t activeRippleCount_ = 0;
     bool prevLeftBtnDown_ = false;
     bool lightningStrikeFired_ = false;
+    static constexpr size_t kMaxPendingSfx = 8;
+    std::array<SfxEvent, kMaxPendingSfx> pendingSfx_{};
+    size_t pendingSfxHead_ = 0;
+    size_t pendingSfxCount_ = 0;
+    void PushSfx(SfxEvent ev) noexcept {
+        if (ev == SfxEvent::None) return;
+        if (pendingSfxCount_ == kMaxPendingSfx) {
+            pendingSfxHead_ = (pendingSfxHead_ + 1u) % kMaxPendingSfx;
+            --pendingSfxCount_;
+        }
+        pendingSfx_[(pendingSfxHead_ + pendingSfxCount_) % kMaxPendingSfx] = ev;
+        ++pendingSfxCount_;
+    }
     uint32_t pendingTypingPulses_ = 0;
     float celebrationTimer_ = 0.0f;
     float celebrationPulseAccum_ = 0.0f;
@@ -627,9 +650,14 @@ private:
     // Cached global exclusion mask geometry (0 per-frame geometry rebuilds when windows are stationary!)
     ComPtr<ID2D1Geometry> cachedFrameMaskGeo_;
     D2D1_RECT_F cachedFrameMaskClip_{0.0f, 0.0f, 0.0f, 0.0f};
+    int32_t cachedFrameMaskOriginX_ = 0;
+    int32_t cachedFrameMaskOriginY_ = 0;
     std::array<RECT, kMaxFrameExcludes> cachedFrameMaskRects_{};
     uint32_t cachedFrameMaskRectCount_ = 0;
     uint32_t cachedFrameMaskGen_ = 0;
+    float icicleSnapCooldown_ = 0.0f;
+    SYSTEMTIME cachedHudLocalTime_{};
+    float hudLocalTimeAccum_ = 1.0f;
 
     // Cached per-widget desktop occlusion masks (Diorama, Audio Visualizer, Desktop Widget -> 0 per-frame COM churn!)
     struct DesktopOccMaskCache {

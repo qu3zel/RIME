@@ -29,16 +29,29 @@ public:
         float volume,
         float windDirection,
         float gustiness,
-        uint32_t particleCount) noexcept;
+        uint32_t particleCount,
+        bool blizzardStorm = false) noexcept;
 
     // Updates independent 4-channel layered mixer weights [0..1] used in AmbientSoundMode::Mixer.
     void SetMixerLevels(float rain, float fire, float wind, float crickets) noexcept;
+
+    // Configures Wallpaper-Engine-style behavior when another external application plays audio.
+    void SetDuckMode(AmbientDuckMode mode) noexcept;
+    bool IsExternalAudioDucking() const noexcept {
+        return enabled_.load(std::memory_order_acquire) &&
+               externalAudioActive_.load(std::memory_order_acquire) &&
+               static_cast<AmbientDuckMode>(duckMode_.load(std::memory_order_relaxed)) != AmbientDuckMode::Keep;
+    }
 
     // Triggers a warm rolling distant thunder rumble synced with WeatherEngine lightning strikes.
     void TriggerThunder() noexcept;
 
     // Plays a gentle Tibetan singing-bowl / wind-chime chord (works both inside active mix and standalone!).
     void TriggerChime(float volume = 0.45f) noexcept;
+
+    // Plays a procedural one-shot tactile / diorama / easter-egg sound effect (0 external audio files!).
+    // Mixes directly into active ambient stream when running, or wakes a brief on-demand WASAPI voice.
+    void PlaySfx(SfxEvent ev, float volume = 0.42f) noexcept;
 
     void Shutdown() noexcept;
 
@@ -66,10 +79,54 @@ private:
         float Process(float x) noexcept;
     };
 
+    struct SfxQueuedCmd {
+        SfxEvent kind = SfxEvent::None;
+        float gain = 0.40f;
+    };
+
+    struct SfxVoice {
+        bool active = false;
+        SfxEvent kind = SfxEvent::None;
+        float age = 0.0f;
+        float duration = 0.25f;
+        float gain = 0.35f;
+        float panL = 0.707f;
+        float panR = 0.707f;
+        float phase1 = 0.0f;
+        float phase2 = 0.0f;
+        float phase3 = 0.0f;
+        float baseFreq = 880.0f;
+        uint32_t rng = 0x13579BDFu;
+        float lpState = 0.0f;
+        float hpPrevX = 0.0f;
+        float hpPrevY = 0.0f;
+    };
+
+    struct SfxBank {
+        static constexpr size_t kMaxVoices = 8;
+        std::array<SfxVoice, kMaxVoices> voices{};
+        uint32_t rngSeed = 0x9E3779B9u;
+        uint32_t noteIndex = 0;
+
+        void Reset() noexcept {
+            for (auto& v : voices) v.active = false;
+        }
+        void Spawn(SfxEvent ev, float gain) noexcept;
+        bool StepSample(float invSr, float* outL, float* outR) noexcept;
+        bool HasActiveVoices() const noexcept {
+            for (const auto& v : voices) {
+                if (v.active) return true;
+            }
+            return false;
+        }
+    };
+
     static DWORD WINAPI ThreadEntry(LPVOID param) noexcept;
     static DWORD WINAPI ChimeThreadEntry(LPVOID param) noexcept;
+    void EnsureStandaloneSfxThread() noexcept;
+    bool PopSfxQueued(SfxQueuedCmd* outCmd) noexcept;
     void RenderLoop() noexcept;
-    void PlayStandaloneChimeLoop() noexcept;
+    void PlayStandaloneSfxLoop() noexcept;
     void ResetDspState(uint32_t sampleRate) noexcept;
     void ResolveTargetMix(
         AmbientSoundMode mode,
@@ -82,6 +139,7 @@ private:
     std::atomic<bool> enabled_{false};
     std::atomic<bool> stopRequested_{false};
     std::atomic<bool> chimeStopRequested_{false};
+    std::atomic<bool> standaloneLoopActive_{false};
     std::atomic<uint8_t> mode_{static_cast<uint8_t>(AmbientSoundMode::Auto)};
     std::atomic<uint8_t> weather_{static_cast<uint8_t>(WeatherKind::Snow)};
     std::atomic<float> volume_{0.35f};
@@ -92,9 +150,20 @@ private:
     std::atomic<float> windDirection_{0.15f};
     std::atomic<float> gustiness_{0.30f};
     std::atomic<float> intensity_{0.60f};
+    std::atomic<bool> blizzardStorm_{false};
+    std::atomic<uint8_t> duckMode_{static_cast<uint8_t>(AmbientDuckMode::Lower)};
+    std::atomic<bool> externalAudioActive_{false};
     std::atomic<uint32_t> thunderSerial_{0};
     std::atomic<uint32_t> chimeSerial_{0};
     std::atomic<float> chimeGain_{0.45f};
+
+    SRWLOCK sfxLock_ = SRWLOCK_INIT;
+    static constexpr size_t kSfxQueueCap = 16;
+    std::array<SfxQueuedCmd, kSfxQueueCap> sfxQueue_{};
+    size_t sfxHead_ = 0;
+    size_t sfxCount_ = 0;
+    std::array<uint64_t, 16> lastSfxTickMs_{};
+    SfxBank mainSfxBank_{};
 
     HANDLE threadHandle_ = nullptr;
     HANDLE wakeEvent_ = nullptr;
@@ -106,33 +175,36 @@ private:
     PinkNoiseState pinkR_{};
     SimpleBiquad rainLpL_{}, rainLpR_{};
     SimpleBiquad rainHpL_{}, rainHpR_{};
+    SimpleBiquad dropBpL_{}, dropBpR_{};
     SimpleBiquad fireLpL_{}, fireLpR_{};
+    SimpleBiquad fireFlameBpL_{}, fireFlameBpR_{};
+    SimpleBiquad crackleHpL_{}, crackleHpR_{};
+    SimpleBiquad woodPopBpL_{}, woodPopBpR_{};
     SimpleBiquad windBp1L_{}, windBp1R_{};
     SimpleBiquad windBp2L_{}, windBp2R_{};
+    SimpleBiquad windHowlL_{}, windHowlR_{};
+    SimpleBiquad snowHissL_{}, snowHissR_{};
     SimpleBiquad thunderLp_{};
 
     float smoothGain_ = 0.0f;
+    float smoothDuck_ = 1.0f;
     float mixRain_ = 0.0f;
     float mixFire_ = 0.0f;
     float mixWind_ = 1.0f;
     float mixCrickets_ = 0.0f;
 
-    // Micro-events (raindrop droplets, fireplace crackles, distant thunder)
+    // Pure noise-transient micro-events (zero tonal sine oscillators -> 100% organic Rain & Fireplace!)
     float dropEnvL_ = 0.0f;
     float dropEnvR_ = 0.0f;
-    float dropPhaseL_ = 0.0f;
-    float dropPhaseR_ = 0.0f;
-    float dropFreqL_ = 1400.0f;
-    float dropFreqR_ = 1750.0f;
+    float dropThudL_ = 0.0f;
+    float dropThudR_ = 0.0f;
 
     float crackleEnvL_ = 0.0f;
     float crackleEnvR_ = 0.0f;
-    float crackleToneL_ = 0.0f;
-    float crackleToneR_ = 0.0f;
-    float cracklePhaseL_ = 0.0f;
-    float cracklePhaseR_ = 0.0f;
-    float crackleFreqL_ = 1800.0f;
-    float crackleFreqR_ = 2100.0f;
+    float woodPopEnvL_ = 0.0f;
+    float woodPopEnvR_ = 0.0f;
+    float flameTurbL_ = 0.85f;
+    float flameTurbR_ = 0.85f;
 
     float lfoPhase1_ = 0.0f;
     float lfoPhase2_ = 1.7f;
@@ -153,13 +225,14 @@ private:
     float cricketCycleR_ = 0.55f;
 
     // Gentle wind-chime / Tibetan singing-bowl harmonic bell state
-    uint32_t lastChimeSerial_ = 0;
+    std::atomic<uint32_t> lastChimeSerial_{0};
     float chimeEnv1_ = 0.0f;
     float chimeEnv2_ = 0.0f;
     float chimeEnv3_ = 0.0f;
     float chimePhase1_ = 0.0f;
     float chimePhase2_ = 0.0f;
     float chimePhase3_ = 0.0f;
+    float chimeAge_ = 0.0f;
 };
 
 }  // namespace rime

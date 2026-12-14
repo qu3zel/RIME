@@ -56,6 +56,14 @@ public:
         const D2D1_COLOR_F& dayNightTint) noexcept;
 
     void ReleaseGpuResources() noexcept;
+    void ResetForOff() noexcept;
+
+    // Returns and clears the latest interactive / easter-egg click sound triggered on the diorama.
+    SfxEvent ConsumeSfxEvent() noexcept {
+        const SfxEvent ev = pendingSfx_;
+        pendingSfx_ = SfxEvent::None;
+        return ev;
+    }
 
 private:
     struct Particle {
@@ -118,7 +126,6 @@ private:
     // Mouse helpers
     bool CursorIn(int x0, int y0, int x1, int y1) const noexcept;
     void LookToward(int headX, int headY, int defX, int* outX, int* outY) const noexcept;
-    float Pulse(float seconds) const noexcept;  // 0..1 envelope for a react timer
 
     // FX pool
     void SpawnFx(FxKind kind, float x, float y, float vx, float vy, float ay, float life, uint32_t rgb) noexcept;
@@ -156,7 +163,6 @@ private:
     float twirlFxAccum_ = 0.0f;
     float windSmooth_ = 0.0f;
     float audioPulseSmooth_ = 0.0f;
-    float audioBassSmooth_ = 0.0f;
 
     bool cursorActive_ = false;
     float cursorX_ = -100.0f;
@@ -172,6 +178,7 @@ private:
     float lightningFlash_ = 0.0f;
     bool weatherRaining_ = false;
     bool bitmapDirty_ = true;
+    SfxEvent pendingSfx_ = SfxEvent::None;
     uint32_t rngState_ = 0x5EED1234u;
 };
 

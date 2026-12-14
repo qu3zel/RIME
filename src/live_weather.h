@@ -42,7 +42,7 @@ public:
 private:
     static DWORD WINAPI ThreadProc(LPVOID param) noexcept;
     void WorkerLoop() noexcept;
-    bool FetchAndBuildSnapshot(LiveWeatherSnapshot& outSnap) noexcept;
+    bool FetchAndBuildSnapshot(uint32_t expectedGen, LiveWeatherSnapshot& outSnap) noexcept;
     void SetStatusText(const wchar_t* text) noexcept;
 
     bool enabled_ = false;
@@ -54,7 +54,6 @@ private:
     UniqueHandle threadHandle_;
 
     mutable SRWLOCK lock_ = SRWLOCK_INIT;
-    void* activeHttpSession_ = nullptr;  // HINTERNET guarded by lock_ for instant Shutdown abort
     LiveWeatherSnapshot latestSnap_{};
     bool hasPendingUpdate_ = false;
     wchar_t statusText_[128]{};

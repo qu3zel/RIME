@@ -120,6 +120,8 @@ bool WaitForAsyncOp(void* asyncOp, HANDLE stopEvent, void** outResult) noexcept 
     bool ok = false;
     if (completed) {
         ok = SUCCEEDED(fnGetRes(asyncOp, outResult)) && (*outResult != nullptr);
+    } else if (status == 0) {
+        fnCancel(asyncInfo);  // Required by WinRT IAsyncInfo before Close() on a still-running op
     }
     fnClose(asyncInfo);
     ComRelease(asyncInfo);
@@ -209,7 +211,8 @@ void MediaTracker::PollLoop() noexcept {
     using FnOutHString = HRESULT(STDMETHODCALLTYPE*)(void*, HSTRING*);
 
     void* manager = nullptr;
-    {
+    DWORD retryMs = 2000;
+    while (!manager && !shouldStop()) {
         static constexpr wchar_t kClassName[] =
             L"Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager";
         HSTRING cls = nullptr;
@@ -229,6 +232,12 @@ void MediaTracker::PollLoop() noexcept {
                 ComRelease(statics);
             }
             api.WindowsDeleteString(cls);
+        }
+        if (!manager && !shouldStop()) {
+            if (WaitForSingleObject(stopEvent_.Get(), retryMs) == WAIT_OBJECT_0) {
+                break;
+            }
+            retryMs = std::min<DWORD>(retryMs + 2000u, 8000u);
         }
     }
 

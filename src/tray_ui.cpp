@@ -302,39 +302,40 @@ D2D1_RECT_F RectThemeSwatch(int idx) noexcept {
     const float x = kPadX + static_cast<float>(idx) * (w + gap);
     return D2D1::RectF(x, 173.0f, x + w, 198.0f);
 }
-constexpr D2D1_RECT_F kRectEffectsCard = {16.0f, 203.0f, 372.0f, 372.0f};
+constexpr D2D1_RECT_F kRectEffectsCard = {16.0f, 202.0f, 372.0f, 359.0f};
 D2D1_RECT_F RectEffectRow(int idx) noexcept {
-    const float y = 205.0f + static_cast<float>(idx) * 20.5f;
-    return D2D1::RectF(22.0f, y, 366.0f, y + 20.0f);
+    const float y = 204.0f + static_cast<float>(idx) * 19.2f;
+    return D2D1::RectF(22.0f, y, 366.0f, y + 18.8f);
 }
-constexpr D2D1_RECT_F kRectAudioCard   = {16.0f, 377.0f, 372.0f, 493.0f};
-constexpr D2D1_RECT_F kRectAudioRow    = {22.0f, 380.0f, 366.0f, 401.0f};
+constexpr D2D1_RECT_F kRectAudioCard   = {16.0f, 364.0f, 372.0f, 478.0f};
+constexpr D2D1_RECT_F kRectAudioRow    = {22.0f, 367.0f, 366.0f, 387.0f};
 D2D1_RECT_F RectAudioProfile(int idx) noexcept {
     constexpr float w = 108.0f;
     constexpr float gap = 4.0f;
     const float x = 28.0f + static_cast<float>(idx) * (w + gap);
-    return D2D1::RectF(x, 404.0f, x + w, 424.0f);
+    return D2D1::RectF(x, 390.0f, x + w, 409.0f);
 }
-constexpr D2D1_RECT_F kRectAudioGainSlider = {28.0f, 426.0f, 360.0f, 445.0f};
+constexpr D2D1_RECT_F kRectAudioGainSlider = {28.0f, 412.0f, 360.0f, 431.0f};
 D2D1_RECT_F RectVizPos(int idx) noexcept {
     constexpr float w = 63.2f;
     constexpr float gap = 4.0f;
     const float x = 28.0f + static_cast<float>(idx) * (w + gap);
-    return D2D1::RectF(x, 448.0f, x + w, 467.0f);
+    return D2D1::RectF(x, 434.0f, x + w, 453.0f);
 }
 D2D1_RECT_F RectVizStyle(int idx) noexcept {
     constexpr float w = 108.0f;
     constexpr float gap = 4.0f;
     const float x = 28.0f + static_cast<float>(idx) * (w + gap);
-    return D2D1::RectF(x, 470.0f, x + w, 489.0f);
+    return D2D1::RectF(x, 456.0f, x + w, 474.0f);
 }
-constexpr D2D1_RECT_F kRectAmbientCard = {16.0f, 499.0f, 372.0f, 606.0f};
-constexpr D2D1_RECT_F kRectAmbientRow  = {22.0f, 502.0f, 366.0f, 523.0f};
+constexpr D2D1_RECT_F kRectAmbientCard   = {16.0f, 483.0f, 372.0f, 610.0f};
+constexpr D2D1_RECT_F kRectAmbientRow    = {22.0f, 486.0f, 366.0f, 506.0f};
+constexpr D2D1_RECT_F kRectAmbientSfxBtn = {224.0f, 487.0f, 318.0f, 505.0f};
 D2D1_RECT_F RectAmbientMode(int idx) noexcept {
     constexpr float gap = 3.0f;
     constexpr float w = (332.0f - gap * 5.0f) / 6.0f;  // 52.83f
     const float x = 28.0f + static_cast<float>(idx) * (w + gap);
-    return D2D1::RectF(x, 526.0f, x + w, 546.0f);
+    return D2D1::RectF(x, 509.0f, x + w, 528.0f);
 }
 D2D1_RECT_F RectMixerFader(int ch) noexcept {
     // 2x2 compact layered mixer channels (0=Rain, 1=Fire, 2=Wind, 3=Crickets)
@@ -343,10 +344,16 @@ D2D1_RECT_F RectMixerFader(int ch) noexcept {
     constexpr float w = 162.0f;
     constexpr float gap = 8.0f;
     const float x = 28.0f + static_cast<float>(col) * (w + gap);
-    const float y = 550.0f + static_cast<float>(row) * 16.5f;
-    return D2D1::RectF(x, y, x + w, y + 15.0f);
+    const float y = 531.0f + static_cast<float>(row) * 16.0f;
+    return D2D1::RectF(x, y, x + w, y + 14.5f);
 }
-constexpr D2D1_RECT_F kRectAmbientVolSlider = {28.0f, 584.0f, 360.0f, 603.0f};
+constexpr D2D1_RECT_F kRectAmbientVolSlider = {28.0f, 565.0f, 360.0f, 583.0f};
+D2D1_RECT_F RectAmbientDuck(int idx) noexcept {
+    constexpr float gap = 4.0f;
+    constexpr float w = (216.0f - gap * 2.0f) / 3.0f;  // 69.33f (x = 144..360)
+    const float x = 144.0f + static_cast<float>(idx) * (w + gap);
+    return D2D1::RectF(x, 587.0f, x + w, 605.0f);
+}
 
 // --- Tab 2: Scene (10 Cozy Pixel-Art Companions + Placement + Minimal Desktop Widget) ---
 D2D1_RECT_F RectDioramaCard(int idx) noexcept {
@@ -547,7 +554,8 @@ HICON TrayUI::CreateCrispWeatherTrayIcon() noexcept {
         drawLine(bx, by, bx + std::cos(ang - 0.85f) * 3.1f, by + std::sin(ang - 0.85f) * 3.1f, 0x8CCBF8u);
     }
 
-    HBITMAP maskBmp = CreateBitmap(kSize, kSize, 1, 1, nullptr);
+    std::array<uint8_t, (kSize * kSize) / 8> maskBits{};
+    HBITMAP maskBmp = CreateBitmap(kSize, kSize, 1, 1, maskBits.data());
     ICONINFO ii{};
     ii.fIcon = TRUE;
     ii.hbmColor = colorBmp;
@@ -1099,15 +1107,22 @@ void TrayUI::FinalizeClose() noexcept {
 }
 
 void TrayUI::ToggleFlyout() noexcept {
-    if (flyoutVisible_) {
+    if (flyoutVisible_ || closingAnim_) {
         HideFlyout();
-    } else {
-        ShowFlyout();
+        return;
     }
+    // If clicking the tray icon just deactivated & auto-hid an unpinned flyout moments ago,
+    // keep it closed instead of immediately flashing it right back open on mouse-up!
+    if ((GetTickCount64() - lastAutoHideTickMs_) < 280ULL) {
+        lastAutoHideTickMs_ = 0;
+        return;
+    }
+    ShowFlyout();
 }
 
 void TrayUI::RequestFlyoutRedraw() noexcept {
     if ((flyoutVisible_ || closingAnim_) && flyoutHwnd_) {
+        flyoutDirty_ = true;
         InvalidateRect(flyoutHwnd_, nullptr, FALSE);
     }
 }
@@ -1165,6 +1180,7 @@ void TrayUI::SwitchTab(int targetIdx) noexcept {
         tabSlideOffset_ = (clamped > prevT) ? 18.0f : -18.0f;
         tabFadeAlpha_ = 0.25f;
         dropdownOpen_ = false;
+        flyoutDirty_ = true;
     }
 }
 
@@ -1208,6 +1224,19 @@ bool TrayUI::StepAnimation(float dt) noexcept {
     const float cDt = std::clamp(dt, 0.001f, 0.05f);
     animClock_ += cDt;
 
+    bool anySpringMoved = false;
+    auto approachTrack = [&](float& val, float target, float speed) noexcept {
+        if (std::abs(val - target) <= 0.0006f) {
+            val = target;
+            return;
+        }
+        val = ExpApproach(val, target, speed, cDt);
+        if (std::abs(val - target) <= 0.0006f) {
+            val = target;
+        }
+        anySpringMoved = true;
+    };
+
     // 1. Open / Close crisp Fluent rise & dismiss synced to Native Hz (avoids empty Acrylic ghost box!)
     const float openTarget = flyoutVisible_ ? 1.0f : 0.0f;
     const float openSpeed = flyoutVisible_ ? 26.0f : 38.0f;
@@ -1222,33 +1251,44 @@ bool TrayUI::StepAnimation(float dt) noexcept {
     }
 
     if (std::abs(openAnim_ - prevOpen) > 0.0005f) {
+        anySpringMoved = true;
         const float ease = 1.0f - (1.0f - openAnim_) * (1.0f - openAnim_);
         const int yOff = static_cast<int>(std::lround((1.0f - ease) * 10.0f * dpiScale_));
         SetWindowPos(flyoutHwnd_, HWND_TOPMOST, flyoutRestX_, flyoutRestY_ + yOff, 0, 0,
                      SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER);
+        // Once open slide snaps cleanly to rest position, refresh WindowTracker's occluder rect!
+        if (flyoutVisible_ && openAnim_ >= 1.0f && prevOpen < 1.0f) {
+            host_->OnFlyoutBoundsChanged();
+        }
     }
 
     const AppSettings& s = host_->GetAppSettings();
 
+    // Close orphaned Target Window dropdown immediately if target mode switched externally (e.g. Ctrl+Alt+D).
+    if (dropdownOpen_ && s.targetMode != TargetMode::SingleWindow) {
+        dropdownOpen_ = false;
+        flyoutDirty_ = true;
+    }
+
     // 2. Liquid Tab Pill & Tab Content Crossfade/Slide
-    tabIndicatorPos_ = ExpApproach(tabIndicatorPos_, static_cast<float>(activeTab_), 20.0f, cDt);
-    tabSlideOffset_ = ExpApproach(tabSlideOffset_, 0.0f, 18.0f, cDt);
-    tabFadeAlpha_ = ExpApproach(tabFadeAlpha_, 1.0f, 16.0f, cDt);
+    approachTrack(tabIndicatorPos_, static_cast<float>(activeTab_), 20.0f);
+    approachTrack(tabSlideOffset_, 0.0f, 18.0f);
+    approachTrack(tabFadeAlpha_, 1.0f, 16.0f);
 
     // 3. Smooth Theme Accent & Hero Mood Color Crossfade
     UpdateDwmThemeMode(ResolveThemeMode(s.uiTheme, cachedSysLightTheme_));
     const uint32_t acc = AdjustAccentForLightTheme(
         ResolveAdaptiveUiAccentRgb(s.themePalette, s.kind, host_->GetWindowsAccentRgb()),
         isLightTheme_);
-    accentR_ = ExpApproach(accentR_, static_cast<float>((acc >> 16) & 0xFFu) / 255.0f, 12.0f, cDt);
-    accentG_ = ExpApproach(accentG_, static_cast<float>((acc >> 8) & 0xFFu) / 255.0f, 12.0f, cDt);
-    accentB_ = ExpApproach(accentB_, static_cast<float>(acc & 0xFFu) / 255.0f, 12.0f, cDt);
+    approachTrack(accentR_, static_cast<float>((acc >> 16) & 0xFFu) / 255.0f, 12.0f);
+    approachTrack(accentG_, static_cast<float>((acc >> 8) & 0xFFu) / 255.0f, 12.0f);
+    approachTrack(accentB_, static_cast<float>(acc & 0xFFu) / 255.0f, 12.0f);
 
     float tR = 0.12f, tG = 0.17f, tB = 0.24f;
     GetWeatherMoodRgb(s.kind, &tR, &tG, &tB);
-    moodTopR_ = ExpApproach(moodTopR_, tR, 7.0f, cDt);
-    moodTopG_ = ExpApproach(moodTopG_, tG, 7.0f, cDt);
-    moodTopB_ = ExpApproach(moodTopB_, tB, 7.0f, cDt);
+    approachTrack(moodTopR_, tR, 7.0f);
+    approachTrack(moodTopG_, tG, 7.0f);
+    approachTrack(moodTopB_, tB, 7.0f);
 
     // 4. Individual Spring Toggle Switch Knobs
     const bool toggles[24] = {
@@ -1262,7 +1302,7 @@ bool TrayUI::StepAnimation(float dt) noexcept {
         s.zenAutoAmbient, s.scheduleEnabled
     };
     for (size_t i = 0; i < 24; ++i) {
-        toggleAnim_[i] = ExpApproach(toggleAnim_[i], toggles[i] ? 1.0f : 0.0f, 22.0f, cDt);
+        approachTrack(toggleAnim_[i], toggles[i] ? 1.0f : 0.0f, 22.0f);
     }
 
     // 5. Smooth Spring Sliders + Thumb Hover Expansion
@@ -1285,27 +1325,32 @@ bool TrayUI::StepAnimation(float dt) noexcept {
     };
     for (int i = 0; i < 15; ++i) {
         const float spd = (activeSlider_ == static_cast<SliderId>(i)) ? 42.0f : 18.0f;
-        sliderVisual_[i] = ExpApproach(sliderVisual_[i], std::clamp(sliderTargets[i], 0.0f, 1.0f), spd, cDt);
-        const bool hov = (activeSlider_ == static_cast<SliderId>(i)) ||
-                         (activeTab_ == FlyoutTab::Weather && i < 8 && hoveredControlId_ == 140 + i) ||
-                         (activeTab_ == FlyoutTab::Effects && i == 8 && hoveredControlId_ == 228) ||
-                         (activeTab_ == FlyoutTab::Effects && i == 9 && hoveredControlId_ == 255) ||
-                         (activeTab_ == FlyoutTab::Effects && i >= 11 && hoveredControlId_ == 256 + (i - 11)) ||
-                         (activeTab_ == FlyoutTab::Scene && i == 10 && hoveredControlId_ == 288);
-        sliderHoverAnim_[i] = ExpApproach(sliderHoverAnim_[i], hov ? 1.0f : 0.0f, 20.0f, cDt);
+        approachTrack(sliderVisual_[i], std::clamp(sliderTargets[i], 0.0f, 1.0f), spd);
+        if (i < 11) {
+            const bool hov = (activeSlider_ == static_cast<SliderId>(i)) ||
+                             (activeTab_ == FlyoutTab::Weather && i < 8 && hoveredControlId_ == 140 + i) ||
+                             (activeTab_ == FlyoutTab::Effects && i == 8 && hoveredControlId_ == 228) ||
+                             (activeTab_ == FlyoutTab::Effects && i == 9 && hoveredControlId_ == 257) ||
+                             (activeTab_ == FlyoutTab::Scene && i == 10 && hoveredControlId_ == 288);
+            approachTrack(sliderHoverAnim_[i], hov ? 1.0f : 0.0f, 20.0f);
+        }
     }
 
-    // 6. Live Audio Calibration Meter smoothing (Native Hz, zero extra locks when Effects tab hidden!)
+    // 6. Live Audio Calibration Meter smoothing (only actively animates when audio signal or decay is present)
     {
         float rawEnergy = 0.0f;
         float rawBeat = 0.0f;
         bool sig = false;
-        if (s.audioReactive) {
+        if (s.audioReactive && !s.manualPaused) {
             host_->GetLiveAudioMeter(&rawEnergy, &rawBeat, &sig);
         }
-        audioUiSignal_ = s.audioReactive && sig;
-        audioUiLevel_ = ExpApproach(audioUiLevel_, audioUiSignal_ ? rawEnergy : 0.0f, 24.0f, cDt);
-        audioUiBeat_ = ExpApproach(audioUiBeat_, audioUiSignal_ ? rawBeat : 0.0f, 22.0f, cDt);
+        const bool newSig = s.audioReactive && !s.manualPaused && sig;
+        if (newSig != audioUiSignal_) {
+            audioUiSignal_ = newSig;
+            anySpringMoved = true;
+        }
+        approachTrack(audioUiLevel_, audioUiSignal_ ? rawEnergy : 0.0f, 24.0f);
+        approachTrack(audioUiBeat_, audioUiSignal_ ? rawBeat : 0.0f, 22.0f);
     }
 
     // 7. Live Micro-Particles inside Hero Atmosphere Card (scaled to active weather & paused state)
@@ -1335,8 +1380,37 @@ bool TrayUI::StepAnimation(float dt) noexcept {
         }
     }
 
-    RenderFlyout();
-    return true;
+    springsActive_ = anySpringMoved;
+
+    bool caretFlipped = false;
+    if (editingCity_) {
+        const bool caretOn = (static_cast<int>(animClock_ * 2.2f) & 1) == 0;
+        if (caretOn != lastCaretOn_) {
+            lastCaretOn_ = caretOn;
+            caretFlipped = true;
+        }
+    }
+
+    // Repaint immediately at Native Hz during interactive transitions/drags/hovers/edits;
+    // throttle pure background hero-particle repainting to 60 Hz; and emit 0 repaints when paused & settled!
+    const bool immediatePaint = flyoutDirty_ || anySpringMoved || closingAnim_ ||
+                                (activeSlider_ != SliderId::None) || caretFlipped;
+    bool shouldPaint = immediatePaint;
+    if (!shouldPaint && !s.manualPaused) {
+        ambientPaintAccum_ += cDt;
+        if (ambientPaintAccum_ >= (1.0f / 60.0f)) {
+            ambientPaintAccum_ = 0.0f;
+            shouldPaint = true;
+        }
+    }
+
+    if (shouldPaint) {
+        flyoutDirty_ = false;
+        ambientPaintAccum_ = 0.0f;
+        RenderFlyout();
+        return true;
+    }
+    return false;
 }
 
 bool TrayUI::EnsureFlyoutRenderResources() noexcept {
@@ -1843,7 +1917,7 @@ void TrayUI::RenderFlyoutTo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) noe
     // =========================================================================
     // 3. TAB CONTENT VIEWPORT (Smooth Native-Hz Horizontal Glide + Crossfade)
     // =========================================================================
-    const D2D1_RECT_F tabClipRect = D2D1::RectF(0.0f, 152.0f, kFlyoutWidthDip, 610.0f);
+    const D2D1_RECT_F tabClipRect = D2D1::RectF(0.0f, 152.0f, kFlyoutWidthDip, 612.0f);
     rt->PushAxisAlignedClip(tabClipRect, D2D1_ANTIALIAS_MODE_ALIASED);
     bool pushedTabFade = false;
     if (tabFadeAlpha_ < 0.992f) {
@@ -1955,7 +2029,7 @@ void TrayUI::RenderFlyoutTo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) noe
             Tr(tr, L"Storm lightning & wet rims",   L"Şimşek & ıslak kenar parıltısı")
         };
         for (int i = 0; i < 8; ++i) {
-            if (i > 0) drawHairline(28.0f, 360.0f, 205.0f + static_cast<float>(i) * 20.5f);
+            if (i > 0) drawHairline(28.0f, 360.0f, 204.0f + static_cast<float>(i) * 19.2f);
             drawToggleRow(RectEffectRow(i), kEffectNames[i], 1 + i);
         }
 
@@ -1963,7 +2037,7 @@ void TrayUI::RenderFlyoutTo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) noe
         drawToggleRow(kRectAudioRow, Tr(tr, L"Audio-reactive sync", L"Müzik senkronizasyonu"), 9);
         if (s.audioReactive) {
             const float mx0 = 258.0f;
-            const float baseY = 396.0f;
+            const float baseY = 383.0f;
             for (int b = 0; b < 8; ++b) {
                 const float phase = std::abs(std::sin(animClock_ * (7.5f + static_cast<float>(b) * 1.1f) + static_cast<float>(b) * 0.85f));
                 const float weight = (b < 3) ? (0.55f + 0.45f * audioUiBeat_) : (0.45f + 0.55f * phase);
@@ -1998,9 +2072,11 @@ void TrayUI::RenderFlyoutTo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) noe
         drawPill(RectVizStyle(1), Tr(tr, L"Wave",      L"Dalga"),       s.audioVizStyle == AudioVizStyle::Wave);
         drawPill(RectVizStyle(2), Tr(tr, L"Edge Glow", L"Kenar Işığı"), s.audioVizStyle == AudioVizStyle::EdgeGlow);
 
-        // Zero-Asset Procedural Ambient Soundscape + 4-Channel Layered Mixer Card
+        // Zero-Asset Procedural Ambient Soundscape + 4-Channel Layered Mixer + Touch/Easter-Egg SFX Card
         drawCard(kRectAmbientCard, 12.0f);
-        drawToggleRow(kRectAmbientRow, Tr(tr, L"Ambient soundscape", L"Ortam sesleri (DSP)"), 17);
+        const bool hoveringSfxBtn = !dropdownOpen_ && PtInRectDip(hoverDip_.x, hoverDip_.y, kRectAmbientSfxBtn);
+        drawToggleRow(kRectAmbientRow, Tr(tr, L"Ambient soundscape", L"Ortam sesleri (DSP)"), 17, hoveringSfxBtn);
+        drawPill(kRectAmbientSfxBtn, Tr(tr, L"\x266A Touch SFX", L"\x266A Efekt Sesi"), s.interactiveSfx, 0u, true);
         const wchar_t* kAmbLabels[6] = {
             Tr(tr, L"Auto",   L"Oto"),
             Tr(tr, L"Rain",   L"Yağm"),
@@ -2017,6 +2093,7 @@ void TrayUI::RenderFlyoutTo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) noe
             drawPill(RectAmbientMode(i), kAmbLabels[i], s.ambientSoundMode == kAmbVals[i], 0u, s.ambientSound);
         }
 
+        const bool isDucked = host_->IsAmbientAudioDucked();
         if (s.ambientSoundMode == AmbientSoundMode::Mixer) {
             // Compact 2x2 layered channel mini-faders (click/drag horizontally to blend Rain + Fire + Wind + Night!)
             const wchar_t* kMixNames[4] = {
@@ -2049,15 +2126,38 @@ void TrayUI::RenderFlyoutTo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) noe
                 swprintf_s(pctBuf, L"%d%%", static_cast<int>(std::lround(val * 100.0f)));
                 drawTxt(pctBuf, fmtRight_.Get(), D2D1::RectF(trR + 2.0f, mr.top, mr.right, mr.bottom), HexColor(colTextMuted));
             }
+        } else if (isDucked && s.ambientSound) {
+            const wchar_t* duckMsg = (s.ambientDuckMode == AmbientDuckMode::Mute)
+                ? Tr(tr, L"\x25CF Muted while another app plays audio",   L"\x25CF Başka uygulama ses çalarken susturuldu")
+                : Tr(tr, L"\x25CF Lowered while another app plays audio", L"\x25CF Başka uygulama ses çalarken kısıldı");
+            drawTxt(duckMsg, fmtCaption_.Get(), D2D1::RectF(28.0f, 535.0f, 360.0f, 558.0f),
+                    D2D1::ColorF(accentR_, accentG_, accentB_, 0.95f));
         } else {
             drawTxt(Tr(tr, L"Syncs thunder with lightning · pick Mix to blend channels",
                            L"Şimşekle gök gürültüsü senkron · katmanlı ses için Miks seç"),
-                    fmtCaption_.Get(), D2D1::RectF(28.0f, 554.0f, 360.0f, 578.0f), HexColor(colTextMuted, 0.88f));
+                    fmtCaption_.Get(), D2D1::RectF(28.0f, 535.0f, 360.0f, 558.0f), HexColor(colTextMuted, 0.88f));
         }
 
         wchar_t volBuf[24]{};
         swprintf_s(volBuf, L"%d%%", static_cast<int>(std::lround(s.ambientSoundVolume * 100.0f)));
         drawSliderRow(kRectAmbientVolSlider, Tr(tr, L"Volume", L"Ses düzeyi"), 9, volBuf);
+
+        // Wallpaper-Engine-style Other Audio behavior: Keep / Lower / Mute
+        drawTxt(Tr(tr, L"Other audio", L"Diğer ses"),
+                fmtCaption_.Get(), D2D1::RectF(28.0f, 587.0f, 140.0f, 605.0f),
+                isDucked ? D2D1::ColorF(accentR_, accentG_, accentB_, 0.95f) : HexColor(colTextSecondary));
+        const wchar_t* kDuckLabels[3] = {
+            Tr(tr, L"Keep",  L"Koru"),
+            Tr(tr, L"Lower", L"Kıs"),
+            Tr(tr, L"Mute",  L"Sustur")
+        };
+        static constexpr AmbientDuckMode kDuckVals[3] = {
+            AmbientDuckMode::Keep, AmbientDuckMode::Lower, AmbientDuckMode::Mute
+        };
+        for (int i = 0; i < 3; ++i) {
+            drawPill(RectAmbientDuck(i), kDuckLabels[i], s.ambientDuckMode == kDuckVals[i], 0u,
+                     s.ambientSound || s.interactiveSfx);
+        }
     } else if (activeTab_ == FlyoutTab::Scene) {
         drawTxt(Tr(tr, L"Cozy pixel-art companions · hover & click on desktop", L"Pixel-art masaüstü sahneleri · üzerine gelip tıkla"),
                 fmtCaption_.Get(), D2D1::RectF(kPadX + 2.0f, 154.0f, kContentR, 170.0f), HexColor(colTextMuted));
@@ -2205,7 +2305,7 @@ void TrayUI::RenderFlyoutTo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) noe
         drawHairline(28.0f, 360.0f, 542.0f);
         drawToggleRow(kRectPomoChimeRow,   Tr(tr, L"Wind chime sound on complete",   L"Bitişte rüzgar çanı sesi"),     21);
         drawHairline(28.0f, 360.0f, 570.0f);
-        drawToggleRow(kRectPomoAutoAmbRow, Tr(tr, L"Auto-play ambient while focusing", L"Odakta ortam sesini aç"),      22);
+        drawToggleRow(kRectPomoAutoAmbRow, Tr(tr, L"Cozy fireplace / ambient in Focus", L"Odakta şömine / ortam sesi"), 22);
     } else {
         // Tab 4: System
         drawCard(kRectDisplayCard, 12.0f);
@@ -2278,7 +2378,13 @@ void TrayUI::RenderFlyoutTo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) noe
                 const bool caretOn = (static_cast<int>(animClock_ * 2.2f) & 1) == 0;
                 wchar_t editDisp[72]{};
                 if (cityEditBuf_[0] != L'\0') {
-                    swprintf_s(editDisp, L"%s%s", cityEditBuf_, caretOn ? L"|" : L"");
+                    // Keep the active tail & caret visible when typing long city names (>13 chars)
+                    const size_t cLen = std::wcslen(cityEditBuf_);
+                    if (cLen > 13u) {
+                        _snwprintf_s(editDisp, std::size(editDisp), _TRUNCATE, L"\x2026%s%s", cityEditBuf_ + (cLen - 12u), caretOn ? L"|" : L"");
+                    } else {
+                        _snwprintf_s(editDisp, std::size(editDisp), _TRUNCATE, L"%s%s", cityEditBuf_, caretOn ? L"|" : L"");
+                    }
                     drawTxt(editDisp, fmtBodyMed_.Get(),
                             D2D1::RectF(kRectCityChip.left + 7.0f, kRectCityChip.top, kRectCityChip.right - 5.0f, kRectCityChip.bottom),
                             HexColor(colTextPrimary));
@@ -2446,7 +2552,7 @@ void TrayUI::RenderFlyoutTo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) noe
     // =========================================================================
     // 5. TARGET WINDOW DROPDOWN POPOVER (Tab 3 System when open)
     // =========================================================================
-    if (dropdownOpen_ && activeTab_ == FlyoutTab::System) {
+    if (dropdownOpen_ && activeTab_ == FlyoutTab::System && s.targetMode == TargetMode::SingleWindow) {
         uint32_t winCount = 0;
         const SelectableWindowEntry* wins = host_->GetTargetWindows(&winCount);
         const int visibleRows = std::max(1, std::min<int>(static_cast<int>(winCount), kDropdownMaxVisibleRows));
@@ -2494,7 +2600,8 @@ void TrayUI::RenderFlyoutTo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) noe
 
 int TrayUI::ComputeHoveredControlId(float mx, float my) const noexcept {
     if (!host_) return -1;
-    if (dropdownOpen_ && activeTab_ == FlyoutTab::System) {
+    if (dropdownOpen_ && activeTab_ == FlyoutTab::System &&
+        host_->GetAppSettings().targetMode == TargetMode::SingleWindow) {
         uint32_t winCount = 0;
         host_->GetTargetWindows(&winCount);
         const int visibleRows = std::min<int>(static_cast<int>(winCount), kDropdownMaxVisibleRows);
@@ -2531,12 +2638,17 @@ int TrayUI::ComputeHoveredControlId(float mx, float my) const noexcept {
         if (PtInRectDip(mx, my, kRectAudioGainSlider)) return 228;
         for (int i = 0; i < 5; ++i) if (PtInRectDip(mx, my, RectVizPos(i)))   return 230 + i;
         for (int i = 0; i < 3; ++i) if (PtInRectDip(mx, my, RectVizStyle(i))) return 240 + i;
+        if (PtInRectDip(mx, my, kRectAmbientSfxBtn)) return 262;
         if (PtInRectDip(mx, my, kRectAmbientRow)) return 250;
         for (int i = 0; i < 6; ++i) if (PtInRectDip(mx, my, RectAmbientMode(i))) return 251 + i;
         if (host_->GetAppSettings().ambientSoundMode == AmbientSoundMode::Mixer) {
-            for (int ch = 0; ch < 4; ++ch) if (PtInRectDip(mx, my, RectMixerFader(ch))) return 256 + ch;
+            for (int ch = 0; ch < 4; ++ch) {
+                const D2D1_RECT_F mr = RectMixerFader(ch);
+                if (PtInRectDip(mx, my, mr) && mx >= mr.left + 32.0f) return 258 + ch;
+            }
         }
-        if (PtInRectDip(mx, my, kRectAmbientVolSlider)) return 255;
+        if (PtInRectDip(mx, my, kRectAmbientVolSlider) && mx >= kSliderTrackLeft - 10.0f && mx <= kSliderTrackRight + 10.0f) return 257;
+        for (int i = 0; i < 3; ++i) if (PtInRectDip(mx, my, RectAmbientDuck(i))) return 263 + i;
     } else if (activeTab_ == FlyoutTab::Scene) {
         for (int i = 0; i < 10; ++i) if (PtInRectDip(mx, my, RectDioramaCard(i)))  return 260 + i;
         for (int i = 0; i < 3; ++i) if (PtInRectDip(mx, my, RectDioramaPos(i)))   return 275 + i;
@@ -2624,7 +2736,7 @@ void TrayUI::OnFlyoutMouseDown(float mx, float my) noexcept {
     AppSettings s = host_->GetAppSettings();
 
     // 1. Target Window Dropdown
-    if (dropdownOpen_ && activeTab_ == FlyoutTab::System) {
+    if (dropdownOpen_ && activeTab_ == FlyoutTab::System && s.targetMode == TargetMode::SingleWindow) {
         uint32_t winCount = 0;
         const SelectableWindowEntry* wins = host_->GetTargetWindows(&winCount);
         const int visibleRows = std::max(1, std::min<int>(static_cast<int>(winCount), kDropdownMaxVisibleRows));
@@ -2777,6 +2889,11 @@ void TrayUI::OnFlyoutMouseDown(float mx, float my) noexcept {
                 return;
             }
         }
+        if (PtInRectDip(mx, my, kRectAmbientSfxBtn)) {
+            s.interactiveSfx = !s.interactiveSfx;
+            host_->OnSettingsChanged(s, true);
+            return;
+        }
         if (PtInRectDip(mx, my, kRectAmbientRow)) {
             s.ambientSound = !s.ambientSound;
             host_->OnSettingsChanged(s, true);
@@ -2807,6 +2924,13 @@ void TrayUI::OnFlyoutMouseDown(float mx, float my) noexcept {
             SetCapture(flyoutHwnd_);
             ApplySliderAtX(SliderId::AmbientVol, mx);
             return;
+        }
+        for (int i = 0; i < 3; ++i) {
+            if (PtInRectDip(mx, my, RectAmbientDuck(i))) {
+                s.ambientDuckMode = static_cast<AmbientDuckMode>(i);
+                host_->OnSettingsChanged(s, true);
+                return;
+            }
         }
     } else if (activeTab_ == FlyoutTab::Scene) {
         for (int i = 0; i < 10; ++i) {
@@ -2991,15 +3115,21 @@ void TrayUI::OnFlyoutMouseMove(float mx, float my) noexcept {
     hoverDip_ = D2D1::Point2F(mx, my);
     if (activeSlider_ != SliderId::None) {
         ApplySliderAtX(activeSlider_, mx);
+        flyoutDirty_ = true;
         return;
     }
-    hoveredControlId_ = ComputeHoveredControlId(mx, my);
+    const int newHov = ComputeHoveredControlId(mx, my);
+    if (newHov != hoveredControlId_) {
+        hoveredControlId_ = newHov;
+        flyoutDirty_ = true;
+    }
 }
 
 void TrayUI::OnFlyoutMouseUp() noexcept {
     if (activeSlider_ != SliderId::None) {
         ReleaseCapture();
         activeSlider_ = SliderId::None;
+        flyoutDirty_ = true;
     }
 }
 
@@ -3008,8 +3138,10 @@ void TrayUI::OnFlyoutMouseWheel(short wheelDelta) noexcept {
     uint32_t winCount = 0;
     host_->GetTargetWindows(&winCount);
     const int maxScroll = std::max(0, static_cast<int>(winCount) - kDropdownMaxVisibleRows);
+    const int prev = dropdownScrollOffset_;
     if (wheelDelta > 0) dropdownScrollOffset_ = std::max(0, dropdownScrollOffset_ - 1);
     else if (wheelDelta < 0) dropdownScrollOffset_ = std::min(maxScroll, dropdownScrollOffset_ + 1);
+    if (dropdownScrollOffset_ != prev) flyoutDirty_ = true;
 }
 
 LRESULT CALLBACK TrayUI::StaticTrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) noexcept {
@@ -3047,7 +3179,7 @@ LRESULT TrayUI::HandleTrayMessage(UINT msg, WPARAM wParam, LPARAM lParam) noexce
     switch (msg) {
         case kWmTrayCallback: {
             const UINT eventMsg = LOWORD(lParam);
-            if (eventMsg == WM_LBUTTONUP || eventMsg == WM_LBUTTONDBLCLK) ToggleFlyout();
+            if (eventMsg == WM_LBUTTONUP) ToggleFlyout();
             else if (eventMsg == WM_RBUTTONUP || eventMsg == WM_CONTEXTMENU) ShowContextMenu();
             return 0;
         }
@@ -3077,6 +3209,9 @@ LRESULT TrayUI::HandleTrayMessage(UINT msg, WPARAM wParam, LPARAM lParam) noexce
                         host_->OnTypingKeyActivity();
                     }
                 }
+            }
+            if (GET_RAWINPUT_CODE_WPARAM(wParam) == RIM_INPUT) {
+                return DefWindowProcW(trayHwnd_, msg, wParam, lParam);
             }
             return 0;
         }
@@ -3137,9 +3272,9 @@ LRESULT TrayUI::HandleTrayMessage(UINT msg, WPARAM wParam, LPARAM lParam) noexce
                 case kCmdDioramaRamen:      s.dioramaScene = DioramaScene::RamenStall;   host_->OnSettingsChanged(s, true); break;
                 case kCmdDioramaCoffee:     s.dioramaScene = DioramaScene::CoffeeWindow; host_->OnSettingsChanged(s, true); break;
                 case kCmdDioramaLighthouse: s.dioramaScene = DioramaScene::Lighthouse;   host_->OnSettingsChanged(s, true); break;
-                case kCmdDioramaPosLeft:   s.dioramaPos = DioramaPosition::BottomLeft;   if (s.dioramaScene == DioramaScene::Off) s.dioramaScene = DioramaScene::Auto; host_->OnSettingsChanged(s, true); break;
-                case kCmdDioramaPosCenter: s.dioramaPos = DioramaPosition::BottomCenter; if (s.dioramaScene == DioramaScene::Off) s.dioramaScene = DioramaScene::Auto; host_->OnSettingsChanged(s, true); break;
-                case kCmdDioramaPosRight:  s.dioramaPos = DioramaPosition::BottomRight;  if (s.dioramaScene == DioramaScene::Off) s.dioramaScene = DioramaScene::Auto; host_->OnSettingsChanged(s, true); break;
+                case kCmdDioramaPosLeft:   s.dioramaPos = DioramaPosition::BottomLeft;   s.dioramaOffsetX = 0.0f; if (s.dioramaScene == DioramaScene::Off) s.dioramaScene = DioramaScene::Auto; host_->OnSettingsChanged(s, true); break;
+                case kCmdDioramaPosCenter: s.dioramaPos = DioramaPosition::BottomCenter; s.dioramaOffsetX = 0.0f; if (s.dioramaScene == DioramaScene::Off) s.dioramaScene = DioramaScene::Auto; host_->OnSettingsChanged(s, true); break;
+                case kCmdDioramaPosRight:  s.dioramaPos = DioramaPosition::BottomRight;  s.dioramaOffsetX = 0.0f; if (s.dioramaScene == DioramaScene::Off) s.dioramaScene = DioramaScene::Auto; host_->OnSettingsChanged(s, true); break;
                 case kCmdToggleStartWindows: {
                     const bool nowEnabled = !ConfigManager::IsStartWithWindowsEnabled();
                     if (ConfigManager::SetStartWithWindows(nowEnabled)) startWithWindowsCached_ = nowEnabled;
@@ -3185,11 +3320,15 @@ LRESULT TrayUI::HandleFlyoutMessage(UINT msg, WPARAM wParam, LPARAM lParam) noex
         case WM_MOUSELEAVE:
             trackingMouseLeave_ = false;
             hoverDip_ = {-100.0f, -100.0f};
-            hoveredControlId_ = -1;
+            if (hoveredControlId_ != -1) {
+                hoveredControlId_ = -1;
+                flyoutDirty_ = true;
+            }
             return 0;
         case WM_LBUTTONDOWN: {
             const D2D1_POINT_2F pt = ClientPxToDip(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
             OnFlyoutMouseDown(pt.x, pt.y);
+            flyoutDirty_ = true;
             return 0;
         }
         case WM_LBUTTONUP:
@@ -3198,7 +3337,7 @@ LRESULT TrayUI::HandleFlyoutMessage(UINT msg, WPARAM wParam, LPARAM lParam) noex
         case WM_RBUTTONDOWN: {
             // Right-clicking the City chip cycles quick preset cities (Auto IP / Istanbul / Ankara / Izmir / London / Tokyo / New York)
             const D2D1_POINT_2F pt = ClientPxToDip(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
-            if (host_ && activeTab_ == FlyoutTab::System && PtInRectDip(pt.x, pt.y, kRectCityChip)) {
+            if (host_ && !dropdownOpen_ && activeTab_ == FlyoutTab::System && PtInRectDip(pt.x, pt.y, kRectCityChip)) {
                 editingCity_ = false;
                 AppSettings s = host_->GetAppSettings();
                 size_t nextIdx = 1;
@@ -3257,6 +3396,30 @@ LRESULT TrayUI::HandleFlyoutMessage(UINT msg, WPARAM wParam, LPARAM lParam) noex
                 } else if (ch == L'\b') {
                     const size_t len = std::wcslen(cityEditBuf_);
                     if (len > 0) cityEditBuf_[len - 1] = L'\0';
+                } else if (ch == 0x7F) {
+                    // Ctrl+Backspace: delete last word
+                    size_t len = std::wcslen(cityEditBuf_);
+                    while (len > 0 && cityEditBuf_[len - 1] == L' ') --len;
+                    while (len > 0 && cityEditBuf_[len - 1] != L' ') --len;
+                    cityEditBuf_[len] = L'\0';
+                } else if (ch == 0x16) {
+                    // Ctrl+V: paste clipboard text safely
+                    if (OpenClipboard(flyoutHwnd_)) {
+                        HANDLE hData = GetClipboardData(CF_UNICODETEXT);
+                        if (hData) {
+                            if (const auto* txt = static_cast<const wchar_t*>(GlobalLock(hData))) {
+                                size_t len = std::wcslen(cityEditBuf_);
+                                for (size_t i = 0; txt[i] != L'\0' && len + 1 < std::size(cityEditBuf_); ++i) {
+                                    if (txt[i] >= 0x20 && txt[i] != 0x7F) {
+                                        cityEditBuf_[len++] = txt[i];
+                                    }
+                                }
+                                cityEditBuf_[len] = L'\0';
+                                GlobalUnlock(hData);
+                            }
+                        }
+                        CloseClipboard();
+                    }
                 } else if (ch >= 0x20 && ch != 0x7F) {
                     const size_t len = std::wcslen(cityEditBuf_);
                     if (len + 1 < std::size(cityEditBuf_)) {
@@ -3264,6 +3427,7 @@ LRESULT TrayUI::HandleFlyoutMessage(UINT msg, WPARAM wParam, LPARAM lParam) noex
                         cityEditBuf_[len + 1] = L'\0';
                     }
                 }
+                flyoutDirty_ = true;
                 return 0;
             }
             break;
@@ -3309,6 +3473,7 @@ LRESULT TrayUI::HandleFlyoutMessage(UINT msg, WPARAM wParam, LPARAM lParam) noex
             if (LOWORD(wParam) == WA_INACTIVE) {
                 CommitCityEdit(true);
                 if (!pinned_ && flyoutVisible_) {
+                    lastAutoHideTickMs_ = GetTickCount64();
                     HideFlyout();
                     return 0;
                 }
@@ -3318,7 +3483,9 @@ LRESULT TrayUI::HandleFlyoutMessage(UINT msg, WPARAM wParam, LPARAM lParam) noex
             const UINT newDpi = HIWORD(wParam);
             const float rawDpiScale = (newDpi > 0) ? (static_cast<float>(newDpi) / 96.0f) : 1.0f;
             const auto* suggested = reinterpret_cast<const RECT*>(lParam);
-            const HMONITOR mon = MonitorFromWindow(flyoutHwnd_, MONITOR_DEFAULTTONEAREST);
+            const HMONITOR mon = suggested
+                                     ? MonitorFromRect(suggested, MONITOR_DEFAULTTONEAREST)
+                                     : MonitorFromWindow(flyoutHwnd_, MONITOR_DEFAULTTONEAREST);
             MONITORINFO mi{};
             mi.cbSize = sizeof(mi);
             if (!GetMonitorInfoW(mon, &mi)) SystemParametersInfoW(SPI_GETWORKAREA, 0, &mi.rcWork, 0);

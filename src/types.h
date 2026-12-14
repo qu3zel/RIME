@@ -256,6 +256,13 @@ enum class AmbientSoundMode : uint8_t {
     Mixer = 5
 };
 
+// Wallpaper-Engine-style behavior when another external application plays audio (Spotify, YouTube, Games, Discord).
+enum class AmbientDuckMode : uint8_t {
+    Keep = 0,   // Keep playing at 100% volume alongside other audio
+    Lower = 1,  // Smoothly duck to ~22% volume while other apps play audio (default)
+    Mute = 2    // Smoothly mute to 0% while other apps play audio
+};
+
 enum class DesktopWidgetPos : uint8_t {
     TopLeft = 0,
     TopCenter = 1,
@@ -398,6 +405,26 @@ struct AudioFrameData {
     bool signalPresent = false;             // True while audio above silence gate
 };
 
+// Zero-asset procedural one-shot sound effects (synthesized in pure C++17 DSP via WASAPI).
+enum class SfxEvent : uint8_t {
+    None = 0,
+    IcicleSnap = 1,     // Crisp crystalline ice shard break
+    WaterPlink = 2,     // Soft water droplet ripple / rain puddle splash
+    FrostChime = 3,     // Delicate frosty / sakura / starfall click chime
+    MeltThaw = 4,       // Warm airy thaw shimmer on Melt & Clear
+    PomodoroTick = 5,   // Minimalist soft wooden/mechanical focus toggle click
+    CampfirePoke = 6,   // Warm hearth ember burst / candle flare
+    PuppyYip = 7,       // Cute playful soft puppy yip (Campfire dog easter egg)
+    CatPurr = 8,        // Cozy gentle cat trill / purr (Coffee / Lamp / Sakura / Ramen cat)
+    MugClink = 9,       // Warm ceramic mug clink (Coffee Window)
+    SteamHiss = 10,     // Soft hot-steam puff (Ramen bowl / Cabin chimney)
+    WindBell = 11,      // Japanese furin temple wind-chime (Sakura Shrine)
+    StarSparkle = 12,   // Dreamy harmonic arpeggio (Stargazer shooting star / telescope)
+    Foghorn = 13,       // Warm distant coastal lighthouse horn (Lighthouse beacon)
+    SnowCrunch = 14,    // Tactile crisp snow crunch (Winter Cabin snowman / snowy pine)
+    LightSwitch = 15    // Subtle cozy cabin / cottage / tent light click
+};
+
 // Complete user-configurable settings persisted to rime.ini and consumed by WeatherEngine.
 struct AppSettings {
     WeatherKind kind = WeatherKind::Snow;
@@ -441,6 +468,8 @@ struct AppSettings {
     float ambientMixWind = 0.25f;      // 0.00 .. 1.00
     float ambientMixCrickets = 0.00f;  // 0.00 .. 1.00
     bool ambientChime = true;          // Soft procedural wind chime on Pomodoro completion
+    bool interactiveSfx = true;        // Subtle procedural diorama, easter-egg & weather interaction SFX
+    AmbientDuckMode ambientDuckMode = AmbientDuckMode::Lower;  // Auto-duck Rime audio when other apps play audio
 
     bool desktopWidget = false;        // Desktop-only minimal Clock / Weather / Now Playing card
     bool widgetShowClock = true;
@@ -455,7 +484,7 @@ struct AppSettings {
 
     PomodoroPreset pomodoroPreset = PomodoroPreset::Classic25_5;
     bool zenDimWallpaper = true;       // Softly dim desktop wallpaper in Fullscreen Zen mode
-    bool zenAutoAmbient = false;       // Auto-enable Ambient Sound while focusing
+    bool zenAutoAmbient = true;        // Auto-enable cozy Fireplace / Ambient Sound while focusing
     bool zenShowDiorama = true;        // Show active pixel-art diorama in Fullscreen Zen mode
 
     DioramaScene dioramaScene = DioramaScene::Auto;
@@ -503,6 +532,9 @@ struct AppSettings {
         ambientMixCrickets = clampFinite(ambientMixCrickets, 0.00f, 1.00f, 0.00f);
         if (static_cast<uint8_t>(ambientSoundMode) > static_cast<uint8_t>(AmbientSoundMode::Mixer)) {
             ambientSoundMode = AmbientSoundMode::Auto;
+        }
+        if (static_cast<uint8_t>(ambientDuckMode) > static_cast<uint8_t>(AmbientDuckMode::Mute)) {
+            ambientDuckMode = AmbientDuckMode::Lower;
         }
         if (static_cast<uint8_t>(widgetPos) > static_cast<uint8_t>(DesktopWidgetPos::BottomLeft)) {
             widgetPos = DesktopWidgetPos::TopLeft;

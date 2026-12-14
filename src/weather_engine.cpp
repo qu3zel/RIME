@@ -255,6 +255,7 @@ void WeatherEngine::ApplySettings(const AppSettings& settings) noexcept {
 
 void WeatherEngine::TriggerSmoothMelt() noexcept {
     meltAllActive_ = true;
+    PushSfx(SfxEvent::MeltThaw);
 }
 
 void WeatherEngine::ClearSnowImmediate() noexcept {
@@ -1235,16 +1236,6 @@ WeatherEngine::SurfaceSnowState* WeatherEngine::AllocateSurfaceSlot(const Tracke
             std::fill_n(slot.bottomHeights.data(), slot.numCols, 0.0f);
             slot.topExposed = surf.topExposed;
             slot.bottomExposed = surf.bottomExposed;
-            slot.localTopExposed = surf.topExposed;
-            for (uint32_t s = 0; s < slot.localTopExposed.count; ++s) {
-                slot.localTopExposed.spans[s].x0 -= surf.bounds.left;
-                slot.localTopExposed.spans[s].x1 -= surf.bounds.left;
-            }
-            slot.localBottomExposed = surf.bottomExposed;
-            for (uint32_t s = 0; s < slot.localBottomExposed.count; ++s) {
-                slot.localBottomExposed.spans[s].x0 -= surf.bounds.left;
-                slot.localBottomExposed.spans[s].x1 -= surf.bounds.left;
-            }
             return &slot;
         }
     }
@@ -1256,21 +1247,23 @@ void WeatherEngine::SpawnClump(float x, float y, float vx, float vy, float volum
         return;
     }
 
-    for (size_t attempt = 0; attempt < kMaxClumps; ++attempt) {
-        const uint32_t idx = (clumpCursor_ + static_cast<uint32_t>(attempt)) % static_cast<uint32_t>(kMaxClumps);
-        if (!clumps_[idx].active) {
-            clumpCursor_ = (idx + 1u) % static_cast<uint32_t>(kMaxClumps);
-            SnowClump& c = clumps_[idx];
-            c.active = true;
-            c.x = x;
-            c.y = y;
-            c.vx = vx;
-            c.vy = vy;
-            c.volume = volume;
-            c.radius = std::clamp(1.9f + 0.85f * std::sqrt(volume), 2.1f, 5.2f);
-            c.opacity = std::clamp(0.76f + 0.04f * volume, 0.78f, 0.96f);
-            ++activeClumpCount_;
-            return;
+    if (activeClumpCount_ < kMaxClumps) {
+        for (size_t attempt = 0; attempt < kMaxClumps; ++attempt) {
+            const uint32_t idx = (clumpCursor_ + static_cast<uint32_t>(attempt)) % static_cast<uint32_t>(kMaxClumps);
+            if (!clumps_[idx].active) {
+                clumpCursor_ = (idx + 1u) % static_cast<uint32_t>(kMaxClumps);
+                SnowClump& c = clumps_[idx];
+                c.active = true;
+                c.x = x;
+                c.y = y;
+                c.vx = vx;
+                c.vy = vy;
+                c.volume = volume;
+                c.radius = std::clamp(1.9f + 0.85f * std::sqrt(volume), 2.1f, 5.2f);
+                c.opacity = std::clamp(0.76f + 0.04f * volume, 0.78f, 0.96f);
+                ++activeClumpCount_;
+                return;
+            }
         }
     }
 
@@ -1637,31 +1630,8 @@ void WeatherEngine::SyncSurfaces(
             occChanged = true;
         }
 
-        SpanList newLocalTop = surf.topExposed;
-        for (uint32_t s = 0; s < newLocalTop.count; ++s) {
-            newLocalTop.spans[s].x0 -= surf.bounds.left;
-            newLocalTop.spans[s].x1 -= surf.bounds.left;
-        }
         slot->topExposed = surf.topExposed;
-        if (!slot->localTopExposed.Equals(newLocalTop)) {
-            slot->localTopExposed = newLocalTop;
-            if (slot->topMaxH > 0.25f) {
-                slot->topGeoDirty = true;
-            }
-        }
-
-        SpanList newLocalBottom = surf.bottomExposed;
-        for (uint32_t s = 0; s < newLocalBottom.count; ++s) {
-            newLocalBottom.spans[s].x0 -= surf.bounds.left;
-            newLocalBottom.spans[s].x1 -= surf.bounds.left;
-        }
         slot->bottomExposed = surf.bottomExposed;
-        if (!slot->localBottomExposed.Equals(newLocalBottom)) {
-            slot->localBottomExposed = newLocalBottom;
-            if (slot->bottomMaxH > 0.25f) {
-                slot->bottomGeoDirty = true;
-            }
-        }
     }
 
     for (auto& slot : surfaceSlots_) {
@@ -2103,6 +2073,29 @@ void WeatherEngine::Update(float dt, const VirtualScreenBounds& screenBounds) no
         auroraPhase_ -= 62.831853f;
     }
 
+    // Refresh Desktop Widget wall-clock cache at 4 Hz instead of calling GetLocalTime() every frame (240 Hz)!
+    hudLocalTimeAccum_ += clampedDt;
+    if (hudLocalTimeAccum_ >= 0.25f) {
+        hudLocalTimeAccum_ = 0.0f;
+        GetLocalTime(&cachedHudLocalTime_);
+    }
+
+    // Step per-edge snow geometry rebuild cooldowns (30 Hz max Bézier tessellation cadence)
+    for (uint32_t sIdx = 0; sIdx < activeSlotCount_; ++sIdx) {
+        SurfaceSnowState& slot = surfaceSlots_[activeSlotIndices_[sIdx]];
+        if (slot.topGeoRebuildTimer > 0.0f) slot.topGeoRebuildTimer = std::max(0.0f, slot.topGeoRebuildTimer - clampedDt);
+        if (slot.bottomGeoRebuildTimer > 0.0f) slot.bottomGeoRebuildTimer = std::max(0.0f, slot.bottomGeoRebuildTimer - clampedDt);
+    }
+
+    // Desktop Only Mode early-out: when a maximized/fullscreen window covers 100% of the desktop work area,
+    // skip ALL 1,500-particle curl physics, collision loops, and floor accumulation (~0% CPU!).
+    if (!pomodoroState_.zenFullscreen && settings_.targetMode == TargetMode::DesktopOnly && desktopFullyCovered_) {
+        if (settings_.dioramaScene == DioramaScene::Off) {
+            diorama_.ResetForOff();
+        }
+        return;
+    }
+
     UpdateCursorVelocity(clampedDt);
 
     const bool isRain = (settings_.kind == WeatherKind::Rain);
@@ -2213,8 +2206,8 @@ void WeatherEngine::Update(float dt, const VirtualScreenBounds& screenBounds) no
     const float cursorBroadMaxY = std::max(prevBodyCy, curBodyCy) + bodyHalfH + cursorReach;
     uint32_t cursorRainSplashBudget = 6u;
 
-    // Interactive cursor snowdrift carving / plowing on accumulated window & taskbar snow
-    if (cursorBodyActive && isSnow && !meltAllActive_ && cursorSpeed > 70.0f) {
+    // Interactive cursor snowdrift carving / plowing on accumulated window & taskbar snow (suppressed in Zen Fullscreen)
+    if (!pomodoroState_.zenFullscreen && cursorBodyActive && isSnow && !meltAllActive_ && cursorSpeed > 70.0f) {
         CarveSnowdriftsWithCursor(cursorSpeed);
     }
 
@@ -2293,6 +2286,12 @@ void WeatherEngine::Update(float dt, const VirtualScreenBounds& screenBounds) no
         }
     }
 
+    // Hoist per-frame particle loop kill bounds once outside the 1,500-particle hot loop
+    const float nightSkyKillY = domain.topY + (domain.bottomKillY - domain.topY) * ((settings_.kind == WeatherKind::Aurora) ? 0.56f : 0.76f);
+    const float killY = isNightSky ? nightSkyKillY
+                                   : (domain.canSpawn ? domain.bottomKillY : (static_cast<float>(screenBounds.Bottom()) + 28.0f));
+    const float topKillY = domain.canSpawn ? (domain.topY - 38.0f) : (static_cast<float>(screenBounds.top) - 38.0f);
+
     // 1. Update primary weather particles (Snowflakes or Rain Streaks) with aerodynamic drag & 2D curl eddies.
     uint32_t spawnedCount = 0;
     for (uint32_t i = 0; i < desiredParticleCount_; ++i) {
@@ -2309,9 +2308,11 @@ void WeatherEngine::Update(float dt, const VirtualScreenBounds& screenBounds) no
         const float windScale = (p.layer == 0) ? 0.50f : (p.layer == 1 ? 0.82f : 1.12f);
         float turbUx = 0.0f;
         float turbUy = 0.0f;
-        SampleTurbulenceField(p.x, p.y, simTime_, baseWindX, &turbUx, &turbUy);
-        turbUx *= audioTurbBoost;
-        turbUy *= audioTurbBoost;
+        if (!isNightSky) {
+            SampleTurbulenceField(p.x, p.y, simTime_, baseWindX, &turbUx, &turbUy);
+            turbUx *= audioTurbBoost;
+            turbUy *= audioTurbBoost;
+        }
 
         // Coupled flutter + aerodynamic parachute glide-lift + 3D leaf/sakura roll tumbling
         float flutterVx = 0.0f;
@@ -2685,7 +2686,7 @@ void WeatherEngine::Update(float dt, const VirtualScreenBounds& screenBounds) no
 
                     const float botBandMinY = static_cast<float>(slot.bounds.bottom) - slot.bottomMaxH - 2.0f;
                     const float botBandMaxY = static_cast<float>(slot.bounds.bottom) + 2.0f;
-                    const bool inBottomBand = (!slot.isDesktopFloor && p.y >= botBandMinY && prevY <= botBandMaxY);
+                    const bool inBottomBand = (settings_.bottomEdgeSnow && !slot.isDesktopFloor && p.y >= botBandMinY && prevY <= botBandMaxY);
 
                     if (!inTopBand && !inBottomBand) {
                         continue;
@@ -2796,10 +2797,6 @@ void WeatherEngine::Update(float dt, const VirtualScreenBounds& screenBounds) no
             }
         }
 
-        const float nightSkyKillY = domain.topY + (domain.bottomKillY - domain.topY) * ((settings_.kind == WeatherKind::Aurora) ? 0.56f : 0.76f);
-        const float killY = isNightSky ? nightSkyKillY
-                                       : (domain.canSpawn ? domain.bottomKillY : (static_cast<float>(screenBounds.Bottom()) + 28.0f));
-        const float topKillY = domain.canSpawn ? (domain.topY - 38.0f) : (static_cast<float>(screenBounds.top) - 38.0f);
         const bool outVertical = isFireflies ? (p.y < topKillY || p.y > killY)
                                              : (isEmbers ? (p.y < topKillY) : (p.y > killY));
         const bool outOfTargetBounds = (effMode == TargetMode::SingleWindow && domain.canSpawn &&
@@ -2852,13 +2849,16 @@ void WeatherEngine::Update(float dt, const VirtualScreenBounds& screenBounds) no
             const int ix = static_cast<int>(std::floor(c.x));
             bool landed = false;
 
-            if (c.vy > 0.0f) {
+            if (!pomodoroState_.zenFullscreen && c.vy > 0.0f) {
                 SurfaceSnowState* bestHit = nullptr;
                 float bestHitY = 1e9f;
 
-                // Handoff rule: falling clumps collide with ALL lower visible windows and the desktop/taskbar floor!
+                // Handoff rule: falling clumps collide with visible windows (or strictly floor in DesktopOnly mode)!
                 for (uint32_t sIdx = 0; sIdx < activeSlotCount_; ++sIdx) {
                     SurfaceSnowState& slot = surfaceSlots_[activeSlotIndices_[sIdx]];
+                    if (settings_.targetMode == TargetMode::DesktopOnly && !slot.isDesktopFloor) {
+                        continue;
+                    }
                     if (ix < slot.bounds.left || ix >= slot.bounds.right) {
                         continue;
                     }
@@ -3014,9 +3014,11 @@ void WeatherEngine::Update(float dt, const VirtualScreenBounds& screenBounds) no
         UpdateAudioVisualizer(clampedDt);
         UpdateDayNightTint(clampedDt);
         UpdateStarfall(clampedDt, screenBounds, frameKickHit);
-        UpdateWindowDroplets(clampedDt);
-        UpdateIcicles(clampedDt, cursorSpeed);
-        UpdateSettledLeaves(clampedDt, cursorSpeed, baseWindX);
+        if (!pomodoroState_.zenFullscreen) {
+            UpdateWindowDroplets(clampedDt);
+            UpdateIcicles(clampedDt, cursorSpeed);
+            UpdateSettledLeaves(clampedDt, cursorSpeed, baseWindX);
+        }
         UpdateClickRipplesAndTyping(clampedDt, screenBounds);
 
         // Cozy 3-second Pomodoro completion celebration (gentle sparkling shockwave rings + shimmer)
@@ -3053,7 +3055,7 @@ void WeatherEngine::Update(float dt, const VirtualScreenBounds& screenBounds) no
             const float curLocalY = static_cast<float>(lastCursorPt_.y - screenBounds.top);
             bool active = (curLocalX >= localRect.left - 8.0f && curLocalX <= localRect.right + 8.0f &&
                            curLocalY >= localRect.top - 8.0f && curLocalY <= localRect.bottom + 8.0f);
-            if (active) {
+            if (active && !pomodoroState_.zenFullscreen) {
                 for (uint32_t sIdx = 0; sIdx < activeSlotCount_; ++sIdx) {
                     const SurfaceSnowState& fg = surfaceSlots_[activeSlotIndices_[sIdx]];
                     if (!fg.isDesktopFloor &&
@@ -3064,7 +3066,7 @@ void WeatherEngine::Update(float dt, const VirtualScreenBounds& screenBounds) no
                     }
                 }
             }
-            if (active) {
+            if (active && !pomodoroState_.zenFullscreen) {
                 for (uint32_t i = 0; i < shellOccluderCount_; ++i) {
                     const RECT& sh = shellOccluders_[i];
                     if (lastCursorPt_.x >= sh.left && lastCursorPt_.x < sh.right &&
@@ -3074,7 +3076,7 @@ void WeatherEngine::Update(float dt, const VirtualScreenBounds& screenBounds) no
                     }
                 }
             }
-            if (active) {
+            if (active && !pomodoroState_.zenFullscreen) {
                 for (uint32_t i = 0; i < taskbarOccluderCount_; ++i) {
                     const RECT& tb = taskbarOccluders_[i];
                     if (lastCursorPt_.x >= tb.left && lastCursorPt_.x < tb.right &&
@@ -3103,6 +3105,11 @@ void WeatherEngine::Update(float dt, const VirtualScreenBounds& screenBounds) no
         di.lightningFlash = lightningFlash_;
         di.isRaining = (settings_.kind == WeatherKind::Rain);
         diorama_.Update(di);
+        if (const SfxEvent dioSfx = diorama_.ConsumeSfxEvent(); dioSfx != SfxEvent::None) {
+            PushSfx(dioSfx);
+        }
+    } else {
+        diorama_.ResetForOff();
     }
     dioramaPrevLeftDown_ = dioramaLeftDown;
 
@@ -3275,14 +3282,21 @@ bool WeatherEngine::CreateFrostCornerBitmap(ID2D1DeviceContext* ctx) noexcept {
             const float organicDist = edgeHug + (fbm - 0.5f) * 0.44f + (fine - 0.5f) * 0.12f;
             const float veilMask = SmoothStep(0.86f, 0.08f, organicDist) * SmoothStep(0.98f, 0.22f, r);
 
-            // 2. Crisp dendritic fern crystal veins
+            // 2. Crisp dendritic fern crystal veins (AABB pre-reject skips ~92% of DistPointToSegment calls!)
             float crystal = 0.0f;
             if (r < 0.96f) {
                 for (size_t b = 0; b < branchCount; ++b) {
                     const auto& br = branches[b];
+                    const float pad = br.width * 2.4f;
+                    const float minX = std::min(br.ax, br.bx) - pad;
+                    const float maxX = std::max(br.ax, br.bx) + pad;
+                    if (u < minX || u > maxX) continue;
+                    const float minY = std::min(br.ay, br.by) - pad;
+                    const float maxY = std::max(br.ay, br.by) + pad;
+                    if (v < minY || v > maxY) continue;
                     const float d = DistPointToSegment(u, v, br.ax, br.ay, br.bx, br.by);
-                    if (d < br.width * 2.4f) {
-                        const float cVal = SmoothStep(br.width * 2.4f, br.width * 0.25f, d) * br.strength;
+                    if (d < pad) {
+                        const float cVal = SmoothStep(pad, br.width * 0.25f, d) * br.strength;
                         crystal = std::max(crystal, cVal);
                     }
                 }
@@ -3401,10 +3415,19 @@ void WeatherEngine::RenderRimeFrost(
             winH * 0.24f
         });
 
-        drawCorner(wL, wT,  1.0f,  1.0f, slot.cornerFrost[0], winFrostSize, 0.56f);
-        drawCorner(wR, wT, -1.0f,  1.0f, slot.cornerFrost[1], winFrostSize, 0.56f);
-        drawCorner(wL, wB,  1.0f, -1.0f, slot.cornerFrost[2], winFrostSize, 0.52f);
-        drawCorner(wR, wB, -1.0f, -1.0f, slot.cornerFrost[3], winFrostSize, 0.52f);
+        const float fProbe = std::min(16.0f, winFrostSize * 0.25f);
+        if (!IsPointOccludedByForeground(sIdx, static_cast<float>(slot.bounds.left) + fProbe, static_cast<float>(slot.bounds.top) + fProbe)) {
+            drawCorner(wL, wT,  1.0f,  1.0f, slot.cornerFrost[0], winFrostSize, 0.56f);
+        }
+        if (!IsPointOccludedByForeground(sIdx, static_cast<float>(slot.bounds.right) - fProbe, static_cast<float>(slot.bounds.top) + fProbe)) {
+            drawCorner(wR, wT, -1.0f,  1.0f, slot.cornerFrost[1], winFrostSize, 0.56f);
+        }
+        if (!IsPointOccludedByForeground(sIdx, static_cast<float>(slot.bounds.left) + fProbe, static_cast<float>(slot.bounds.bottom) - fProbe)) {
+            drawCorner(wL, wB,  1.0f, -1.0f, slot.cornerFrost[2], winFrostSize, 0.52f);
+        }
+        if (!IsPointOccludedByForeground(sIdx, static_cast<float>(slot.bounds.right) - fProbe, static_cast<float>(slot.bounds.bottom) - fProbe)) {
+            drawCorner(wR, wB, -1.0f, -1.0f, slot.cornerFrost[3], winFrostSize, 0.52f);
+        }
     }
 
     ctx->SetTransform(D2D1::Matrix3x2F::Identity());
@@ -3514,6 +3537,7 @@ void WeatherEngine::UpdateThunderstorm(float dt, const VirtualScreenBounds& scre
     if (lightningElapsed_ >= lightningDuration_) {
         lightningElapsed_ = -1.0f;
         lightningFlash_ = 0.0f;
+        lightningSegCount_ = 0;  // Clear bolt segments so audio-beat ambient flashes never strobe a frozen ghost bolt!
         // Higher gustiness slightly increases storm frequency (5.0s..12.5s between strikes)
         const float freqScale = 1.25f - 0.35f * settings_.gustiness;
         lightningCooldown_ = NextRange(4.8f, 11.5f) * freqScale;
@@ -3688,6 +3712,9 @@ bool WeatherEngine::PushDesktopOnlyOcclusionLayer(
         if (outFullyOccluded) *outFullyOccluded = true;
         return false;
     }
+
+    // Ensure localBounds & geometricMask are ALWAYS evaluated in unrotated screen-local pixels!
+    ctx->SetTransform(D2D1::Matrix3x2F::Identity());
 
     // Fast path: reuse cached mask geometry when window/shell layout & device generation are unchanged!
     for (const auto& entry : desktopOccCache_) {
@@ -4042,9 +4069,14 @@ void WeatherEngine::RenderAudioVisualizer(
         const float glowA = std::clamp(masterAlpha * (0.06f + 0.24f * bassPower), 0.0f, 0.36f);
         const float edgeThick = 24.0f + 26.0f * std::min(1.0f, bassPower);
         if (glowA > 0.005f) {
-            auto drawEdgeStrip = [&](int idx, D2D1_POINT_2F p0, D2D1_POINT_2F p1, D2D1_RECT_F rect, const D2D1_COLOR_F& col, float a) {
+            // Use constant max-extent strip bounds for desktopOccCache_ (~100% cache hit rate, zero
+            // per-frame CombineWithGeometry churn, and never evicts Diorama/Widget occlusion caches!).
+            constexpr float kMaxEdgeThick = 52.0f;
+            auto drawEdgeStrip = [&](int idx, D2D1_POINT_2F p0, D2D1_POINT_2F p1,
+                                     D2D1_RECT_F cacheRect, D2D1_RECT_F drawRect,
+                                     const D2D1_COLOR_F& col, float a) {
                 bool fullyOccluded = false;
-                const bool pushed = PushDesktopOnlyOcclusionLayer(factory, ctx, screenBounds, rect, &fullyOccluded);
+                const bool pushed = PushDesktopOnlyOcclusionLayer(factory, ctx, screenBounds, cacheRect, &fullyOccluded);
                 if (fullyOccluded) {
                     return;
                 }
@@ -4070,15 +4102,21 @@ void WeatherEngine::RenderAudioVisualizer(
                     edgeGlowBrushes_[uIdx]->SetStartPoint(p0);
                     edgeGlowBrushes_[uIdx]->SetEndPoint(p1);
                     edgeGlowBrushes_[uIdx]->SetOpacity(a);
-                    ctx->FillRectangle(rect, edgeGlowBrushes_[uIdx].Get());
+                    ctx->FillRectangle(drawRect, edgeGlowBrushes_[uIdx].Get());
                 }
                 if (pushed) {
                     ctx->PopLayer();
                 }
             };
-            drawEdgeStrip(0, D2D1::Point2F(0, workB), D2D1::Point2F(0, workB - edgeThick), D2D1::RectF(workL, workB - edgeThick, workR, workB), highCol, glowA);
-            drawEdgeStrip(1, D2D1::Point2F(workL, 0), D2D1::Point2F(workL + edgeThick * 0.75f, 0), D2D1::RectF(workL, workT, workL + edgeThick * 0.75f, workB), lowCol, glowA * 0.70f);
-            drawEdgeStrip(2, D2D1::Point2F(workR, 0), D2D1::Point2F(workR - edgeThick * 0.75f, 0), D2D1::RectF(workR - edgeThick * 0.75f, workT, workR, workB), lowCol, glowA * 0.70f);
+            drawEdgeStrip(0, D2D1::Point2F(0, workB), D2D1::Point2F(0, workB - edgeThick),
+                          D2D1::RectF(workL, workB - kMaxEdgeThick, workR, workB),
+                          D2D1::RectF(workL, workB - edgeThick, workR, workB), highCol, glowA);
+            drawEdgeStrip(1, D2D1::Point2F(workL, 0), D2D1::Point2F(workL + edgeThick * 0.75f, 0),
+                          D2D1::RectF(workL, workT, workL + kMaxEdgeThick * 0.75f, workB),
+                          D2D1::RectF(workL, workT, workL + edgeThick * 0.75f, workB), lowCol, glowA * 0.70f);
+            drawEdgeStrip(2, D2D1::Point2F(workR, 0), D2D1::Point2F(workR - edgeThick * 0.75f, 0),
+                          D2D1::RectF(workR - kMaxEdgeThick * 0.75f, workT, workR, workB),
+                          D2D1::RectF(workR - edgeThick * 0.75f, workT, workR, workB), lowCol, glowA * 0.70f);
         }
         return;
     }
@@ -4657,7 +4695,9 @@ bool WeatherEngine::EnsureGpuResources(ID2D1DeviceContext* ctx, uint32_t deviceG
 
     if (cachedDeviceGeneration_ == deviceGeneration &&
         flakeSprite_ && frostCornerSprite_ && emberSprite_ && fireflySprite_ && dandelionSprite_ &&
-        bokehSprites_[0] && leafSprites_[0] && sakuraSprites_[0] &&
+        bokehSprites_[0] && bokehSprites_[1] && bokehSprites_[2] &&
+        leafSprites_[0] && leafSprites_[1] && leafSprites_[2] &&
+        sakuraSprites_[0] && sakuraSprites_[1] &&
         snowFillBrush_ && snowCrustBrush_ && rainStreakBrush_ && splashBrush_ &&
         lightningGlowBrush_ && lightningBoltBrush_ && vizBrush_ && fxBrush_) {
         return true;
@@ -4988,7 +5028,7 @@ void WeatherEngine::Render(
     // + exact 2D exclusion layer for open System Tray / Quick Settings / Context Menus / multi-taskbars!
     D2D1_RECT_F activeClipRect = D2D1::RectF(0.0f, 0.0f, viewW, viewH);
     bool pushedMonitorClip = false;
-    if (!pomodoroState_.zenFullscreen && hasMonitorClip_ && settings_.targetMode != TargetMode::SingleWindow) {
+    if (hasMonitorClip_ && (pomodoroState_.zenFullscreen || settings_.targetMode != TargetMode::SingleWindow)) {
         activeClipRect = D2D1::RectF(
             static_cast<float>(monitorClipRect_.left) - originX,
             static_cast<float>(monitorClipRect_.top) - originY,
@@ -5079,6 +5119,8 @@ void WeatherEngine::Render(
     if (frameExcludeCount > 0u) {
         bool maskMatchesCache = static_cast<bool>(cachedFrameMaskGeo_) &&
                                 (cachedFrameMaskGen_ == deviceGeneration) &&
+                                (cachedFrameMaskOriginX_ == screenBounds.left) &&
+                                (cachedFrameMaskOriginY_ == screenBounds.top) &&
                                 (cachedFrameMaskRectCount_ == frameExcludeCount) &&
                                 (cachedFrameMaskClip_.left == activeClipRect.left) &&
                                 (cachedFrameMaskClip_.top == activeClipRect.top) &&
@@ -5144,6 +5186,8 @@ void WeatherEngine::Render(
                 if (maskOk && currentMask) {
                     cachedFrameMaskGeo_ = currentMask;
                     cachedFrameMaskGen_ = deviceGeneration;
+                    cachedFrameMaskOriginX_ = screenBounds.left;
+                    cachedFrameMaskOriginY_ = screenBounds.top;
                     cachedFrameMaskClip_ = activeClipRect;
                     cachedFrameMaskRectCount_ = frameExcludeCount;
                     for (uint32_t k = 0; k < frameExcludeCount; ++k) {
@@ -5455,11 +5499,13 @@ void WeatherEngine::Render(
         const float localEdgeY = static_cast<float>(edgeWorldY - screenBounds.top);
         ctx->SetTransform(D2D1::Matrix3x2F::Translation(localLeft, localEdgeY));
 
+        // In DesktopOnly mode, the outer frame layer already excludes every open window -> skip redundant nested PushLayer!
+        const bool skipNestedMask = (settings_.targetMode == TargetMode::DesktopOnly && slot.isDesktopFloor && pushedShellExcludeLayer);
         const float localW = static_cast<float>(std::max<int>(1, snowRight - snowLeft));
         int usedBandCeil = cacheHit ? cache.bandCeil : (reqCeil + 8);
-        ID2D1Geometry* maskGeoPtr = cacheHit ? cache.maskGeo.Get() : nullptr;
+        ID2D1Geometry* maskGeoPtr = (skipNestedMask ? nullptr : (cacheHit ? cache.maskGeo.Get() : nullptr));
 
-        if (!cacheHit) {
+        if (!skipNestedMask && !cacheHit) {
             const int snowTop = edgeWorldY - usedBandCeil;
             std::array<RECT, kMaxSurfaceSlots> occluders{};
             uint32_t occCount = 0;
@@ -5584,7 +5630,9 @@ void WeatherEngine::Render(
     for (int sIdx = static_cast<int>(activeSlotCount_) - 1; sIdx >= 0; --sIdx) {
         SurfaceSnowState& slot = surfaceSlots_[activeSlotIndices_[static_cast<size_t>(sIdx)]];
 
-        if (slot.topGeoDirty) {
+        // Cap Bézier snow geometry rebuilds to 30 Hz when an existing geometry is already cached
+        // (eliminates 5x-8x redundant tessellation at 144-240 Hz while keeping immediate clear/initial builds!).
+        if (slot.topGeoDirty && (slot.topGeoRebuildTimer <= 0.0f || !slot.topFillGeo || slot.topMaxH <= 0.28f)) {
             RebuildEdgeGeometry(
                 factory,
                 slot.topHeights,
@@ -5593,9 +5641,10 @@ void WeatherEngine::Render(
                 slot.topCrustGeo,
                 &slot.topMaxH);
             slot.topGeoDirty = false;
+            slot.topGeoRebuildTimer = 1.0f / 30.0f;
         }
 
-        if (slot.bottomGeoDirty) {
+        if (slot.bottomGeoDirty && (slot.bottomGeoRebuildTimer <= 0.0f || !slot.bottomFillGeo || slot.bottomMaxH <= 0.28f)) {
             RebuildEdgeGeometry(
                 factory,
                 slot.bottomHeights,
@@ -5604,6 +5653,7 @@ void WeatherEngine::Render(
                 slot.bottomCrustGeo,
                 &slot.bottomMaxH);
             slot.bottomGeoDirty = false;
+            slot.bottomGeoRebuildTimer = 1.0f / 30.0f;
         }
 
         drawEdgeWith2DOcclusion(
@@ -5646,6 +5696,7 @@ void WeatherEngine::Render(
     ctx->SetTransform(D2D1::Matrix3x2F::Identity());
 
     if (activeClumpCount_ > 0) {
+        ctx->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
         for (const auto& c : clumps_) {
             if (!c.active) {
                 continue;
@@ -5658,9 +5709,8 @@ void WeatherEngine::Render(
             const D2D1_RECT_F dst = D2D1::RectF(lx - c.radius, ly - c.radius, lx + c.radius, ly + c.radius);
             ctx->DrawBitmap(flakeSprite_.Get(), dst, c.opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, srcRect);
         }
+        ctx->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
     }
-
-    ctx->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
 
     if (activeSplashCount_ > 0) {
         for (const auto& s : splashes_) {
@@ -5693,6 +5743,7 @@ void WeatherEngine::Render(
     if (useAliasedBitmaps) {
         ctx->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
     }
+    ctx->SetTransform(D2D1::Matrix3x2F::Identity());
 
     // 3.5. Optional desktop-only Minimal Clock / Live Weather / SMTC Now Playing widget.
     RenderDesktopWidget(factory, ctx, screenBounds);
