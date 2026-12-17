@@ -134,7 +134,7 @@ public:
     // Feeds live SMTC Now Playing, Live Weather summary, Pomodoro & Zen Fullscreen state.
     void SetMediaNowPlaying(const MediaNowPlaying& np) noexcept { mediaNowPlaying_ = np; }
     void SetLiveWeatherSummary(const wchar_t* text) noexcept;
-    void SetPomodoroState(const PomodoroState& st) noexcept { pomodoroState_ = st; }
+    void SetPomodoroState(const PomodoroState& st) noexcept;
     void SetZenCursor(int localX, int localY, float idleSec) noexcept {
         zenCursorX_ = localX;
         zenCursorY_ = localY;
@@ -408,6 +408,8 @@ private:
         const VirtualScreenBounds& screenBounds,
         const D2D1_RECT_F& localBounds,
         bool* outFullyOccluded) const noexcept;
+    D2D1_RECT_F ComputeFrostWorldRect(const VirtualScreenBounds& screenBounds) const noexcept;
+    D2D1_RECT_F ComputeWorkAreaLocalRect(const VirtualScreenBounds& screenBounds, bool expandToFullMonitorInZen) const noexcept;
     D2D1_RECT_F ComputeDioramaLocalRect(const VirtualScreenBounds& screenBounds) const noexcept;
     void RenderDesktopDiorama(
         ID2D1Factory1* factory,

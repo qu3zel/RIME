@@ -266,6 +266,11 @@ void WeatherEngine::RenderDesktopWidget(
         workT = static_cast<float>(primaryWorkArea_.top) - originY;
         workR = static_cast<float>(primaryWorkArea_.right) - originX;
         workB = static_cast<float>(primaryWorkArea_.bottom) - originY;
+    } else if (hasMonitorClip_) {
+        workL = static_cast<float>(monitorClipRect_.left) - originX;
+        workT = static_cast<float>(monitorClipRect_.top) - originY;
+        workR = static_cast<float>(monitorClipRect_.right) - originX;
+        workB = static_cast<float>(monitorClipRect_.bottom) - originY;
     }
 
     constexpr float kWidgetW = 360.0f;

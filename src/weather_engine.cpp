@@ -253,6 +253,25 @@ void WeatherEngine::ApplySettings(const AppSettings& settings) noexcept {
     }
 }
 
+void WeatherEngine::SetPomodoroState(const PomodoroState& st) noexcept {
+    const bool zenChanged = (pomodoroState_.zenFullscreen != st.zenFullscreen);
+    pomodoroState_ = st;
+    if (zenChanged && initialized_ && settings_.targetMode == TargetMode::SingleWindow) {
+        const float baseWind = settings_.windDirection * ((settings_.kind == WeatherKind::Rain) ? 420.0f : 195.0f);
+        const SpawnDomain domain = ComputeSpawnDomain(lastBounds_, baseWind);
+        for (uint32_t i = 0; i < desiredParticleCount_; ++i) {
+            if (domain.canSpawn) {
+                RespawnParticle(particles_[i], domain, true);
+            } else {
+                particles_[i].spawned = false;
+            }
+        }
+        for (uint32_t i = desiredParticleCount_; i < kMaxParticles; ++i) {
+            particles_[i].spawned = false;
+        }
+    }
+}
+
 void WeatherEngine::TriggerSmoothMelt() noexcept {
     meltAllActive_ = true;
     PushSfx(SfxEvent::MeltThaw);
@@ -651,12 +670,36 @@ void WeatherEngine::RespawnParticle(
     const bool isFireflies = (settings_.kind == WeatherKind::Fireflies);
     const bool isNightSky = (settings_.kind == WeatherKind::Starfall || settings_.kind == WeatherKind::Aurora);
     if (isNightSky) {
-        const float skyDepth = (settings_.kind == WeatherKind::Aurora) ? 0.52f : 0.72f;
-        p.y = NextRange(domain.topY + 4.0f, domain.topY + (domain.bottomKillY - domain.topY) * skyDepth);
+        // Starfall & Aurora twinkling stars fill the entire viewport height down to the bottom edge.
+        p.y = NextRange(domain.topY + 4.0f, domain.bottomKillY - 8.0f);
     } else if (randomY || isFireflies) {
         p.y = NextRange(domain.topY + 12.0f, domain.bottomKillY - 24.0f);
     } else if (isEmbers) {
-        p.y = domain.bottomKillY - 18.0f + NextRange(2.0f, 42.0f);
+        const TargetMode effMode = pomodoroState_.zenFullscreen ? TargetMode::DesktopWide : settings_.targetMode;
+        float spawnBaseY = domain.bottomKillY - ((effMode == TargetMode::SingleWindow) ? 32.0f : 28.0f);
+        if (!pomodoroState_.zenFullscreen && effMode != TargetMode::SingleWindow) {
+            const int boundL = hasMonitorClip_ ? static_cast<int>(monitorClipRect_.left) : lastBounds_.left;
+            const int boundR = hasMonitorClip_ ? static_cast<int>(monitorClipRect_.right) : lastBounds_.Right();
+            const int clampedX = (boundR > boundL)
+                                     ? std::clamp(static_cast<int>(std::floor(p.x)), boundL, boundR - 1)
+                                     : static_cast<int>(std::floor(p.x));
+            bool matchedFloor = false;
+            for (uint32_t sIdx = 0; sIdx < activeSlotCount_; ++sIdx) {
+                const SurfaceSnowState& slot = surfaceSlots_[activeSlotIndices_[sIdx]];
+                if (slot.isDesktopFloor && clampedX >= slot.bounds.left && clampedX < slot.bounds.right) {
+                    spawnBaseY = static_cast<float>(slot.bounds.top);
+                    matchedFloor = true;
+                    break;
+                }
+            }
+            if (!matchedFloor && hasPrimaryWorkArea_ &&
+                (hasMonitorClip_ || !hasCachedPrimaryMon_ ||
+                 (clampedX >= static_cast<int>(cachedPrimaryMonitorRect_.left) &&
+                  clampedX < static_cast<int>(cachedPrimaryMonitorRect_.right)))) {
+                spawnBaseY = static_cast<float>(primaryWorkArea_.bottom);
+            }
+        }
+        p.y = spawnBaseY + NextRange(2.0f, 22.0f);
     } else {
         const float stagger = (settings_.kind == WeatherKind::Rain) ? 90.0f : 42.0f;
         p.y = domain.topY - NextRange(4.0f, stagger);
@@ -2287,10 +2330,9 @@ void WeatherEngine::Update(float dt, const VirtualScreenBounds& screenBounds) no
     }
 
     // Hoist per-frame particle loop kill bounds once outside the 1,500-particle hot loop
-    const float nightSkyKillY = domain.topY + (domain.bottomKillY - domain.topY) * ((settings_.kind == WeatherKind::Aurora) ? 0.56f : 0.76f);
-    const float killY = isNightSky ? nightSkyKillY
-                                   : (domain.canSpawn ? domain.bottomKillY : (static_cast<float>(screenBounds.Bottom()) + 28.0f));
+    const float killY = domain.canSpawn ? domain.bottomKillY : (static_cast<float>(screenBounds.Bottom()) + 28.0f);
     const float topKillY = domain.canSpawn ? (domain.topY - 38.0f) : (static_cast<float>(screenBounds.top) - 38.0f);
+    const float emberBottomKillY = killY + 48.0f;
 
     // 1. Update primary weather particles (Snowflakes or Rain Streaks) with aerodynamic drag & 2D curl eddies.
     uint32_t spawnedCount = 0;
@@ -2798,7 +2840,7 @@ void WeatherEngine::Update(float dt, const VirtualScreenBounds& screenBounds) no
         }
 
         const bool outVertical = isFireflies ? (p.y < topKillY || p.y > killY)
-                                             : (isEmbers ? (p.y < topKillY) : (p.y > killY));
+                                             : (isEmbers ? (p.y < topKillY || p.y > emberBottomKillY) : (p.y > killY));
         const bool outOfTargetBounds = (effMode == TargetMode::SingleWindow && domain.canSpawn &&
                                         (p.x < domain.minX - 340.0f || p.x > domain.maxX + 340.0f));
 
@@ -3129,6 +3171,50 @@ void WeatherEngine::Update(float dt, const VirtualScreenBounds& screenBounds) no
     }
 }
 
+D2D1_RECT_F WeatherEngine::ComputeFrostWorldRect(const VirtualScreenBounds& screenBounds) const noexcept {
+    if (pomodoroState_.zenFullscreen) {
+        if (hasMonitorClip_) {
+            return D2D1::RectF(
+                static_cast<float>(monitorClipRect_.left),
+                static_cast<float>(monitorClipRect_.top),
+                static_cast<float>(monitorClipRect_.right),
+                static_cast<float>(monitorClipRect_.bottom));
+        }
+        return D2D1::RectF(
+            static_cast<float>(screenBounds.left),
+            static_cast<float>(screenBounds.top),
+            static_cast<float>(screenBounds.Right()),
+            static_cast<float>(screenBounds.Bottom()));
+    }
+
+    const bool singleMonitorScreen =
+        hasCachedPrimaryMon_ &&
+        cachedPrimaryMonitorRect_.left == screenBounds.left &&
+        cachedPrimaryMonitorRect_.top == screenBounds.top &&
+        cachedPrimaryMonitorRect_.right == screenBounds.Right() &&
+        cachedPrimaryMonitorRect_.bottom == screenBounds.Bottom();
+    if ((hasMonitorClip_ || singleMonitorScreen) && hasPrimaryWorkArea_) {
+        return D2D1::RectF(
+            static_cast<float>(primaryWorkArea_.left),
+            static_cast<float>(primaryWorkArea_.top),
+            static_cast<float>(primaryWorkArea_.right),
+            static_cast<float>(primaryWorkArea_.bottom));
+    }
+    if (hasMonitorClip_) {
+        return D2D1::RectF(
+            static_cast<float>(monitorClipRect_.left),
+            static_cast<float>(monitorClipRect_.top),
+            static_cast<float>(monitorClipRect_.right),
+            static_cast<float>(monitorClipRect_.bottom));
+    }
+    return D2D1::RectF(
+        static_cast<float>(screenBounds.left),
+        static_cast<float>(screenBounds.top),
+        static_cast<float>(screenBounds.Right()),
+        hasPrimaryWorkArea_ ? static_cast<float>(primaryWorkArea_.bottom)
+                            : static_cast<float>(screenBounds.Bottom()));
+}
+
 void WeatherEngine::UpdateRimeFrost(float dt, const VirtualScreenBounds& screenBounds) noexcept {
     const bool canGrow = settings_.rimeFrost && (settings_.kind == WeatherKind::Snow) && !meltAllActive_;
     const float growRate = (0.040f + 0.024f * settings_.gustiness) * std::clamp(settings_.accumSpeed, 0.45f, 1.85f);
@@ -3159,19 +3245,14 @@ void WeatherEngine::UpdateRimeFrost(float dt, const VirtualScreenBounds& screenB
         }
     };
 
-    // Virtual desktop (or active selected monitor) corners above the Windows taskbar (or full monitor in Zen Fullscreen)
+    // Virtual desktop (or active selected monitor) corners inside visible work area (or full monitor in Zen Fullscreen)
     const TargetMode effMode = pomodoroState_.zenFullscreen ? TargetMode::DesktopWide : settings_.targetMode;
     const bool allowScreenFrost = (effMode != TargetMode::SingleWindow);
-    const float sLeft = hasMonitorClip_ ? static_cast<float>(monitorClipRect_.left) : static_cast<float>(screenBounds.left);
-    const float sTop = hasMonitorClip_ ? static_cast<float>(monitorClipRect_.top) : static_cast<float>(screenBounds.top);
-    const float sRight = hasMonitorClip_ ? static_cast<float>(monitorClipRect_.right) : static_cast<float>(screenBounds.Right());
-    const float sBottom = (!pomodoroState_.zenFullscreen && hasPrimaryWorkArea_)
-                              ? static_cast<float>(primaryWorkArea_.bottom)
-                              : (hasMonitorClip_ ? static_cast<float>(monitorClipRect_.bottom) : static_cast<float>(screenBounds.Bottom()));
-    stepCorner(screenCornerFrost_[0], sLeft,  sTop,    allowScreenFrost, 165.0f);
-    stepCorner(screenCornerFrost_[1], sRight, sTop,    allowScreenFrost, 165.0f);
-    stepCorner(screenCornerFrost_[2], sLeft,  sBottom, allowScreenFrost, 165.0f);
-    stepCorner(screenCornerFrost_[3], sRight, sBottom, allowScreenFrost, 165.0f);
+    const D2D1_RECT_F frostR = ComputeFrostWorldRect(screenBounds);
+    stepCorner(screenCornerFrost_[0], frostR.left,  frostR.top,    allowScreenFrost, 165.0f);
+    stepCorner(screenCornerFrost_[1], frostR.right, frostR.top,    allowScreenFrost, 165.0f);
+    stepCorner(screenCornerFrost_[2], frostR.left,  frostR.bottom, allowScreenFrost, 165.0f);
+    stepCorner(screenCornerFrost_[3], frostR.right, frostR.bottom, allowScreenFrost, 165.0f);
 
     // Idle exposed window corners (respects exact Z-order occlusion via topExposed/bottomExposed)
     for (uint32_t sIdx = 0; sIdx < activeSlotCount_; ++sIdx) {
@@ -3352,8 +3433,6 @@ void WeatherEngine::RenderRimeFrost(
 
     const float originX = static_cast<float>(screenBounds.left);
     const float originY = static_cast<float>(screenBounds.top);
-    const float viewW = static_cast<float>(screenBounds.width);
-    const float viewH = static_cast<float>(screenBounds.height);
     const D2D1_RECT_F srcRect = D2D1::RectF(0.0f, 0.0f, kFrostSpriteSizePx, kFrostSpriteSizePx);
 
     auto drawCorner = [&](float anchorX, float anchorY, float sx, float sy, float level, float maxSizePx, float maxOpacity) {
@@ -3379,13 +3458,12 @@ void WeatherEngine::RenderRimeFrost(
             srcRect);
     };
 
-    // 1. Virtual screen (or active selected monitor) corners above the Windows taskbar
-    const float fL = hasMonitorClip_ ? (static_cast<float>(monitorClipRect_.left) - originX) : 0.0f;
-    const float fT = hasMonitorClip_ ? (static_cast<float>(monitorClipRect_.top) - originY) : 0.0f;
-    const float fR = hasMonitorClip_ ? (static_cast<float>(monitorClipRect_.right) - originX) : viewW;
-    const float fB = hasPrimaryWorkArea_
-                         ? (static_cast<float>(primaryWorkArea_.bottom) - originY)
-                         : (hasMonitorClip_ ? (static_cast<float>(monitorClipRect_.bottom) - originY) : viewH);
+    // 1. Virtual screen (or active selected monitor) corners inside visible work area (or full monitor in Zen Fullscreen)
+    const D2D1_RECT_F frostR = ComputeFrostWorldRect(screenBounds);
+    const float fL = frostR.left - originX;
+    const float fT = frostR.top - originY;
+    const float fR = frostR.right - originX;
+    const float fB = frostR.bottom - originY;
     const float screenFrostSize = std::clamp(172.0f * (0.76f + 0.24f * settings_.maxPileScale), 124.0f, 224.0f);
     drawCorner(fL, fT,  1.0f,  1.0f, screenCornerFrost_[0], screenFrostSize, 0.74f);
     drawCorner(fR, fT, -1.0f,  1.0f, screenCornerFrost_[1], screenFrostSize, 0.74f);
@@ -3577,16 +3655,21 @@ void WeatherEngine::RenderThunderstorm(
     ctx->SetTransform(D2D1::Matrix3x2F::Identity());
 
     // 1. Soft eye-safe upper-sky sheet flash centered at the strike origin
+    const bool useMonRect = hasMonitorClip_ && (pomodoroState_.zenFullscreen || settings_.targetMode != TargetMode::SingleWindow);
+    const float areaL = useMonRect ? (static_cast<float>(monitorClipRect_.left) - originX) : 0.0f;
+    const float areaT = useMonRect ? (static_cast<float>(monitorClipRect_.top) - originY) : 0.0f;
+    const float areaR = useMonRect ? (static_cast<float>(monitorClipRect_.right) - originX) : viewW;
+    const float areaB = useMonRect ? (static_cast<float>(monitorClipRect_.bottom) - originY) : viewH;
     const float localOriginX = lightningOriginX_ - originX;
     const float localOriginY = lightningOriginY_ - originY;
-    const float rx = std::max(380.0f, viewW * 0.48f);
-    const float ry = std::max(240.0f, viewH * 0.38f);
+    const float rx = std::max(380.0f, (areaR - areaL) * 0.48f);
+    const float ry = std::max(240.0f, (areaB - areaT) * 0.38f);
 
     lightningGlowBrush_->SetCenter(D2D1::Point2F(localOriginX, localOriginY));
     lightningGlowBrush_->SetRadiusX(rx);
     lightningGlowBrush_->SetRadiusY(ry);
     lightningGlowBrush_->SetOpacity(flash * 0.22f);
-    ctx->FillRectangle(D2D1::RectF(0.0f, 0.0f, viewW, std::min(viewH, ry * 1.15f)), lightningGlowBrush_.Get());
+    ctx->FillRectangle(D2D1::RectF(areaL, areaT, areaR, std::min(areaB, areaT + ry * 1.15f)), lightningGlowBrush_.Get());
 
     // 2. Distant forked lightning bolt (corona glow + crisp pale-white inner arc)
     for (uint32_t i = 0; i < lightningSegCount_; ++i) {
@@ -3855,31 +3938,49 @@ bool WeatherEngine::PushDesktopOnlyOcclusionLayer(
     return true;
 }
 
-D2D1_RECT_F WeatherEngine::ComputeDioramaLocalRect(const VirtualScreenBounds& screenBounds) const noexcept {
+D2D1_RECT_F WeatherEngine::ComputeWorkAreaLocalRect(
+    const VirtualScreenBounds& screenBounds,
+    bool expandToFullMonitorInZen) const noexcept {
     const float originX = static_cast<float>(screenBounds.left);
     const float originY = static_cast<float>(screenBounds.top);
-    float workL = 0.0f;
-    float workR = static_cast<float>(screenBounds.width);
-    float workB = static_cast<float>(screenBounds.height);
-    if (pomodoroState_.zenFullscreen) {
+    if (expandToFullMonitorInZen && pomodoroState_.zenFullscreen) {
         if (hasMonitorClip_) {
-            workL = static_cast<float>(monitorClipRect_.left) - originX;
-            workR = static_cast<float>(monitorClipRect_.right) - originX;
-            workB = static_cast<float>(monitorClipRect_.bottom) - originY;
-        } else if (hasCachedPrimaryMon_) {
-            workL = static_cast<float>(cachedPrimaryMonitorRect_.left) - originX;
-            workR = static_cast<float>(cachedPrimaryMonitorRect_.right) - originX;
-            workB = static_cast<float>(cachedPrimaryMonitorRect_.bottom) - originY;
-        } else if (hasPrimaryWorkArea_) {
-            workL = static_cast<float>(primaryWorkArea_.left) - originX;
-            workR = static_cast<float>(primaryWorkArea_.right) - originX;
-            workB = static_cast<float>(primaryWorkArea_.bottom) - originY;
+            return D2D1::RectF(
+                static_cast<float>(monitorClipRect_.left) - originX,
+                static_cast<float>(monitorClipRect_.top) - originY,
+                static_cast<float>(monitorClipRect_.right) - originX,
+                static_cast<float>(monitorClipRect_.bottom) - originY);
         }
-    } else if (hasPrimaryWorkArea_) {
-        workL = static_cast<float>(primaryWorkArea_.left) - originX;
-        workR = static_cast<float>(primaryWorkArea_.right) - originX;
-        workB = static_cast<float>(primaryWorkArea_.bottom) - originY;
+        if (hasCachedPrimaryMon_) {
+            return D2D1::RectF(
+                static_cast<float>(cachedPrimaryMonitorRect_.left) - originX,
+                static_cast<float>(cachedPrimaryMonitorRect_.top) - originY,
+                static_cast<float>(cachedPrimaryMonitorRect_.right) - originX,
+                static_cast<float>(cachedPrimaryMonitorRect_.bottom) - originY);
+        }
     }
+    if (hasPrimaryWorkArea_) {
+        return D2D1::RectF(
+            static_cast<float>(primaryWorkArea_.left) - originX,
+            static_cast<float>(primaryWorkArea_.top) - originY,
+            static_cast<float>(primaryWorkArea_.right) - originX,
+            static_cast<float>(primaryWorkArea_.bottom) - originY);
+    }
+    if (hasMonitorClip_) {
+        return D2D1::RectF(
+            static_cast<float>(monitorClipRect_.left) - originX,
+            static_cast<float>(monitorClipRect_.top) - originY,
+            static_cast<float>(monitorClipRect_.right) - originX,
+            static_cast<float>(monitorClipRect_.bottom) - originY);
+    }
+    return D2D1::RectF(0.0f, 0.0f, static_cast<float>(screenBounds.width), static_cast<float>(screenBounds.height));
+}
+
+D2D1_RECT_F WeatherEngine::ComputeDioramaLocalRect(const VirtualScreenBounds& screenBounds) const noexcept {
+    const D2D1_RECT_F workArea = ComputeWorkAreaLocalRect(screenBounds, true);
+    const float workL = workArea.left;
+    const float workR = workArea.right;
+    const float workB = workArea.bottom;
 
     const uint32_t scale = std::clamp<uint32_t>(settings_.dioramaScale, 2u, 4u);
     const float w = static_cast<float>(DesktopDiorama::kCanvasW * scale);
@@ -3911,9 +4012,7 @@ void WeatherEngine::RenderDesktopDiorama(
     }
 
     const D2D1_RECT_F dstRect = ComputeDioramaLocalRect(screenBounds);
-    const float workBottomLocal = hasPrimaryWorkArea_
-                                      ? (static_cast<float>(primaryWorkArea_.bottom - screenBounds.top))
-                                      : static_cast<float>(screenBounds.height);
+    const float workBottomLocal = ComputeWorkAreaLocalRect(screenBounds, true).bottom;
     const D2D1_RECT_F clipBounds = D2D1::RectF(
         dstRect.left - 44.0f,
         dstRect.top - 44.0f,
@@ -3945,20 +4044,12 @@ void WeatherEngine::RenderAudioVisualizer(
         return;
     }
 
-    const float originX = static_cast<float>(screenBounds.left);
-    const float originY = static_cast<float>(screenBounds.top);
-
-    // Anchor strictly inside primary monitor work area so the visualizer never collides with the Windows taskbar.
-    float workL = 0.0f;
-    float workT = 0.0f;
-    float workR = static_cast<float>(screenBounds.width);
-    float workB = static_cast<float>(screenBounds.height);
-    if (hasPrimaryWorkArea_) {
-        workL = static_cast<float>(primaryWorkArea_.left) - originX;
-        workT = static_cast<float>(primaryWorkArea_.top) - originY;
-        workR = static_cast<float>(primaryWorkArea_.right) - originX;
-        workB = static_cast<float>(primaryWorkArea_.bottom) - originY;
-    }
+    // Anchor strictly inside active monitor work area so the visualizer never collides with the Windows taskbar.
+    const D2D1_RECT_F workArea = ComputeWorkAreaLocalRect(screenBounds, false);
+    const float workL = workArea.left;
+    const float workT = workArea.top;
+    const float workR = workArea.right;
+    const float workB = workArea.bottom;
 
     constexpr uint32_t kBars = static_cast<uint32_t>(AudioFrameData::kBandCount);
     constexpr float kBarW = 4.4f;

@@ -141,7 +141,7 @@ void WeatherEngine::UpdateStarfall(float dt, const VirtualScreenBounds& screenBo
                 m.active = true;
                 const float dirSign = (settings_.windDirection >= -0.05f) ? 1.0f : -1.0f;
                 m.x = domL + NextRange(domW * 0.06f, domW * 0.94f);
-                m.y = domT + NextRange(domH * 0.02f, domH * 0.34f);
+                m.y = domT + NextRange(domH * 0.02f, domH * 0.65f);
                 const float spd = NextRange(780.0f, 1380.0f) * std::clamp(settings_.fallSpeed, 0.55f, 1.85f);
                 const float ang = NextRange(0.32f, 0.62f);
                 m.vx = dirSign * std::cos(ang) * spd;
