@@ -335,7 +335,15 @@ D2D1_RECT_F RectVizStyle(int idx) noexcept {
 }
 constexpr D2D1_RECT_F kRectAmbientCard   = {16.0f, 483.0f, 372.0f, 610.0f};
 constexpr D2D1_RECT_F kRectAmbientRow    = {22.0f, 486.0f, 366.0f, 506.0f};
-constexpr D2D1_RECT_F kRectAmbientSfxBtn = {224.0f, 487.0f, 318.0f, 505.0f};
+constexpr D2D1_RECT_F kRectAmbientSfxBtn = {210.0f, 487.0f, 318.0f, 505.0f};
+constexpr D2D1_RECT_F kRectSfxPopover    = {104.0f, 294.0f, 360.0f, 481.0f};
+D2D1_RECT_F RectSfxPopoverRow(int idx) noexcept {
+    if (idx <= 0) {
+        return D2D1::RectF(110.0f, 300.0f, 354.0f, 326.0f);
+    }
+    const float y = 335.0f + static_cast<float>(idx - 1) * 28.0f;
+    return D2D1::RectF(110.0f, y, 354.0f, y + 26.0f);
+}
 D2D1_RECT_F RectAmbientMode(int idx) noexcept {
     constexpr float gap = 2.0f;
     constexpr float w = (332.0f - gap * 7.0f) / 8.0f;  // 39.75f
@@ -981,7 +989,7 @@ void TrayUI::SyncAnimationTargetsImmediate() noexcept {
     tabSlideOffset_ = 0.0f;
     tabFadeAlpha_ = 1.0f;
 
-    const bool toggles[26] = {
+    const bool toggles[32] = {
         s.bottomEdgeSnow,
         s.dayNightTint, s.rimeFrost, s.icicles, s.windowDroplets,
         s.cursorWind, s.clickRipple, s.typingBreeze, s.stormLightning,
@@ -989,9 +997,11 @@ void TrayUI::SyncAnimationTargetsImmediate() noexcept {
         s.autoPauseFullscreen, s.batterySaver, s.globalHotkeys, s.perAppRules,
         s.liveWeather, s.hideInCapture, startWithWindowsCached_, s.ambientSound,
         s.desktopWidget, s.zenDimWallpaper, s.zenShowDiorama, s.ambientChime,
-        s.zenAutoAmbient, s.scheduleEnabled, s.zenBreathingPacer, s.pomoBreakAtmosphere
+        s.zenAutoAmbient, s.scheduleEnabled, s.zenBreathingPacer, s.pomoBreakAtmosphere,
+        s.interactiveSfx, s.sfxFrostWipe, s.sfxIcicleSnap, s.sfxClickRipple,
+        s.sfxDiorama, s.sfxUiFeedback
     };
-    for (size_t i = 0; i < 26; ++i) toggleAnim_[i] = toggles[i] ? 1.0f : 0.0f;
+    for (size_t i = 0; i < 32; ++i) toggleAnim_[i] = toggles[i] ? 1.0f : 0.0f;
 
     sliderVisual_[0]  = (static_cast<float>(s.particleCount) - 50.0f) / 1450.0f;
     sliderVisual_[1]  = (s.fallSpeed - 0.30f) / 2.20f;
@@ -1088,6 +1098,7 @@ void TrayUI::ShowFlyout() noexcept {
     }
 
     dropdownOpen_ = false;
+    sfxPopoverOpen_ = false;
     editingCity_ = false;
     activeSlider_ = SliderId::None;
     closingAnim_ = false;
@@ -1114,6 +1125,7 @@ void TrayUI::HideFlyout() noexcept {
         activeSlider_ = SliderId::None;
     }
     dropdownOpen_ = false;
+    sfxPopoverOpen_ = false;
     editingCity_ = false;
     flyoutVisible_ = false;
     closingAnim_ = true;
@@ -1206,6 +1218,7 @@ void TrayUI::SwitchTab(int targetIdx) noexcept {
         tabSlideOffset_ = (clamped > prevT) ? 18.0f : -18.0f;
         tabFadeAlpha_ = 0.25f;
         dropdownOpen_ = false;
+        sfxPopoverOpen_ = false;
         flyoutDirty_ = true;
     }
 }
@@ -1300,6 +1313,7 @@ bool TrayUI::StepAnimation(float dt) noexcept {
     // Close orphaned Target Window dropdown immediately if target mode switched externally (e.g. Ctrl+Alt+D).
     if (dropdownOpen_ && s.targetMode != TargetMode::SingleWindow) {
         dropdownOpen_ = false;
+        sfxPopoverOpen_ = false;
         flyoutDirty_ = true;
     }
 
@@ -1324,7 +1338,7 @@ bool TrayUI::StepAnimation(float dt) noexcept {
     approachTrack(moodTopB_, tB, 7.0f);
 
     // 4. Individual Spring Toggle Switch Knobs
-    const bool toggles[26] = {
+    const bool toggles[32] = {
         s.bottomEdgeSnow,
         s.dayNightTint, s.rimeFrost, s.icicles, s.windowDroplets,
         s.cursorWind, s.clickRipple, s.typingBreeze, s.stormLightning,
@@ -1332,9 +1346,11 @@ bool TrayUI::StepAnimation(float dt) noexcept {
         s.autoPauseFullscreen, s.batterySaver, s.globalHotkeys, s.perAppRules,
         s.liveWeather, s.hideInCapture, startWithWindowsCached_, s.ambientSound,
         s.desktopWidget, s.zenDimWallpaper, s.zenShowDiorama, s.ambientChime,
-        s.zenAutoAmbient, s.scheduleEnabled, s.zenBreathingPacer, s.pomoBreakAtmosphere
+        s.zenAutoAmbient, s.scheduleEnabled, s.zenBreathingPacer, s.pomoBreakAtmosphere,
+        s.interactiveSfx, s.sfxFrostWipe, s.sfxIcicleSnap, s.sfxClickRipple,
+        s.sfxDiorama, s.sfxUiFeedback
     };
-    for (size_t i = 0; i < 26; ++i) {
+    for (size_t i = 0; i < 32; ++i) {
         approachTrack(toggleAnim_[i], toggles[i] ? 1.0f : 0.0f, 22.0f);
     }
 
@@ -1667,9 +1683,11 @@ void TrayUI::RenderFlyoutTo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) noe
         rt->DrawLine(D2D1::Point2F(x0, y), D2D1::Point2F(x1, y), br, 1.0f);
     };
 
+    const bool anyPopoverOpen = dropdownOpen_ || sfxPopoverOpen_;
+
     // Tactile Fluent Pill Button (soft frosted elevation when selected — crisp in both Dark & Light!)
     auto drawPill = [&](const D2D1_RECT_F& r, const wchar_t* label, bool selected, uint32_t dotRgb = 0u, bool softAccent = false) {
-        const bool hov = !dropdownOpen_ && PtInRectDip(hoverDip_.x, hoverDip_.y, r);
+        const bool hov = !anyPopoverOpen && PtInRectDip(hoverDip_.x, hoverDip_.y, r);
         if (selected) {
             if (light) {
                 fillRR(r, 8.0f, softAccent ? D2D1::ColorF(accentR_, accentG_, accentB_, 0.16f)
@@ -1706,7 +1724,7 @@ void TrayUI::RenderFlyoutTo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) noe
 
     // Animated Spring Fluent Toggle Row
     auto drawToggleRow = [&](const D2D1_RECT_F& r, const wchar_t* label, int animIdx, bool suppressHover = false) {
-        const bool hov = !suppressHover && !dropdownOpen_ && PtInRectDip(hoverDip_.x, hoverDip_.y, r);
+        const bool hov = !suppressHover && !anyPopoverOpen && PtInRectDip(hoverDip_.x, hoverDip_.y, r);
         const float t = std::clamp(toggleAnim_[static_cast<size_t>(animIdx)], 0.0f, 1.0f);
         if (hov) {
             fillRR(r, 7.0f, light ? D2D1::ColorF(0.08f, 0.11f, 0.18f, 0.055f)
@@ -1855,7 +1873,7 @@ void TrayUI::RenderFlyoutTo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) noe
 
         // 4 Minimal Circular Icon Buttons (Pomodoro Focus 25m, Pause/Play, Pin, Close)
         auto drawIconCircle = [&](const D2D1_RECT_F& r, bool active) -> bool {
-            const bool hov = !dropdownOpen_ && PtInRectDip(hoverDip_.x, hoverDip_.y, r);
+            const bool hov = !anyPopoverOpen && PtInRectDip(hoverDip_.x, hoverDip_.y, r);
             if (light) {
                 fillRR(r, 14.0f, active ? D2D1::ColorF(accentR_, accentG_, accentB_, 0.22f)
                                         : D2D1::ColorF(1.0f, 1.0f, 1.0f, hov ? 0.85f : 0.52f));
@@ -1943,7 +1961,7 @@ void TrayUI::RenderFlyoutTo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) noe
         for (int t = 0; t < 5; ++t) {
             const D2D1_RECT_F trRect = RectTab(t);
             const bool sel = (static_cast<int>(activeTab_) == t);
-            const bool hov = !dropdownOpen_ && PtInRectDip(hoverDip_.x, hoverDip_.y, trRect);
+            const bool hov = !anyPopoverOpen && PtInRectDip(hoverDip_.x, hoverDip_.y, trRect);
             drawTxt(kTabNames[t], fmtCenter_.Get(), trRect,
                     sel ? HexColor(colTextPrimary) : HexColor(hov ? colTextSecondary : colTextMuted));
         }
@@ -2039,7 +2057,7 @@ void TrayUI::RenderFlyoutTo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) noe
         for (int i = 0; i < 7; ++i) {
             const D2D1_RECT_F trRect = RectThemeSwatch(i);
             const bool sel = (s.themePalette == kThemeVals[i]);
-            const bool hov = !dropdownOpen_ && PtInRectDip(hoverDip_.x, hoverDip_.y, trRect);
+            const bool hov = !anyPopoverOpen && PtInRectDip(hoverDip_.x, hoverDip_.y, trRect);
             const uint32_t dotRgb = AdjustAccentForLightTheme(
                 ResolveAdaptiveUiAccentRgb(kThemeVals[i], s.kind, host_->GetWindowsAccentRgb(), host_->GetWallpaperAccentRgb()), light);
             fillRR(trRect, 8.0f, light
@@ -2107,11 +2125,15 @@ void TrayUI::RenderFlyoutTo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) noe
         drawPill(RectVizStyle(1), Tr(tr, L"Wave",      L"Dalga"),       s.audioVizStyle == AudioVizStyle::Wave);
         drawPill(RectVizStyle(2), Tr(tr, L"Edge Glow", L"Kenar Işığı"), s.audioVizStyle == AudioVizStyle::EdgeGlow);
 
-        // Zero-Asset Procedural Ambient Soundscape + 4-Channel Layered Mixer + Touch/Easter-Egg SFX Card
+        // Zero-Asset Procedural Ambient Soundscape + 6-Channel Layered Mixer + Granular Touch SFX Popover
         drawCard(kRectAmbientCard, 12.0f);
         const bool hoveringSfxBtn = !dropdownOpen_ && PtInRectDip(hoverDip_.x, hoverDip_.y, kRectAmbientSfxBtn);
         drawToggleRow(kRectAmbientRow, Tr(tr, L"Ambient soundscape", L"Ortam sesleri (DSP)"), 17, hoveringSfxBtn);
-        drawPill(kRectAmbientSfxBtn, Tr(tr, L"\x266A Touch SFX", L"\x266A Efekt Sesi"), s.interactiveSfx, 0u, true);
+        const bool sfxAnyOn = s.AnyInteractiveSfxEnabled();
+        const wchar_t* sfxPillLbl = sfxPopoverOpen_
+            ? Tr(tr, L"\x266A Touch SFX \x25B4", L"\x266A Efekt Sesi \x25B4")
+            : Tr(tr, L"\x266A Touch SFX \x25BE", L"\x266A Efekt Sesi \x25BE");
+        drawPill(kRectAmbientSfxBtn, sfxPillLbl, sfxPopoverOpen_ || sfxAnyOn, 0u, true);
         const wchar_t* kAmbLabels[8] = {
             Tr(tr, L"Auto", L"Oto"),
             Tr(tr, L"Rain", L"Yağ"),
@@ -2196,7 +2218,7 @@ void TrayUI::RenderFlyoutTo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) noe
         };
         for (int i = 0; i < 3; ++i) {
             drawPill(RectAmbientDuck(i), kDuckLabels[i], s.ambientDuckMode == kDuckVals[i], 0u,
-                     s.ambientSound || s.interactiveSfx);
+                     s.ambientSound || sfxAnyOn);
         }
     } else if (activeTab_ == FlyoutTab::Scene) {
         // Curated Full-Atmosphere Mood Scenes + RIME1 Share Code Copy/Paste Card
@@ -2554,7 +2576,7 @@ void TrayUI::RenderFlyoutTo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) noe
         if (updState == UpdateCheckState::Checking) {
             wcsncpy_s(updLbl, Tr(tr, L"Checking...", L"Kontrol..."), _TRUNCATE);
         } else if (updState == UpdateCheckState::UpToDate) {
-            wcsncpy_s(updLbl, Tr(tr, L"v1.4.0 ✓", L"v1.4.0 Güncel"), _TRUNCATE);
+            wcsncpy_s(updLbl, Tr(tr, L"v1.4.1 ✓", L"v1.4.1 Güncel"), _TRUNCATE);
         } else if (updState == UpdateCheckState::UpdateAvailable) {
             const wchar_t* tag = host_->GetUpdateLatestTag();
             swprintf_s(updLbl, Tr(tr, L"Install %s", L"Yükle %s"), (tag && tag[0]) ? tag : L"New");
@@ -2692,6 +2714,69 @@ void TrayUI::RenderFlyoutTo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) noe
         }
     }
 
+    // =========================================================================
+    // 5B. INTERACTIVE SFX GRANULAR POPOVER (Tab 1 Effects when open)
+    // =========================================================================
+    if (sfxPopoverOpen_ && activeTab_ == FlyoutTab::Effects) {
+        // Soft multi-layer elevation shadow so the frosted popover floats cleanly over the Effects cards
+        fillRR(D2D1::RectF(kRectSfxPopover.left - 2.0f, kRectSfxPopover.top + 3.0f,
+                           kRectSfxPopover.right + 2.0f, kRectSfxPopover.bottom + 5.0f),
+               14.0f, D2D1::ColorF(0.0f, 0.0f, 0.0f, light ? 0.07f : 0.24f));
+        fillRR(D2D1::RectF(kRectSfxPopover.left - 1.0f, kRectSfxPopover.top + 1.0f,
+                           kRectSfxPopover.right + 1.0f, kRectSfxPopover.bottom + 2.0f),
+               13.0f, D2D1::ColorF(0.0f, 0.0f, 0.0f, light ? 0.05f : 0.16f));
+
+        fillRR(kRectSfxPopover, 12.0f, HexColor(colDropdownBg, 0.985f));
+        strokeRR(kRectSfxPopover, 12.0f,
+                 light ? D2D1::ColorF(0.08f, 0.11f, 0.18f, 0.16f)
+                       : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.15f), 1.0f);
+
+        auto drawPopoverToggle = [&](const D2D1_RECT_F& r, const wchar_t* label, int animIdx, bool isHeader, bool dimmed) {
+            const bool hov = PtInRectDip(hoverDip_.x, hoverDip_.y, r);
+            const float t = std::clamp(toggleAnim_[static_cast<size_t>(animIdx)], 0.0f, 1.0f);
+            const float dimMul = dimmed ? 0.48f : 1.0f;
+            if (hov) {
+                fillRR(r, 7.0f, light ? D2D1::ColorF(0.08f, 0.11f, 0.18f, 0.06f)
+                                      : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.07f));
+            }
+            const D2D1_COLOR_F txtCol = light
+                ? D2D1::ColorF(0.28f - 0.19f * t, 0.30f - 0.19f * t, 0.36f - 0.21f * t, dimMul)
+                : D2D1::ColorF(0.76f + 0.20f * t, 0.78f + 0.18f * t, 0.82f + 0.15f * t, dimMul);
+            drawTxt(label, isHeader ? fmtBodyMed_.Get() : fmtBody_.Get(),
+                    D2D1::RectF(r.left + 8.0f, r.top, r.right - 44.0f, r.bottom), txtCol);
+
+            const float midY = 0.5f * (r.top + r.bottom);
+            const D2D1_RECT_F sw = D2D1::RectF(r.right - 36.0f, midY - 8.0f, r.right - 8.0f, midY + 8.0f);
+            const D2D1_COLOR_F trackCol = light
+                ? D2D1::ColorF(0.74f + (accentR_ - 0.74f) * t, 0.77f + (accentG_ - 0.77f) * t,
+                               0.82f + (accentB_ - 0.82f) * t, (0.82f + 0.16f * t) * dimMul)
+                : D2D1::ColorF(0.20f + (accentR_ - 0.20f) * t, 0.22f + (accentG_ - 0.22f) * t,
+                               0.26f + (accentB_ - 0.26f) * t, (0.45f + 0.45f * t) * dimMul);
+            fillRR(sw, 8.0f, trackCol);
+            strokeRR(sw, 8.0f, light ? D2D1::ColorF(0.08f, 0.11f, 0.18f, 0.12f * dimMul)
+                                     : D2D1::ColorF(1.0f, 1.0f, 1.0f, (0.10f + 0.08f * t) * dimMul), 1.0f);
+
+            const float knobX = (sw.left + 8.0f) + t * ((sw.right - 8.0f) - (sw.left + 8.0f));
+            const float knobR = hov ? 5.6f : 5.0f;
+            br->SetColor(D2D1::ColorF(1.0f, 1.0f, 1.0f, (light ? 0.98f : (0.88f + 0.12f * t)) * dimMul));
+            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(knobX, midY), knobR, knobR), br);
+        };
+
+        drawPopoverToggle(RectSfxPopoverRow(0), Tr(tr, L"Interactive SFX", L"Efekt sesleri"), 26, true, false);
+        drawHairline(kRectSfxPopover.left + 10.0f, kRectSfxPopover.right - 10.0f, 330.0f);
+
+        const wchar_t* kSfxRowLabels[5] = {
+            Tr(tr, L"Corner frost wipe",    L"Köşe kırağı silme"),
+            Tr(tr, L"Hanging icicle snap",  L"Sarkıt kırılma sesi"),
+            Tr(tr, L"Click ripple chime",   L"Tıklama dalga sesi"),
+            Tr(tr, L"Diorama clicks",       L"Sahne / diorama tık"),
+            Tr(tr, L"UI & focus clicks",    L"Arayüz & odak tıkları")
+        };
+        for (int i = 0; i < 5; ++i) {
+            drawPopoverToggle(RectSfxPopoverRow(1 + i), kSfxRowLabels[i], 27 + i, false, !s.interactiveSfx);
+        }
+    }
+
     // Subtle specular outer glass rim
     strokeRR(D2D1::RectF(0.5f, 0.5f, kFlyoutWidthDip - 0.5f, kFlyoutHeightDip - 0.5f), 10.0f,
              light ? D2D1::ColorF(0.08f, 0.11f, 0.18f, 0.12f) : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.09f), 1.0f);
@@ -2716,6 +2801,14 @@ int TrayUI::ComputeHoveredControlId(float mx, float my) const noexcept {
             const int row = static_cast<int>((my - firstRowTop) / kDropdownRowHeight);
             if (row >= 0 && row < visibleRows) return 500 + row;
         }
+        return -1;
+    }
+
+    if (sfxPopoverOpen_ && activeTab_ == FlyoutTab::Effects) {
+        for (int r = 0; r < 6; ++r) {
+            if (PtInRectDip(mx, my, RectSfxPopoverRow(r))) return 520 + r;
+        }
+        if (PtInRectDip(mx, my, kRectAmbientSfxBtn)) return 262;
         return -1;
     }
 
@@ -2876,6 +2969,37 @@ void TrayUI::OnFlyoutMouseDown(float mx, float my) noexcept {
         return;
     }
 
+    // 1B. Interactive SFX Granular Popover (Tab 1 Effects)
+    if (sfxPopoverOpen_ && activeTab_ == FlyoutTab::Effects) {
+        if (PtInRectDip(mx, my, kRectSfxPopover)) {
+            if (PtInRectDip(mx, my, RectSfxPopoverRow(0))) {
+                s.interactiveSfx = !s.interactiveSfx;
+                host_->OnSettingsChanged(s, true);
+                return;
+            }
+            bool* sfxSubBools[5] = {
+                &s.sfxFrostWipe, &s.sfxIcicleSnap, &s.sfxClickRipple,
+                &s.sfxDiorama, &s.sfxUiFeedback
+            };
+            for (int i = 0; i < 5; ++i) {
+                if (PtInRectDip(mx, my, RectSfxPopoverRow(1 + i))) {
+                    *sfxSubBools[i] = !(*sfxSubBools[i]);
+                    if (*sfxSubBools[i] && !s.interactiveSfx) {
+                        s.interactiveSfx = true;
+                    }
+                    host_->OnSettingsChanged(s, true);
+                    return;
+                }
+            }
+            return;
+        }
+        sfxPopoverOpen_ = false;
+        if (PtInRectDip(mx, my, kRectAmbientSfxBtn)) {
+            return;
+        }
+        return;
+    }
+
     // Commit active inline city input if clicking anywhere outside the city chip
     if (editingCity_ && !(activeTab_ == FlyoutTab::System && PtInRectDip(mx, my, kRectCityChip))) {
         CommitCityEdit(true);
@@ -3008,8 +3132,7 @@ void TrayUI::OnFlyoutMouseDown(float mx, float my) noexcept {
             }
         }
         if (PtInRectDip(mx, my, kRectAmbientSfxBtn)) {
-            s.interactiveSfx = !s.interactiveSfx;
-            host_->OnSettingsChanged(s, true);
+            sfxPopoverOpen_ = !sfxPopoverOpen_;
             return;
         }
         if (PtInRectDip(mx, my, kRectAmbientRow)) {
@@ -3488,8 +3611,16 @@ LRESULT TrayUI::HandleFlyoutMessage(UINT msg, WPARAM wParam, LPARAM lParam) noex
             OnFlyoutMouseUp();
             return 0;
         case WM_RBUTTONDOWN: {
-            // Right-clicking the City chip cycles quick preset cities (Auto IP / Istanbul / Ankara / Izmir / London / Tokyo / New York)
             const D2D1_POINT_2F pt = ClientPxToDip(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
+            // Right-clicking Touch SFX pill quick-toggles master interactive SFX mute/unmute
+            if (host_ && !dropdownOpen_ && activeTab_ == FlyoutTab::Effects && PtInRectDip(pt.x, pt.y, kRectAmbientSfxBtn)) {
+                AppSettings s = host_->GetAppSettings();
+                s.interactiveSfx = !s.interactiveSfx;
+                host_->OnSettingsChanged(s, true);
+                flyoutDirty_ = true;
+                return 0;
+            }
+            // Right-clicking the City chip cycles quick preset cities (Auto IP / Istanbul / Ankara / Izmir / London / Tokyo / New York)
             if (host_ && !dropdownOpen_ && activeTab_ == FlyoutTab::System && PtInRectDip(pt.x, pt.y, kRectCityChip)) {
                 editingCity_ = false;
                 AppSettings s = host_->GetAppSettings();
@@ -3597,7 +3728,8 @@ LRESULT TrayUI::HandleFlyoutMessage(UINT msg, WPARAM wParam, LPARAM lParam) noex
                 break;
             }
             if (wParam == VK_ESCAPE) {
-                if (dropdownOpen_) dropdownOpen_ = false;
+                if (sfxPopoverOpen_) { sfxPopoverOpen_ = false; flyoutDirty_ = true; }
+                else if (dropdownOpen_) { dropdownOpen_ = false; flyoutDirty_ = true; }
                 else HideFlyout();
                 return 0;
             }

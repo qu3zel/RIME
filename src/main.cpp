@@ -318,9 +318,9 @@ public:
                         else if (act == ZenDockAction::Reset)          ResetPomodoro();
                         else if (act == ZenDockAction::Skip)           SkipPomodoroPhase();
                         else if (act == ZenDockAction::Exit)           SetZenFullscreen(false);
-                        else if (act == ZenDockAction::MediaPrev)      { MediaTracker::SendMediaCommand(MediaCommand::Previous); if (settings_.interactiveSfx) PlayInteractiveSfx(SfxEvent::PomodoroTick, 0.30f); }
-                        else if (act == ZenDockAction::MediaPlayPause) { MediaTracker::SendMediaCommand(MediaCommand::PlayPause); if (settings_.interactiveSfx) PlayInteractiveSfx(SfxEvent::PomodoroTick, 0.30f); }
-                        else if (act == ZenDockAction::MediaNext)      { MediaTracker::SendMediaCommand(MediaCommand::Next); if (settings_.interactiveSfx) PlayInteractiveSfx(SfxEvent::PomodoroTick, 0.30f); }
+                        else if (act == ZenDockAction::MediaPrev)      { MediaTracker::SendMediaCommand(MediaCommand::Previous); if (settings_.interactiveSfx && settings_.sfxUiFeedback) PlayInteractiveSfx(SfxEvent::PomodoroTick, 0.30f); }
+                        else if (act == ZenDockAction::MediaPlayPause) { MediaTracker::SendMediaCommand(MediaCommand::PlayPause); if (settings_.interactiveSfx && settings_.sfxUiFeedback) PlayInteractiveSfx(SfxEvent::PomodoroTick, 0.30f); }
+                        else if (act == ZenDockAction::MediaNext)      { MediaTracker::SendMediaCommand(MediaCommand::Next); if (settings_.interactiveSfx && settings_.sfxUiFeedback) PlayInteractiveSfx(SfxEvent::PomodoroTick, 0.30f); }
                     }
                 }
             }
@@ -660,7 +660,7 @@ public:
             pomodoroPhaseStartQpc_ = now.QuadPart;
         }
         SyncAmbientSoundState();
-        if (settings_.interactiveSfx) {
+        if (settings_.interactiveSfx && settings_.sfxUiFeedback) {
             PlayInteractiveSfx(SfxEvent::PomodoroTick, 0.36f);
         }
         trayUi_.RequestFlyoutRedraw();
@@ -672,7 +672,7 @@ public:
         ResetPomodoroToPreset(settings_.pomodoroPreset);
         pomodoro_.zenFullscreen = wasZen;
         SyncAmbientSoundState();
-        if (settings_.interactiveSfx) {
+        if (settings_.interactiveSfx && settings_.sfxUiFeedback) {
             PlayInteractiveSfx(SfxEvent::PomodoroTick, 0.32f);
         }
         trayUi_.RequestFlyoutRedraw();
@@ -680,7 +680,7 @@ public:
 
     void SkipPomodoroPhase() noexcept override {
         AdvancePomodoroPhase(false);
-        if (settings_.interactiveSfx) {
+        if (settings_.interactiveSfx && settings_.sfxUiFeedback) {
             PlayInteractiveSfx(SfxEvent::PomodoroTick, 0.36f);
         }
     }
@@ -767,6 +767,11 @@ public:
         const int32_t prevSchedDayH = settings_.scheduleDayHour;
         const int32_t prevSchedNightH = settings_.scheduleNightHour;
         const bool prevInteractiveSfx = settings_.interactiveSfx;
+        const bool prevSfxFrost = settings_.sfxFrostWipe;
+        const bool prevSfxIcicle = settings_.sfxIcicleSnap;
+        const bool prevSfxRipple = settings_.sfxClickRipple;
+        const bool prevSfxDiorama = settings_.sfxDiorama;
+        const bool prevSfxUi = settings_.sfxUiFeedback;
 
         const bool prevManualWeatherChange = (updated.kind != settings_.kind) || (updated.preset != settings_.preset);
         settings_ = updated;
@@ -836,8 +841,18 @@ public:
         UpdateForegroundAppRule();
         ApplyEffectiveEngineSettings();
         SyncAmbientSoundState();
-        if (settings_.interactiveSfx && !prevInteractiveSfx) {
-            PlayInteractiveSfx(SfxEvent::FrostChime, 0.36f);
+        if (settings_.interactiveSfx && !prevManualWeatherChange) {
+            if (!prevSfxFrost && settings_.sfxFrostWipe) {
+                PlayInteractiveSfx(SfxEvent::FrostBrush, 0.36f);
+            } else if (!prevSfxIcicle && settings_.sfxIcicleSnap) {
+                PlayInteractiveSfx(SfxEvent::IcicleSnap, 0.30f);
+            } else if (!prevSfxRipple && settings_.sfxClickRipple) {
+                PlayInteractiveSfx(SfxEvent::FrostChime, 0.28f);
+            } else if (!prevSfxDiorama && settings_.sfxDiorama) {
+                PlayInteractiveSfx(SfxEvent::MugClink, 0.30f);
+            } else if ((!prevSfxUi && settings_.sfxUiFeedback) || (!prevInteractiveSfx && settings_.sfxUiFeedback)) {
+                PlayInteractiveSfx(SfxEvent::PomodoroTick, 0.32f);
+            }
         }
         SyncMediaTrackerState();
         trayUi_.UpdateTrayTooltip();
@@ -902,7 +917,7 @@ public:
         AppSettings next = settings_;
         ApplyMoodScene(sceneId, next);
         OnSettingsChanged(next, true);
-        if (settings_.interactiveSfx) {
+        if (settings_.interactiveSfx && settings_.sfxUiFeedback) {
             PlayInteractiveSfx(SfxEvent::FrostChime, 0.34f);
         }
         trayUi_.RequestFlyoutRedraw();
@@ -935,7 +950,7 @@ public:
             }
         }
         CloseClipboard();
-        if (ok && settings_.interactiveSfx) {
+        if (ok && settings_.interactiveSfx && settings_.sfxUiFeedback) {
             PlayInteractiveSfx(SfxEvent::PomodoroTick, 0.32f);
         }
         return ok;
@@ -963,7 +978,7 @@ public:
             return false;
         }
         OnSettingsChanged(next, true);
-        if (settings_.interactiveSfx) {
+        if (settings_.interactiveSfx && settings_.sfxUiFeedback) {
             PlayInteractiveSfx(SfxEvent::StarSparkle, 0.36f);
         }
         trayUi_.RequestFlyoutRedraw();

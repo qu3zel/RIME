@@ -27,7 +27,7 @@ enum class UpdateCheckState : uint8_t {
 // Zero background network polling, 0 threads when idle.
 class UpdateChecker {
 public:
-    static constexpr const wchar_t* kCurrentVersion = L"1.4.0";
+    static constexpr const wchar_t* kCurrentVersion = L"1.4.1";
     static constexpr int kCurMajor = 1;
     static constexpr int kCurMinor = 4;
     static constexpr int kCurPatch = 0;
@@ -144,14 +144,14 @@ private:
 
     static HINTERNET OpenWinHttpSession() noexcept {
         HINTERNET s = WinHttpOpen(
-            L"Rime/1.4.0 (Windows)",
+            L"Rime/1.4.1 (Windows)",
             WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
             WINHTTP_NO_PROXY_NAME,
             WINHTTP_NO_PROXY_BYPASS,
             0);
         if (!s) {
             s = WinHttpOpen(
-                L"Rime/1.4.0 (Windows)",
+                L"Rime/1.4.1 (Windows)",
                 WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                 WINHTTP_NO_PROXY_NAME,
                 WINHTTP_NO_PROXY_BYPASS,

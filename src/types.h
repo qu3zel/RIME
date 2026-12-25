@@ -491,7 +491,8 @@ enum class SfxEvent : uint8_t {
     StarSparkle = 12,   // Dreamy harmonic arpeggio (Stargazer shooting star / telescope)
     Foghorn = 13,       // Warm distant coastal lighthouse horn (Lighthouse beacon)
     SnowCrunch = 14,    // Tactile crisp snow crunch (Winter Cabin snowman / snowy pine)
-    LightSwitch = 15    // Subtle cozy cabin / cottage / tent light click
+    LightSwitch = 15,   // Subtle cozy cabin / cottage / tent light click
+    FrostBrush = 16     // Soft crystalline ice-brush shimmer on corner frost wipe
 };
 
 // Complete user-configurable settings persisted to rime.ini and consumed by WeatherEngine.
@@ -539,7 +540,12 @@ struct AppSettings {
     float ambientMixOcean = 0.00f;     // 0.00 .. 1.00 (Coastal surf waves)
     float ambientMixFocus = 0.00f;     // 0.00 .. 1.00 (Warm brown/pink Lo-Fi focus bed)
     bool ambientChime = true;          // Soft procedural wind chime on Pomodoro completion
-    bool interactiveSfx = true;        // Subtle procedural diorama, easter-egg & weather interaction SFX
+    bool interactiveSfx = true;        // Master switch for all interactive SFX
+    bool sfxFrostWipe = false;         // Optional: corner frost / rain-mist cursor wipe sound
+    bool sfxIcicleSnap = false;        // Optional: hanging icicle cursor break sound
+    bool sfxClickRipple = false;       // Optional: desktop click shockwave ripple chime
+    bool sfxDiorama = true;            // Optional: pixel-art diorama / companion click sounds
+    bool sfxUiFeedback = true;         // Optional: UI, scene switch, melt & focus button clicks
     AmbientDuckMode ambientDuckMode = AmbientDuckMode::Lower;  // Auto-duck Rime audio when other apps play audio
 
     bool desktopWidget = false;        // Desktop-only minimal Clock / Weather / Now Playing card
@@ -588,6 +594,10 @@ struct AppSettings {
     bool manualPaused = false;
     HWND targetWindow = nullptr;       // Runtime-selected target HWND (not persisted across reboots as raw pointer)
     wchar_t targetWindowExe[64]{};     // Auto-reconnect target window by exe name when relaunched
+
+    bool AnyInteractiveSfxEnabled() const noexcept {
+        return interactiveSfx && (sfxFrostWipe || sfxIcicleSnap || sfxClickRipple || sfxDiorama || sfxUiFeedback);
+    }
 
     void ClampRanges() noexcept {
         auto clampFinite = [](float v, float lo, float hi, float fallback) noexcept -> float {

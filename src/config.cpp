@@ -772,6 +772,16 @@ bool ConfigManager::LoadFromFile(const wchar_t* filePath, AppSettings& inOutSett
                     inOutSettings.ambientChime = ParseBoolValue(val, inOutSettings.ambientChime);
                 } else if (EqualsIgnoreCaseAscii(key, "interactive_sfx")) {
                     inOutSettings.interactiveSfx = ParseBoolValue(val, inOutSettings.interactiveSfx);
+                } else if (EqualsIgnoreCaseAscii(key, "sfx_frost_wipe")) {
+                    inOutSettings.sfxFrostWipe = ParseBoolValue(val, inOutSettings.sfxFrostWipe);
+                } else if (EqualsIgnoreCaseAscii(key, "sfx_icicle_snap")) {
+                    inOutSettings.sfxIcicleSnap = ParseBoolValue(val, inOutSettings.sfxIcicleSnap);
+                } else if (EqualsIgnoreCaseAscii(key, "sfx_click_ripple")) {
+                    inOutSettings.sfxClickRipple = ParseBoolValue(val, inOutSettings.sfxClickRipple);
+                } else if (EqualsIgnoreCaseAscii(key, "sfx_diorama")) {
+                    inOutSettings.sfxDiorama = ParseBoolValue(val, inOutSettings.sfxDiorama);
+                } else if (EqualsIgnoreCaseAscii(key, "sfx_ui_feedback")) {
+                    inOutSettings.sfxUiFeedback = ParseBoolValue(val, inOutSettings.sfxUiFeedback);
                 } else if (EqualsIgnoreCaseAscii(key, "ambient_duck_mode")) {
                     inOutSettings.ambientDuckMode = NameToAmbientDuck(val);
                 } else if (EqualsIgnoreCaseAscii(key, "desktop_widget")) {
@@ -973,6 +983,11 @@ bool ConfigManager::SaveToFile(const wchar_t* filePath, const AppSettings& setti
         "ambient_mix_focus=%.3f\r\n"
         "ambient_chime=%d\r\n"
         "interactive_sfx=%d\r\n"
+        "sfx_frost_wipe=%d\r\n"
+        "sfx_icicle_snap=%d\r\n"
+        "sfx_click_ripple=%d\r\n"
+        "sfx_diorama=%d\r\n"
+        "sfx_ui_feedback=%d\r\n"
         "ambient_duck_mode=%s\r\n"
         "desktop_widget=%d\r\n"
         "widget_clock=%d\r\n"
@@ -1056,6 +1071,11 @@ bool ConfigManager::SaveToFile(const wchar_t* filePath, const AppSettings& setti
         static_cast<double>(clean.ambientMixFocus),
         clean.ambientChime ? 1 : 0,
         clean.interactiveSfx ? 1 : 0,
+        clean.sfxFrostWipe ? 1 : 0,
+        clean.sfxIcicleSnap ? 1 : 0,
+        clean.sfxClickRipple ? 1 : 0,
+        clean.sfxDiorama ? 1 : 0,
+        clean.sfxUiFeedback ? 1 : 0,
         AmbientDuckToName(clean.ambientDuckMode),
         clean.desktopWidget ? 1 : 0,
         clean.widgetShowClock ? 1 : 0,

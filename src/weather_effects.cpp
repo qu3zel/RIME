@@ -576,7 +576,9 @@ void WeatherEngine::UpdateIcicles(float dt, float cursorSpeed) noexcept {
                     ic.length,
                     ic.baseWidth);
                 if (icicleSnapCooldown_ <= 0.0f) {
-                    PushSfx(SfxEvent::IcicleSnap);
+                    if (settings_.interactiveSfx && settings_.sfxIcicleSnap) {
+                        PushSfx(SfxEvent::IcicleSnap);
+                    }
                     icicleSnapCooldown_ = 0.11f;
                 }
                 ic.active = false;
@@ -926,7 +928,9 @@ void WeatherEngine::UpdateClickRipplesAndTyping(float dt, const VirtualScreenBou
                             rp.maxLife = 0.42f;
                             rp.maxRadius = (settings_.kind == WeatherKind::Rain) ? 72.0f : 112.0f;
                             ++activeRippleCount_;
-                            PushSfx((settings_.kind == WeatherKind::Rain) ? SfxEvent::WaterPlink : SfxEvent::FrostChime);
+                            if (settings_.interactiveSfx && settings_.sfxClickRipple) {
+                                PushSfx((settings_.kind == WeatherKind::Rain) ? SfxEvent::WaterPlink : SfxEvent::FrostChime);
+                            }
                             break;
                         }
                     }

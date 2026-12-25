@@ -222,6 +222,7 @@ private:
     SliderId activeSlider_ = SliderId::None;
 
     bool dropdownOpen_ = false;
+    bool sfxPopoverOpen_ = false;
     int dropdownScrollOffset_ = 0;
     wchar_t selectedWindowLabel_[152]{};
     bool editingCity_ = false;
@@ -242,7 +243,7 @@ private:
     float moodTopR_ = 0.12f;
     float moodTopG_ = 0.17f;
     float moodTopB_ = 0.25f;
-    std::array<float, 26> toggleAnim_{};
+    std::array<float, 32> toggleAnim_{};
     std::array<float, 17> sliderVisual_{};
     std::array<float, 11> sliderHoverAnim_{};
     std::array<HeaderParticle, 24> headerParticles_{};

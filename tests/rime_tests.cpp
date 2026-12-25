@@ -131,9 +131,24 @@ void TestClampAndThemeAndPresets() {
     Check(std::abs(u.ambientMixOcean - 0.77f) < 0.005f && std::abs(u.ambientMixFocus - 0.33f) < 0.005f,
           "UserPresetSlot 2 restores Ocean and Focus mixer channels");
 
+    // Granular interactive SFX defaults & master/sub-toggle helper
+    AppSettings sfxDef{};
+    Check(sfxDef.interactiveSfx && !sfxDef.sfxFrostWipe && !sfxDef.sfxIcicleSnap && !sfxDef.sfxClickRipple &&
+          sfxDef.sfxDiorama && sfxDef.sfxUiFeedback,
+          "Passive cursor SFX default OFF while intentional diorama/UI SFX default ON");
+    Check(sfxDef.AnyInteractiveSfxEnabled(), "AnyInteractiveSfxEnabled true by default");
+    sfxDef.interactiveSfx = false;
+    Check(!sfxDef.AnyInteractiveSfxEnabled(), "AnyInteractiveSfxEnabled false when master disabled");
+    sfxDef.interactiveSfx = true;
+    sfxDef.sfxDiorama = false;
+    sfxDef.sfxUiFeedback = false;
+    Check(!sfxDef.AnyInteractiveSfxEnabled(), "AnyInteractiveSfxEnabled false when all categories disabled");
+    sfxDef.sfxFrostWipe = true;
+    Check(sfxDef.AnyInteractiveSfxEnabled(), "AnyInteractiveSfxEnabled true when sfxFrostWipe enabled");
+
     // SemVer parser hardening
     int maj = 0, min = 0, pat = 0;
-    Check(UpdateChecker::ParseSemVer("v1.4.0", &maj, &min, &pat) && maj == 1 && min == 4 && pat == 0, "ParseSemVer valid v1.4.0");
+    Check(UpdateChecker::ParseSemVer("v1.4.1", &maj, &min, &pat) && maj == 1 && min == 4 && pat == 1, "ParseSemVer valid v1.4.1");
     Check(!UpdateChecker::ParseSemVer("-1.2.3", &maj, &min, &pat), "ParseSemVer rejects negative major");
 }
 
@@ -187,6 +202,12 @@ void TestConfigPersistenceRoundTrip() {
     out.ambientSoundMode = AmbientSoundMode::Ocean;
     out.ambientMixOcean = 0.65f;
     out.ambientMixFocus = 0.35f;
+    out.interactiveSfx = true;
+    out.sfxFrostWipe = true;
+    out.sfxIcicleSnap = true;
+    out.sfxClickRipple = true;
+    out.sfxDiorama = false;
+    out.sfxUiFeedback = false;
     out.widgetStyle = DesktopWidgetStyle::Compact;
     out.pomodoroPreset = PomodoroPreset::Custom;
     out.pomoCustomFocusMin = 40;
@@ -209,6 +230,9 @@ void TestConfigPersistenceRoundTrip() {
     Check(loaded.ambientSoundMode == AmbientSoundMode::Ocean, "Config restores Ocean ambient mode");
     Check(std::abs(loaded.ambientMixOcean - 0.65f) < 0.005f, "Config restores ambientMixOcean");
     Check(std::abs(loaded.ambientMixFocus - 0.35f) < 0.005f, "Config restores ambientMixFocus");
+    Check(loaded.interactiveSfx && loaded.sfxFrostWipe && loaded.sfxIcicleSnap &&
+          loaded.sfxClickRipple && !loaded.sfxDiorama && !loaded.sfxUiFeedback,
+          "Config restores all granular interactive SFX toggles");
     Check(loaded.widgetStyle == DesktopWidgetStyle::Compact, "Config restores widgetStyle Compact");
     Check(loaded.pomodoroPreset == PomodoroPreset::Custom, "Config restores Custom Pomodoro");
     Check(loaded.pomoCustomFocusMin == 40 && loaded.pomoCustomBreakMin == 8, "Config restores custom Pomodoro durations");
@@ -240,6 +264,9 @@ void TestConfigPersistenceRoundTrip() {
           legacyLoaded.userPresets[0].kind == WeatherKind::Sakura &&
           legacyLoaded.userPresets[0].particleCount == 210u,
           "Legacy v1.3 user_preset_1 parses without error");
+    Check(legacyLoaded.interactiveSfx && !legacyLoaded.sfxFrostWipe && !legacyLoaded.sfxIcicleSnap &&
+          !legacyLoaded.sfxClickRipple && legacyLoaded.sfxDiorama && legacyLoaded.sfxUiFeedback,
+          "Legacy ini defaults passive cursor SFX to OFF and diorama/UI SFX to ON");
 
     DeleteFileW(testIni);
 }
@@ -283,10 +310,10 @@ void TestAmbientDspSafety() {
         }
     }
 
-    // Exercise all 15 procedural SFX voices through SynthesizeInterleaved
+    // Exercise all 16 procedural SFX voices (including FrostBrush) through SynthesizeInterleaved
     dsp.SetParams(AmbientSoundMode::Mixer, WeatherKind::Snow, 0.0f, 0.0f, 0.0f, 100u, false);
     dsp.SetMixerLevels(0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
-    for (int ev = 1; ev <= static_cast<int>(SfxEvent::LightSwitch); ++ev) {
+    for (int ev = 1; ev <= static_cast<int>(SfxEvent::FrostBrush); ++ev) {
         dsp.PlaySfx(static_cast<SfxEvent>(ev), 0.55f);
         dsp.SynthesizeInterleaved(buf.data(), 1024u, 2u, 48000u);
         bool ok = true;
@@ -332,7 +359,7 @@ int main() {
     TestSpanListAndMultiMonitorGeometry();
 
     if (gFailures == 0) {
-        std::printf("[PASS] Rime v1.4.0 test suite: %d/%d checks passed!\n", gChecks, gChecks);
+        std::printf("[PASS] Rime v1.4.1 test suite: %d/%d checks passed!\n", gChecks, gChecks);
         return 0;
     }
     std::printf("[FAIL] %d of %d checks failed.\n", gFailures, gChecks);

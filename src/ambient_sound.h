@@ -172,7 +172,7 @@ private:
     std::array<SfxQueuedCmd, kSfxQueueCap> sfxQueue_{};
     size_t sfxHead_ = 0;
     size_t sfxCount_ = 0;
-    std::array<uint64_t, 16> lastSfxTickMs_{};
+    std::array<uint64_t, 20> lastSfxTickMs_{};
     SfxBank mainSfxBank_{};
 
     HANDLE threadHandle_ = nullptr;

@@ -1212,6 +1212,10 @@ void AmbientSoundEngine::SfxBank::Spawn(SfxEvent ev, float gain) noexcept {
             slot->duration = 0.065f;
             slot->baseFreq = 1140.0f;
             break;
+        case SfxEvent::FrostBrush:
+            slot->duration = 0.22f;
+            slot->baseFreq = 2650.0f + r01 * 650.0f;
+            break;
         case SfxEvent::None:
         default:
             slot->active = false;
@@ -1433,6 +1437,17 @@ bool AmbientSoundEngine::SfxBank::StepSample(float invSr, float* outL, float* ou
                 v.phase1 += v.baseFreq * kTwoPi * invSr;
                 v.phase2 += (v.baseFreq * 1.92f) * kTwoPi * invSr;
                 s = (std::sin(v.phase1) * 0.55f + std::sin(v.phase2) * 0.35f) * env * 0.34f;
+                break;
+            }
+            case SfxEvent::FrostBrush: {
+                // Soft airy crystalline ice-brush whisper (organic frost texture, no harsh sine beep)
+                const float u = t / v.duration;
+                const float env = std::sin(u * 3.14159265f);
+                const float brush = lp1(hp1(nextNoise(), 0.80f), 0.26f + 0.14f * (1.0f - u)) * env * 0.28f;
+                v.phase1 += v.baseFreq * kTwoPi * invSr;
+                v.phase2 += (v.baseFreq * 1.37f) * kTwoPi * invSr;
+                const float sparkle = (std::sin(v.phase1) * 0.6f + std::sin(v.phase2) * 0.4f) * env * env * 0.045f;
+                s = brush + sparkle;
                 break;
             }
             case SfxEvent::None:

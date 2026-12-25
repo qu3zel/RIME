@@ -291,7 +291,9 @@ void WeatherEngine::SetPomodoroState(const PomodoroState& st) noexcept {
 
 void WeatherEngine::TriggerSmoothMelt() noexcept {
     meltAllActive_ = true;
-    PushSfx(SfxEvent::MeltThaw);
+    if (settings_.interactiveSfx && settings_.sfxUiFeedback) {
+        PushSfx(SfxEvent::MeltThaw);
+    }
 }
 
 void WeatherEngine::ClearSnowImmediate() noexcept {
@@ -3201,7 +3203,9 @@ void WeatherEngine::Update(float dt, const VirtualScreenBounds& screenBounds) no
         di.isRaining = (settings_.kind == WeatherKind::Rain);
         diorama_.Update(di);
         if (const SfxEvent dioSfx = diorama_.ConsumeSfxEvent(); dioSfx != SfxEvent::None) {
-            PushSfx(dioSfx);
+            if (settings_.interactiveSfx && settings_.sfxDiorama) {
+                PushSfx(dioSfx);
+            }
         }
     } else {
         diorama_.ResetForOff();
@@ -3398,8 +3402,8 @@ void WeatherEngine::UpdateRimeFrost(float dt, const VirtualScreenBounds& screenB
                         if (isRainMist) {
                             SpawnRainSplash(cursorX, cursorY, cursorVx_ * 0.12f, 0.45f);
                         }
-                        if (settings_.interactiveSfx) {
-                            PushSfx(isRainMist ? SfxEvent::WaterPlink : SfxEvent::FrostChime);
+                        if (settings_.interactiveSfx && settings_.sfxFrostWipe) {
+                            PushSfx(isRainMist ? SfxEvent::WaterPlink : SfxEvent::FrostBrush);
                         }
                         frostWipeSfxCooldown_ = 0.45f;
                     }
