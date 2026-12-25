@@ -211,7 +211,19 @@ enum class ThemePalette : uint8_t {
     Glacier = 2,
     CyberNeon = 3,
     BloodMoon = 4,
-    Gold = 5
+    Gold = 5,
+    WallpaperAdaptive = 6
+};
+
+// Curated full-package signature Mood Scenes (Weather + Diorama + Ambient DSP Mix + Theme + FX).
+enum class MoodSceneId : uint8_t {
+    TokyoRain = 0,
+    AlpineStudy = 1,
+    KyotoSpring = 2,
+    NordicAurora = 3,
+    MidnightCafe = 4,
+    CoastalStorm = 5,
+    Count = 6
 };
 
 enum class AudioProfile : uint8_t {
@@ -253,7 +265,9 @@ enum class AmbientSoundMode : uint8_t {
     Fireplace = 2,
     Wind = 3,
     Crickets = 4,
-    Mixer = 5
+    Mixer = 5,
+    Ocean = 6,
+    FocusNoise = 7
 };
 
 // Wallpaper-Engine-style behavior when another external application plays audio (Spotify, YouTube, Games, Discord).
@@ -270,10 +284,17 @@ enum class DesktopWidgetPos : uint8_t {
     BottomLeft = 3
 };
 
+enum class DesktopWidgetStyle : uint8_t {
+    Editorial = 0,
+    Compact = 1,
+    Minimal = 2
+};
+
 enum class PomodoroPreset : uint8_t {
     Classic25_5 = 0,
     Deep50_10 = 1,
-    Sprint15_3 = 2
+    Sprint15_3 = 2,
+    Custom = 3
 };
 
 enum class PomodoroPhase : uint8_t {
@@ -288,13 +309,45 @@ struct PomodoroDurations {
     int longBreakSec = 900;
 };
 
-inline PomodoroDurations GetPomodoroDurations(PomodoroPreset preset) noexcept {
+inline PomodoroDurations GetPomodoroDurations(
+    PomodoroPreset preset,
+    int customFocusMin = 45,
+    int customBreakMin = 10) noexcept {
     switch (preset) {
         case PomodoroPreset::Deep50_10:  return {3000, 600, 1200};
         case PomodoroPreset::Sprint15_3: return {900, 180, 600};
+        case PomodoroPreset::Custom: {
+            const int fMin = std::clamp(customFocusMin, 5, 120);
+            const int bMin = std::clamp(customBreakMin, 1, 30);
+            return {fMin * 60, bMin * 60, std::clamp(bMin * 2, 5, 45) * 60};
+        }
         case PomodoroPreset::Classic25_5:
         default:                         return {1500, 300, 900};
     }
+}
+
+// Exact Howard Hinnant civil-date serial day calculation (immune to month/leap-year edge cases).
+inline int64_t CivilDaysFromYmd(uint32_t ymd) noexcept {
+    const int y0 = static_cast<int>(ymd / 10000u);
+    const int m0 = static_cast<int>((ymd / 100u) % 100u);
+    const int d0 = static_cast<int>(ymd % 100u);
+    if (y0 < 2000 || y0 > 2199 || m0 < 1 || m0 > 12 || d0 < 1 || d0 > 31) {
+        return -1;
+    }
+    const int y = y0 - (m0 <= 2 ? 1 : 0);
+    const int era = (y >= 0 ? y : y - 399) / 400;
+    const unsigned yoe = static_cast<unsigned>(y - era * 400);
+    const unsigned doy = (153u * static_cast<unsigned>(m0 + (m0 > 2 ? -3 : 9)) + 2u) / 5u + static_cast<unsigned>(d0) - 1u;
+    const unsigned doe = yoe * 365u + yoe / 4u - yoe / 100u + doy;
+    return static_cast<int64_t>(era) * 146097LL + static_cast<int64_t>(doe) - 719468LL;
+}
+
+inline uint32_t QueryTodayYmd() noexcept {
+    SYSTEMTIME st{};
+    GetLocalTime(&st);
+    return static_cast<uint32_t>(st.wYear) * 10000u +
+           static_cast<uint32_t>(st.wMonth) * 100u +
+           static_cast<uint32_t>(st.wDay);
 }
 
 struct PomodoroState {
@@ -347,6 +400,7 @@ enum class DioramaPosition : uint8_t {
 
 struct UserPresetSlot {
     bool valid = false;
+    bool hasFullScene = false;  // Backwards-compatible flag for v1.4+ full-scene saves
     WeatherKind kind = WeatherKind::Snow;
     uint32_t particleCount = 850;
     float fallSpeed = 1.00f;
@@ -360,6 +414,16 @@ struct UserPresetSlot {
     bool rimeFrost = true;
     bool icicles = true;
     bool windowDroplets = true;
+    bool dayNightTint = false;
+    ThemePalette themePalette = ThemePalette::Default;
+    DioramaScene dioramaScene = DioramaScene::Auto;
+    AmbientSoundMode ambientMode = AmbientSoundMode::Auto;
+    float mixRain = 0.70f;
+    float mixFire = 0.40f;
+    float mixWind = 0.25f;
+    float mixCrickets = 0.00f;
+    float mixOcean = 0.00f;
+    float mixFocus = 0.00f;
 };
 
 struct MonitorBoundsEntry {
@@ -369,10 +433,15 @@ struct MonitorBoundsEntry {
     bool isPrimary = false;
 };
 
-inline uint32_t ResolveThemeAccentRgb(ThemePalette palette, uint32_t winAccentRgb) noexcept {
+inline uint32_t ResolveThemeAccentRgb(
+    ThemePalette palette,
+    uint32_t winAccentRgb,
+    uint32_t wallpaperAccentRgb = 0x7DD3FCu) noexcept {
     switch (palette) {
         case ThemePalette::WindowsAccent:
             return (winAccentRgb != 0u) ? (winAccentRgb & 0x00FFFFFFu) : 0x7DD3FCu;
+        case ThemePalette::WallpaperAdaptive:
+            return (wallpaperAccentRgb != 0u) ? (wallpaperAccentRgb & 0x00FFFFFFu) : 0x7DD3FCu;
         case ThemePalette::Glacier:
             return 0x67E8F9u;
         case ThemePalette::CyberNeon:
@@ -467,6 +536,8 @@ struct AppSettings {
     float ambientMixFire = 0.40f;      // 0.00 .. 1.00
     float ambientMixWind = 0.25f;      // 0.00 .. 1.00
     float ambientMixCrickets = 0.00f;  // 0.00 .. 1.00
+    float ambientMixOcean = 0.00f;     // 0.00 .. 1.00 (Coastal surf waves)
+    float ambientMixFocus = 0.00f;     // 0.00 .. 1.00 (Warm brown/pink Lo-Fi focus bed)
     bool ambientChime = true;          // Soft procedural wind chime on Pomodoro completion
     bool interactiveSfx = true;        // Subtle procedural diorama, easter-egg & weather interaction SFX
     AmbientDuckMode ambientDuckMode = AmbientDuckMode::Lower;  // Auto-duck Rime audio when other apps play audio
@@ -475,6 +546,7 @@ struct AppSettings {
     bool widgetShowClock = true;
     bool widgetShowMedia = true;
     DesktopWidgetPos widgetPos = DesktopWidgetPos::TopLeft;
+    DesktopWidgetStyle widgetStyle = DesktopWidgetStyle::Editorial;
 
     bool scheduleEnabled = false;      // Automatic Day/Night atmosphere schedule
     int32_t scheduleDayHour = 7;       // 0 .. 23
@@ -483,9 +555,20 @@ struct AppSettings {
     PresetId scheduleNightPreset = PresetId::Fireflies;
 
     PomodoroPreset pomodoroPreset = PomodoroPreset::Classic25_5;
+    int32_t pomoCustomFocusMin = 45;   // 5 .. 120 (used in PomodoroPreset::Custom)
+    int32_t pomoCustomBreakMin = 10;   // 1 .. 30  (used in PomodoroPreset::Custom)
+    bool pomoBreakAtmosphere = true;   // Auto-switch to calm break vibe and restore on Focus resume
     bool zenDimWallpaper = true;       // Softly dim desktop wallpaper in Fullscreen Zen mode
     bool zenAutoAmbient = true;        // Auto-enable cozy Fireplace / Ambient Sound while focusing
     bool zenShowDiorama = true;        // Show active pixel-art diorama in Fullscreen Zen mode
+    bool zenBreathingPacer = true;     // Serene 4-4-4-4 box breathing halo during Zen Break phases
+
+    // 100% local Focus Studio telemetry (zero cloud, persisted in rime.ini)
+    uint32_t focusTotalMinutes = 0;
+    uint32_t focusTodayMinutes = 0;
+    uint32_t focusSessionsToday = 0;
+    uint32_t focusStreakDays = 0;
+    uint32_t focusLastDayYmd = 0;      // YYYYMMDD of last completed focus session
 
     DioramaScene dioramaScene = DioramaScene::Auto;
     DioramaPosition dioramaPos = DioramaPosition::BottomLeft;
@@ -530,7 +613,9 @@ struct AppSettings {
         ambientMixFire = clampFinite(ambientMixFire, 0.00f, 1.00f, 0.40f);
         ambientMixWind = clampFinite(ambientMixWind, 0.00f, 1.00f, 0.25f);
         ambientMixCrickets = clampFinite(ambientMixCrickets, 0.00f, 1.00f, 0.00f);
-        if (static_cast<uint8_t>(ambientSoundMode) > static_cast<uint8_t>(AmbientSoundMode::Mixer)) {
+        ambientMixOcean = clampFinite(ambientMixOcean, 0.00f, 1.00f, 0.00f);
+        ambientMixFocus = clampFinite(ambientMixFocus, 0.00f, 1.00f, 0.00f);
+        if (static_cast<uint8_t>(ambientSoundMode) > static_cast<uint8_t>(AmbientSoundMode::FocusNoise)) {
             ambientSoundMode = AmbientSoundMode::Auto;
         }
         if (static_cast<uint8_t>(ambientDuckMode) > static_cast<uint8_t>(AmbientDuckMode::Mute)) {
@@ -538,6 +623,9 @@ struct AppSettings {
         }
         if (static_cast<uint8_t>(widgetPos) > static_cast<uint8_t>(DesktopWidgetPos::BottomLeft)) {
             widgetPos = DesktopWidgetPos::TopLeft;
+        }
+        if (static_cast<uint8_t>(widgetStyle) > static_cast<uint8_t>(DesktopWidgetStyle::Minimal)) {
+            widgetStyle = DesktopWidgetStyle::Editorial;
         }
         scheduleDayHour = std::clamp<int32_t>(scheduleDayHour, 0, 23);
         scheduleNightHour = std::clamp<int32_t>(scheduleNightHour, 0, 23);
@@ -547,9 +635,15 @@ struct AppSettings {
         if (static_cast<uint8_t>(scheduleNightPreset) > static_cast<uint8_t>(PresetId::LoFiBokeh)) {
             scheduleNightPreset = PresetId::Fireflies;
         }
-        if (static_cast<uint8_t>(pomodoroPreset) > static_cast<uint8_t>(PomodoroPreset::Sprint15_3)) {
+        if (static_cast<uint8_t>(pomodoroPreset) > static_cast<uint8_t>(PomodoroPreset::Custom)) {
             pomodoroPreset = PomodoroPreset::Classic25_5;
         }
+        pomoCustomFocusMin = std::clamp<int32_t>(pomoCustomFocusMin, 5, 120);
+        pomoCustomBreakMin = std::clamp<int32_t>(pomoCustomBreakMin, 1, 30);
+        if (focusTotalMinutes > 10000000u) focusTotalMinutes = 10000000u;
+        if (focusTodayMinutes > 1440u) focusTodayMinutes = 1440u;
+        if (focusSessionsToday > 200u) focusSessionsToday = 200u;
+        if (focusStreakDays > 36500u) focusStreakDays = 36500u;
         if (static_cast<uint8_t>(audioProfile) > static_cast<uint8_t>(AudioProfile::Chill)) {
             audioProfile = AudioProfile::Balanced;
         }
@@ -567,7 +661,7 @@ struct AppSettings {
         }
         dioramaScale = std::clamp<uint32_t>(dioramaScale, 2u, 4u);
         dioramaOffsetX = clampFinite(dioramaOffsetX, -1.00f, 1.00f, 0.00f);
-        if (static_cast<uint8_t>(themePalette) > static_cast<uint8_t>(ThemePalette::Gold)) {
+        if (static_cast<uint8_t>(themePalette) > static_cast<uint8_t>(ThemePalette::WallpaperAdaptive)) {
             themePalette = ThemePalette::Default;
         }
         monitorIndex = std::clamp<int32_t>(monitorIndex, -1, 4);
@@ -599,17 +693,80 @@ struct AppSettings {
             up.particleOpacity = clampFinite(up.particleOpacity, 0.25f, 1.00f, 0.90f);
             up.accumSpeed = clampFinite(up.accumSpeed, 0.20f, 2.50f, 1.00f);
             up.maxPileScale = clampFinite(up.maxPileScale, 0.40f, 1.80f, 1.00f);
+            if (static_cast<uint8_t>(up.themePalette) > static_cast<uint8_t>(ThemePalette::WallpaperAdaptive)) {
+                up.themePalette = ThemePalette::Default;
+            }
+            if (static_cast<uint8_t>(up.dioramaScene) > static_cast<uint8_t>(DioramaScene::Lighthouse)) {
+                up.dioramaScene = DioramaScene::Auto;
+            }
+            if (static_cast<uint8_t>(up.ambientMode) > static_cast<uint8_t>(AmbientSoundMode::FocusNoise)) {
+                up.ambientMode = AmbientSoundMode::Auto;
+            }
+            up.mixRain = clampFinite(up.mixRain, 0.00f, 1.00f, 0.70f);
+            up.mixFire = clampFinite(up.mixFire, 0.00f, 1.00f, 0.40f);
+            up.mixWind = clampFinite(up.mixWind, 0.00f, 1.00f, 0.25f);
+            up.mixCrickets = clampFinite(up.mixCrickets, 0.00f, 1.00f, 0.00f);
+            up.mixOcean = clampFinite(up.mixOcean, 0.00f, 1.00f, 0.00f);
+            up.mixFocus = clampFinite(up.mixFocus, 0.00f, 1.00f, 0.00f);
         }
     }
 };
 
-// Saves current weather physics & atmosphere parameters into User Preset Slot 0 or 1.
+// Updates local daily focus minutes & consecutive-day streak cleanly on Pomodoro focus completion.
+inline void RecordCompletedFocusSession(AppSettings& s, uint32_t completedMinutes, uint32_t todayYmd) noexcept {
+    if (completedMinutes == 0u || todayYmd == 0u) {
+        return;
+    }
+    const int64_t todaySerial = CivilDaysFromYmd(todayYmd);
+    const int64_t prevSerial = CivilDaysFromYmd(s.focusLastDayYmd);
+    if (todaySerial < 0) {
+        return;
+    }
+    if (s.focusLastDayYmd == todayYmd) {
+        s.focusTodayMinutes += completedMinutes;
+        ++s.focusSessionsToday;
+        if (s.focusStreakDays == 0u) s.focusStreakDays = 1u;
+    } else {
+        s.focusTodayMinutes = completedMinutes;
+        s.focusSessionsToday = 1u;
+        if (prevSerial >= 0 && (todaySerial - prevSerial) == 1LL) {
+            ++s.focusStreakDays;
+        } else {
+            s.focusStreakDays = 1u;
+        }
+        s.focusLastDayYmd = todayYmd;
+    }
+    s.focusTotalMinutes += completedMinutes;
+    s.ClampRanges();
+}
+
+// Normalizes today's focus counters if a new calendar day has started (preserving streak if yesterday was active).
+inline void RefreshFocusStatsForDate(AppSettings& s, uint32_t todayYmd) noexcept {
+    if (s.focusLastDayYmd == 0u || s.focusLastDayYmd == todayYmd) {
+        return;
+    }
+    const int64_t todaySerial = CivilDaysFromYmd(todayYmd);
+    const int64_t prevSerial = CivilDaysFromYmd(s.focusLastDayYmd);
+    if (todaySerial < 0 || prevSerial < 0) {
+        return;
+    }
+    if (todaySerial > prevSerial) {
+        s.focusTodayMinutes = 0u;
+        s.focusSessionsToday = 0u;
+        if ((todaySerial - prevSerial) > 1LL) {
+            s.focusStreakDays = 0u;
+        }
+    }
+}
+
+// Saves current full weather & scene atmosphere parameters into User Preset Slot 0 or 1.
 inline void SaveCurrentToUserPreset(AppSettings& s, int slotIndex) noexcept {
     if (slotIndex < 0 || slotIndex >= static_cast<int>(s.userPresets.size())) {
         return;
     }
     UserPresetSlot& dst = s.userPresets[static_cast<size_t>(slotIndex)];
     dst.valid = true;
+    dst.hasFullScene = true;
     dst.kind = s.kind;
     dst.particleCount = s.particleCount;
     dst.fallSpeed = s.fallSpeed;
@@ -623,6 +780,16 @@ inline void SaveCurrentToUserPreset(AppSettings& s, int slotIndex) noexcept {
     dst.rimeFrost = s.rimeFrost;
     dst.icicles = s.icicles;
     dst.windowDroplets = s.windowDroplets;
+    dst.dayNightTint = s.dayNightTint;
+    dst.themePalette = s.themePalette;
+    dst.dioramaScene = s.dioramaScene;
+    dst.ambientMode = s.ambientSoundMode;
+    dst.mixRain = s.ambientMixRain;
+    dst.mixFire = s.ambientMixFire;
+    dst.mixWind = s.ambientMixWind;
+    dst.mixCrickets = s.ambientMixCrickets;
+    dst.mixOcean = s.ambientMixOcean;
+    dst.mixFocus = s.ambientMixFocus;
     s.preset = (slotIndex == 0) ? PresetId::UserSlot1 : PresetId::UserSlot2;
 }
 
@@ -797,6 +964,18 @@ inline void ApplyPresetToSettings(PresetId preset, AppSettings& s) noexcept {
                 s.rimeFrost = up.rimeFrost;
                 s.icicles = up.icicles;
                 s.windowDroplets = up.windowDroplets;
+                if (up.hasFullScene) {
+                    s.dayNightTint = up.dayNightTint;
+                    s.themePalette = up.themePalette;
+                    s.dioramaScene = up.dioramaScene;
+                    s.ambientSoundMode = up.ambientMode;
+                    s.ambientMixRain = up.mixRain;
+                    s.ambientMixFire = up.mixFire;
+                    s.ambientMixWind = up.mixWind;
+                    s.ambientMixCrickets = up.mixCrickets;
+                    s.ambientMixOcean = up.mixOcean;
+                    s.ambientMixFocus = up.mixFocus;
+                }
             }
             break;
         }

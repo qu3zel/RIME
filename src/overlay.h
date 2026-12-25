@@ -36,6 +36,13 @@ public:
     // Re-evaluates virtual screen metrics if display resolution or DPI changed.
     bool HandlePendingDisplayChanges();
 
+    // Returns true once when Windows broadcasts SPI_SETDESKWALLPAPER so adaptive palette & Zen wallpaper refresh instantly.
+    bool ConsumeWallpaperChange() noexcept {
+        const bool v = wallpaperChangePending_;
+        wallpaperChangePending_ = false;
+        return v;
+    }
+
     // Keeps the overlay above other windows without stealing focus.
     void EnsureTopmost() noexcept;
     void PlaceBelow(HWND flyout) noexcept;
@@ -93,7 +100,9 @@ private:
     VirtualScreenBounds screenBounds_{};
     bool displayChangePending_ = false;
     bool workAreaChangePending_ = false;
+    bool wallpaperChangePending_ = false;
     bool excludeFromCapture_ = false;
+    int64_t lastDeviceRetryQpc_ = 0;
 
     ComPtr<ID2D1Factory1> d2dFactory_;
     ComPtr<ID3D11Device> d3dDevice_;

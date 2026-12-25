@@ -531,9 +531,21 @@ void OverlayWindow::GetZenCursor(int* outLocalX, int* outLocalY, float* outIdleS
 
 bool OverlayWindow::BeginFrame() {
     if (!d2dContext_) {
+        // Throttle device recreation during transient GPU driver TDR / sleep-wake transitions (250 ms backoff).
+        if (qpcFreq_ > 0 && lastDeviceRetryQpc_ > 0) {
+            LARGE_INTEGER now{};
+            QueryPerformanceCounter(&now);
+            if ((now.QuadPart - lastDeviceRetryQpc_) < (qpcFreq_ / 4)) {
+                return false;
+            }
+        }
+        LARGE_INTEGER attemptQpc{};
+        QueryPerformanceCounter(&attemptQpc);
+        lastDeviceRetryQpc_ = attemptQpc.QuadPart;
         if (!CreateDeviceResources()) {
             return false;
         }
+        lastDeviceRetryQpc_ = 0;
     }
 
     d2dContext_->BeginDraw();
@@ -554,12 +566,24 @@ bool OverlayWindow::EndFrame() {
                hr == DXGI_ERROR_DEVICE_HUNG;
     };
 
+    auto recoverDevice = [&]() noexcept -> bool {
+        ReleaseDeviceResources();
+        LARGE_INTEGER attemptQpc{};
+        QueryPerformanceCounter(&attemptQpc);
+        lastDeviceRetryQpc_ = attemptQpc.QuadPart;
+        if (CreateDeviceResources()) {
+            lastDeviceRetryQpc_ = 0;
+            return true;
+        }
+        return false;
+    };
+
     HRESULT hr = d2dContext_->EndDraw();
     if (isDeviceLostHr(hr)) {
-        return CreateDeviceResources();
+        return recoverDevice();
     }
     if (!swapChain_) {
-        return CreateDeviceResources();
+        return recoverDevice();
     }
 
     // Present immediately on our high-resolution QPC schedule locked to the monitor's exact refresh period.
@@ -568,7 +592,7 @@ bool OverlayWindow::EndFrame() {
     hr = swapChain_->Present1(0, 0, &presentParams);
 
     if (isDeviceLostHr(hr)) {
-        return CreateDeviceResources();
+        return recoverDevice();
     }
     return SUCCEEDED(hr);
 }
@@ -806,9 +830,18 @@ LRESULT OverlayWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) noe
             displayChangePending_ = true;
             return 0;
 
+        case WM_POWERBROADCAST:
+            if (wParam == PBT_APMRESUMEAUTOMATIC || wParam == PBT_APMRESUMESUSPEND) {
+                displayChangePending_ = true;
+                nextFrameQpc_ = 0;
+            }
+            break;
+
         case WM_SETTINGCHANGE:
             if (wParam == SPI_SETWORKAREA) {
                 workAreaChangePending_ = true;
+            } else if (wParam == SPI_SETDESKWALLPAPER) {
+                wallpaperChangePending_ = true;
             }
             break;
 

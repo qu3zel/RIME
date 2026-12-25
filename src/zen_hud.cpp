@@ -1,4 +1,5 @@
 #include "weather_engine.h"
+#include "wallpaper_palette.h"
 #include "i18n.h"
 
 #include <wincodec.h>
@@ -11,30 +12,6 @@
 namespace rime {
 
 namespace {
-
-// Resolves the user's current Windows desktop wallpaper file path cleanly via SystemParametersInfoW.
-bool QueryCurrentWallpaperPath(wchar_t* outPath, size_t outCap) noexcept {
-    if (!outPath || outCap < 8) return false;
-    outPath[0] = L'\0';
-    if (SystemParametersInfoW(SPI_GETDESKWALLPAPER, static_cast<UINT>(outCap), outPath, 0) && outPath[0] != L'\0') {
-        const DWORD attrs = GetFileAttributesW(outPath);
-        if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) == 0) {
-            return true;
-        }
-    }
-    // Fallback: TranscodedWallpaper cache used by Windows Spotlight & slideshow wallpapers
-    wchar_t appData[MAX_PATH]{};
-    const DWORD len = GetEnvironmentVariableW(L"APPDATA", appData, MAX_PATH);
-    if (len > 0 && len < MAX_PATH - 48) {
-        swprintf_s(outPath, outCap, L"%s\\Microsoft\\Windows\\Themes\\TranscodedWallpaper", appData);
-        const DWORD attrs = GetFileAttributesW(outPath);
-        if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) == 0) {
-            return true;
-        }
-    }
-    outPath[0] = L'\0';
-    return false;
-}
 
 D2D1_RECT_F ComputeTargetMonitorLocalRect(
     const VirtualScreenBounds& screenBounds,
@@ -273,8 +250,10 @@ void WeatherEngine::RenderDesktopWidget(
         workB = static_cast<float>(monitorClipRect_.bottom) - originY;
     }
 
-    constexpr float kWidgetW = 360.0f;
-    constexpr float kWidgetH = 128.0f;
+    const bool isCompact = (settings_.widgetStyle == DesktopWidgetStyle::Compact);
+    const bool isMinimal = (settings_.widgetStyle == DesktopWidgetStyle::Minimal);
+    const float kWidgetW = isCompact ? 356.0f : 360.0f;
+    const float kWidgetH = isCompact ? 76.0f : (isMinimal ? 96.0f : 128.0f);
     constexpr float kPadX = 36.0f;
     constexpr float kPadY = 30.0f;
     const D2D1_RECT_F targetMon = ComputeTargetMonitorLocalRect(
@@ -351,41 +330,28 @@ void WeatherEngine::RenderDesktopWidget(
     };
 
     float curY = drawY;
-    if (settings_.widgetShowClock) {
-        const SYSTEMTIME& st = (cachedHudLocalTime_.wYear != 0) ? cachedHudLocalTime_ : [&]() -> const SYSTEMTIME& {
-            GetLocalTime(&cachedHudLocalTime_);
-            return cachedHudLocalTime_;
-        }();
-
-        wchar_t timeBuf[16]{};
-        swprintf_s(timeBuf, L"%02u:%02u", st.wHour, st.wMinute);
-        drawShadowedText(timeBuf, fmtWidgetTime_.Get(), D2D1::RectF(drawX, curY, drawX + kWidgetW, curY + 60.0f),
-                         D2D1::ColorF(0.97f, 0.965f, 0.95f, 0.95f * masterOpa));
-        curY += 62.0f;
-
-        static constexpr const wchar_t* kDaysEn[7] = {L"SUN", L"MON", L"TUE", L"WED", L"THU", L"FRI", L"SAT"};
-        static constexpr const wchar_t* kDaysTr[7] = {L"PAZ", L"PZT", L"SAL", L"ÇAR", L"PER", L"CUM", L"CMT"};
-        static constexpr const wchar_t* kMonEn[12] = {L"JAN", L"FEB", L"MAR", L"APR", L"MAY", L"JUN", L"JUL", L"AUG", L"SEP", L"OCT", L"NOV", L"DEC"};
-        static constexpr const wchar_t* kMonTr[12] = {L"OCA", L"ŞUB", L"MAR", L"NİS", L"MAY", L"HAZ", L"TEM", L"AĞU", L"EYL", L"EKİ", L"KAS", L"ARA"};
-
-        const wchar_t* dayStr = tr ? kDaysTr[st.wDayOfWeek % 7] : kDaysEn[st.wDayOfWeek % 7];
-        const wchar_t* monStr = tr ? kMonTr[(st.wMonth >= 1 && st.wMonth <= 12) ? (st.wMonth - 1) : 0]
-                                   : kMonEn[(st.wMonth >= 1 && st.wMonth <= 12) ? (st.wMonth - 1) : 0];
-
-        wchar_t metaBuf[128]{};
-        if (settings_.liveWeather && liveWeatherSummary_[0] != L'\0') {
-            swprintf_s(metaBuf, L"%s  %u %s   ·   %s", dayStr, st.wDay, monStr, liveWeatherSummary_);
-        } else {
-            swprintf_s(metaBuf, L"%s  %u %s", dayStr, st.wDay, monStr);
-        }
-        drawShadowedText(metaBuf, fmtWidgetMeta_.Get(), D2D1::RectF(drawX, curY, drawX + kWidgetW, curY + 22.0f),
-                         D2D1::ColorF(0.90f, 0.90f, 0.88f, 0.72f * masterOpa));
-        curY += 26.0f;
+    const SYSTEMTIME& st = (cachedHudLocalTime_.wYear != 0) ? cachedHudLocalTime_ : [&]() -> const SYSTEMTIME& {
+        GetLocalTime(&cachedHudLocalTime_);
+        return cachedHudLocalTime_;
+    }();
+    static constexpr const wchar_t* kDaysEn[7] = {L"SUN", L"MON", L"TUE", L"WED", L"THU", L"FRI", L"SAT"};
+    static constexpr const wchar_t* kDaysTr[7] = {L"PAZ", L"PZT", L"SAL", L"ÇAR", L"PER", L"CUM", L"CMT"};
+    static constexpr const wchar_t* kMonEn[12] = {L"JAN", L"FEB", L"MAR", L"APR", L"MAY", L"JUN", L"JUL", L"AUG", L"SEP", L"OCT", L"NOV", L"DEC"};
+    static constexpr const wchar_t* kMonTr[12] = {L"OCA", L"ŞUB", L"MAR", L"NİS", L"MAY", L"HAZ", L"TEM", L"AĞU", L"EYL", L"EKİ", L"KAS", L"ARA"};
+    const wchar_t* dayStr = tr ? kDaysTr[st.wDayOfWeek % 7] : kDaysEn[st.wDayOfWeek % 7];
+    const wchar_t* monStr = tr ? kMonTr[(st.wMonth >= 1 && st.wMonth <= 12) ? (st.wMonth - 1) : 0]
+                               : kMonEn[(st.wMonth >= 1 && st.wMonth <= 12) ? (st.wMonth - 1) : 0];
+    wchar_t timeBuf[16]{};
+    swprintf_s(timeBuf, L"%02u:%02u", st.wHour, st.wMinute);
+    wchar_t metaBuf[128]{};
+    if (settings_.liveWeather && liveWeatherSummary_[0] != L'\0') {
+        swprintf_s(metaBuf, L"%s  %u %s   ·   %s", dayStr, st.wDay, monStr, liveWeatherSummary_);
+    } else {
+        swprintf_s(metaBuf, L"%s  %u %s", dayStr, st.wDay, monStr);
     }
-
-    // Discreet SMTC Now Playing line (fades in smoothly when media is active!)
-    if (settings_.widgetShowMedia && mediaFadeAlpha_ > 0.02f && mediaNowPlaying_.title[0] != L'\0') {
-        wchar_t trackBuf[180]{};
+    wchar_t trackBuf[180]{};
+    const bool showMediaLine = settings_.widgetShowMedia && mediaFadeAlpha_ > 0.02f && mediaNowPlaying_.title[0] != L'\0';
+    if (showMediaLine) {
         if (mediaNowPlaying_.artist[0] != L'\0') {
             swprintf_s(trackBuf, L"%s  %s — %s",
                        mediaNowPlaying_.playing ? L"♪" : L"⏸",
@@ -396,9 +362,57 @@ void WeatherEngine::RenderDesktopWidget(
                        mediaNowPlaying_.playing ? L"♪" : L"⏸",
                        mediaNowPlaying_.title);
         }
-        const float a = std::clamp(mediaFadeAlpha_ * masterOpa, 0.0f, 1.0f);
-        drawShadowedText(trackBuf, fmtWidgetMedia_.Get(), D2D1::RectF(drawX, curY, drawX + kWidgetW, curY + 24.0f),
-                         D2D1::ColorF(0.96f, 0.95f, 0.92f, 0.84f * a));
+    }
+
+    if (isCompact) {
+        // Sleek frosted dark pill card: crisp clock left + date/weather & media stacked right
+        const D2D1_RECT_F cardR = D2D1::RectF(drawX, drawY, drawX + kWidgetW, drawY + kWidgetH);
+        const D2D1_COLOR_F acc = ComputeThemeAccentColor(1.0f);
+        fxBrush_->SetColor(D2D1::ColorF(0.06f, 0.065f, 0.08f, 0.56f * masterOpa));
+        ctx->FillRoundedRectangle(D2D1::RoundedRect(cardR, 14.0f, 14.0f), fxBrush_.Get());
+        fxBrush_->SetColor(D2D1::ColorF(acc.r, acc.g, acc.b, 0.24f * masterOpa));
+        ctx->DrawRoundedRectangle(D2D1::RoundedRect(cardR, 14.0f, 14.0f), fxBrush_.Get(), 1.0f);
+
+        fmtWidgetTime_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+        fmtWidgetMeta_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+        fmtWidgetMedia_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+
+        if (settings_.widgetShowClock) {
+            drawShadowedText(timeBuf, fmtWidgetTime_.Get(), D2D1::RectF(drawX + 14.0f, drawY + 7.0f, drawX + 162.0f, drawY + 68.0f),
+                             D2D1::ColorF(0.97f, 0.965f, 0.95f, 0.95f * masterOpa));
+            fxBrush_->SetColor(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.14f * masterOpa));
+            ctx->DrawLine(D2D1::Point2F(drawX + 162.0f, drawY + 16.0f), D2D1::Point2F(drawX + 162.0f, drawY + kWidgetH - 16.0f), fxBrush_.Get(), 1.0f);
+            drawShadowedText(metaBuf, fmtWidgetMeta_.Get(), D2D1::RectF(drawX + 174.0f, drawY + (showMediaLine ? 16.0f : 28.0f), drawX + kWidgetW - 12.0f, drawY + 40.0f),
+                             D2D1::ColorF(0.90f, 0.90f, 0.88f, 0.78f * masterOpa));
+            if (showMediaLine) {
+                const float a = std::clamp(mediaFadeAlpha_ * masterOpa, 0.0f, 1.0f);
+                drawShadowedText(trackBuf, fmtWidgetMedia_.Get(), D2D1::RectF(drawX + 174.0f, drawY + 39.0f, drawX + kWidgetW - 12.0f, drawY + 62.0f),
+                                 D2D1::ColorF(0.96f, 0.95f, 0.92f, 0.86f * a));
+            }
+        } else if (showMediaLine) {
+            const float a = std::clamp(mediaFadeAlpha_ * masterOpa, 0.0f, 1.0f);
+            drawShadowedText(trackBuf, fmtWidgetMedia_.Get(), D2D1::RectF(drawX + 16.0f, drawY + 24.0f, drawX + kWidgetW - 16.0f, drawY + 52.0f),
+                             D2D1::ColorF(0.96f, 0.95f, 0.92f, 0.90f * a));
+        }
+    } else {
+        if (settings_.widgetShowClock) {
+            drawShadowedText(timeBuf, fmtWidgetTime_.Get(), D2D1::RectF(drawX, curY, drawX + kWidgetW, curY + 60.0f),
+                             D2D1::ColorF(0.97f, 0.965f, 0.95f, 0.95f * masterOpa));
+            curY += 62.0f;
+
+            if (!isMinimal) {
+                drawShadowedText(metaBuf, fmtWidgetMeta_.Get(), D2D1::RectF(drawX, curY, drawX + kWidgetW, curY + 22.0f),
+                                 D2D1::ColorF(0.90f, 0.90f, 0.88f, 0.72f * masterOpa));
+                curY += 26.0f;
+            }
+        }
+
+        // Discreet SMTC Now Playing line (fades in smoothly when media is active!)
+        if (showMediaLine) {
+            const float a = std::clamp(mediaFadeAlpha_ * masterOpa, 0.0f, 1.0f);
+            drawShadowedText(trackBuf, fmtWidgetMedia_.Get(), D2D1::RectF(drawX, curY, drawX + kWidgetW, curY + 24.0f),
+                             D2D1::ColorF(0.96f, 0.95f, 0.92f, 0.84f * a));
+        }
     }
 
     ctx->SetTransform(D2D1::Matrix3x2F::Identity());
@@ -464,6 +478,22 @@ D2D1_RECT_F WeatherEngine::ComputeZenDockButtonRect(int btnIndex, const VirtualS
     return D2D1::RectF(x0, dockT + pad, x0 + btnW, dockT + dockH - pad);
 }
 
+D2D1_RECT_F WeatherEngine::ComputeZenMediaButtonRect(int btnIndex, const VirtualScreenBounds& screenBounds) const noexcept {
+    const D2D1_RECT_F mon = ComputeTargetMonitorLocalRect(
+        screenBounds, hasMonitorClip_, monitorClipRect_, hasCachedPrimaryMon_, cachedPrimaryMonitorRect_, hasPrimaryWorkArea_, primaryWorkArea_);
+    const float uiScale = ComputeHudScale(mon);
+    const float cx = 0.5f * (mon.left + mon.right);
+    const float barW = 138.0f * uiScale;
+    const float barH = 30.0f * uiScale;
+    const float barL = cx - 0.5f * barW;
+    const float barT = mon.bottom - 114.0f * uiScale;
+    const float pad = 3.0f * uiScale;
+    const float gap = 3.0f * uiScale;
+    const float btnW = (barW - pad * 2.0f - gap * 2.0f) / 3.0f;
+    const float x0 = barL + pad + static_cast<float>(btnIndex) * (btnW + gap);
+    return D2D1::RectF(x0, barT + pad, x0 + btnW, barT + barH - pad);
+}
+
 ZenDockAction WeatherEngine::HitTestZenDock(int localX, int localY, const VirtualScreenBounds& screenBounds) const noexcept {
     if (!pomodoroState_.zenFullscreen || zenDockAlpha_ <= 0.08f) return ZenDockAction::None;
     const float mx = static_cast<float>(localX);
@@ -474,6 +504,16 @@ ZenDockAction WeatherEngine::HitTestZenDock(int localX, int localY, const Virtua
     for (int i = 0; i < 4; ++i) {
         if (PtInF(mx, my, ComputeZenDockButtonRect(i, screenBounds))) {
             return kActions[i];
+        }
+    }
+    if (mediaNowPlaying_.hasSession) {
+        static constexpr ZenDockAction kMediaActions[3] = {
+            ZenDockAction::MediaPrev, ZenDockAction::MediaPlayPause, ZenDockAction::MediaNext
+        };
+        for (int i = 0; i < 3; ++i) {
+            if (PtInF(mx, my, ComputeZenMediaButtonRect(i, screenBounds))) {
+                return kMediaActions[i];
+            }
         }
     }
     return ZenDockAction::None;
@@ -503,6 +543,37 @@ void WeatherEngine::RenderZenPomodoroHud(
         fxBrush_->SetColor(col);
         ctx->DrawTextW(txt, len, fmt, r, fxBrush_.Get());
     };
+
+    // 0. Optional serene 4-4-4-4 Box Breathing Pacer halo during Zen Break phases
+    const bool showBreathing = settings_.zenBreathingPacer && (pomodoroState_.phase != PomodoroPhase::Focus);
+    const wchar_t* breathCue = nullptr;
+    if (showBreathing) {
+        const float cycle = std::fmod(breathingPhaseSec_, 16.0f);
+        float expand = 0.0f;
+        if (cycle < 4.0f) {
+            const float u = cycle / 4.0f;
+            expand = u * u * (3.0f - 2.0f * u);
+            breathCue = tr ? L"NEFES AL  ·  4s" : L"INHALE  ·  4s";
+        } else if (cycle < 8.0f) {
+            expand = 1.0f;
+            breathCue = tr ? L"TUT  ·  4s" : L"HOLD  ·  4s";
+        } else if (cycle < 12.0f) {
+            const float u = 1.0f - (cycle - 8.0f) / 4.0f;
+            expand = u * u * (3.0f - 2.0f * u);
+            breathCue = tr ? L"NEFES VER  ·  4s" : L"EXHALE  ·  4s";
+        } else {
+            expand = 0.0f;
+            breathCue = tr ? L"DİNLEN  ·  4s" : L"REST  ·  4s";
+        }
+        const D2D1_COLOR_F acc = ComputeThemeAccentColor(1.0f);
+        const float ringR = 148.0f + expand * 54.0f;
+        fxBrush_->SetColor(D2D1::ColorF(acc.r, acc.g, acc.b, 0.06f + 0.08f * expand));
+        ctx->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), ringR, ringR), fxBrush_.Get());
+        fxBrush_->SetColor(D2D1::ColorF(acc.r, acc.g, acc.b, 0.24f + 0.26f * expand));
+        ctx->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), ringR, ringR), fxBrush_.Get(), 1.5f);
+        fxBrush_->SetColor(D2D1::ColorF(0.96f, 0.96f, 0.94f, 0.14f + 0.16f * expand));
+        ctx->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), ringR - 14.0f, ringR - 14.0f), fxBrush_.Get(), 1.0f);
+    }
 
     // 1. Tracked uppercase micro phase label (e.g. "DEEP FOCUS  ·  01 / 04")
     const int sessNum = std::clamp((pomodoroState_.completedSessions % 4) + 1, 1, 4);
@@ -551,7 +622,29 @@ void WeatherEngine::RenderZenPomodoroHud(
         ctx->FillEllipse(D2D1::Ellipse(D2D1::Point2F(dx, dy), filled ? 3.0f : 2.2f, filled ? 3.0f : 2.2f), fxBrush_.Get());
     }
 
-    // 5. Discreet SMTC Now Playing track underneath (if playing)
+    // 5. Breathing cue (Break) or subtle daily focus stats + Discreet SMTC Now Playing track underneath
+    float metaY = barY + 42.0f;
+    if (breathCue) {
+        const D2D1_COLOR_F acc = ComputeThemeAccentColor(0.86f);
+        drawShadowedCenter(breathCue, fmtZenPhase_.Get(), D2D1::RectF(cx - 260.0f, metaY, cx + 260.0f, metaY + 22.0f), acc);
+        metaY += 26.0f;
+    } else if (settings_.focusTodayMinutes > 0u || settings_.focusStreakDays > 0u) {
+        wchar_t statBuf[96]{};
+        if (settings_.focusStreakDays > 0u) {
+            swprintf_s(statBuf,
+                       tr ? L"Bugün %u dk  ·  %u gün seri" : L"Today %um  ·  %ud streak",
+                       settings_.focusTodayMinutes,
+                       settings_.focusStreakDays);
+        } else {
+            swprintf_s(statBuf,
+                       tr ? L"Bugün %u dk odak" : L"Today %um focused",
+                       settings_.focusTodayMinutes);
+        }
+        drawShadowedCenter(statBuf, fmtZenMeta_.Get(), D2D1::RectF(cx - 260.0f, metaY, cx + 260.0f, metaY + 22.0f),
+                           D2D1::ColorF(0.92f, 0.91f, 0.88f, 0.52f));
+        metaY += 24.0f;
+    }
+
     if (mediaFadeAlpha_ > 0.02f && mediaNowPlaying_.title[0] != L'\0') {
         wchar_t npBuf[180]{};
         if (mediaNowPlaying_.artist[0] != L'\0') {
@@ -559,13 +652,43 @@ void WeatherEngine::RenderZenPomodoroHud(
         } else {
             swprintf_s(npBuf, L"♪  %s", mediaNowPlaying_.title);
         }
-        drawShadowedCenter(npBuf, fmtZenMeta_.Get(), D2D1::RectF(cx - 320.0f, barY + 42.0f, cx + 320.0f, barY + 66.0f),
+        drawShadowedCenter(npBuf, fmtZenMeta_.Get(), D2D1::RectF(cx - 320.0f, metaY, cx + 320.0f, metaY + 24.0f),
                            D2D1::ColorF(0.95f, 0.94f, 0.91f, 0.62f * mediaFadeAlpha_));
     }
 
-    // 6. Auto-hiding Ghost Control Dock (appears smoothly on mouse move, fades to 0 after 2.2s idle!)
+    // 6. Auto-hiding Ghost Control Dock + Floating SMTC Media Controls (appears smoothly on mouse move!)
     if (zenDockAlpha_ > 0.015f) {
         ctx->SetTransform(D2D1::Matrix3x2F::Scale(uiScale, uiScale, D2D1::Point2F(cx, mon.bottom)));
+
+        if (mediaNowPlaying_.hasSession) {
+            const float barW = 138.0f;
+            const float barH = 30.0f;
+            const float barL = cx - 0.5f * barW;
+            const float barT = mon.bottom - 114.0f;
+            const D2D1_RECT_F barR = D2D1::RectF(barL, barT, barL + barW, barT + barH);
+            fxBrush_->SetColor(D2D1::ColorF(0.08f, 0.085f, 0.10f, 0.74f * zenDockAlpha_));
+            ctx->FillRoundedRectangle(D2D1::RoundedRect(barR, 10.0f, 10.0f), fxBrush_.Get());
+            fxBrush_->SetColor(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.12f * zenDockAlpha_));
+            ctx->DrawRoundedRectangle(D2D1::RoundedRect(barR, 10.0f, 10.0f), fxBrush_.Get(), 1.0f);
+
+            const wchar_t* mLabels[3] = {L"⏮", mediaNowPlaying_.playing ? L"⏸" : L"▶", L"⏭"};
+            constexpr float mPad = 3.0f;
+            constexpr float mGap = 3.0f;
+            const float mBtnW = (barW - mPad * 2.0f - mGap * 2.0f) / 3.0f;
+            for (int i = 0; i < 3; ++i) {
+                const float x0 = barL + mPad + static_cast<float>(i) * (mBtnW + mGap);
+                const D2D1_RECT_F brLocal = D2D1::RectF(x0, barT + mPad, x0 + mBtnW, barT + barH - mPad);
+                const D2D1_RECT_F brHit = ComputeZenMediaButtonRect(i, screenBounds);
+                const bool hov = (zenDockAlpha_ > 0.08f) &&
+                                 PtInF(static_cast<float>(zenCursorX_), static_cast<float>(zenCursorY_), brHit);
+                if (hov) {
+                    fxBrush_->SetColor(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.16f * zenDockAlpha_));
+                    ctx->FillRoundedRectangle(D2D1::RoundedRect(brLocal, 7.0f, 7.0f), fxBrush_.Get());
+                }
+                fxBrush_->SetColor(D2D1::ColorF(0.96f, 0.96f, 0.94f, (hov ? 0.98f : 0.80f) * zenDockAlpha_));
+                ctx->DrawTextW(mLabels[i], static_cast<UINT32>(std::wcslen(mLabels[i])), fmtZenDock_.Get(), brLocal, fxBrush_.Get());
+            }
+        }
         const float dockW = 356.0f;
         const float dockH = 40.0f;
         const float dockL = cx - 0.5f * dockW;

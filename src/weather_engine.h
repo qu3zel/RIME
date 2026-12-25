@@ -14,7 +14,10 @@ enum class ZenDockAction : uint8_t {
     TogglePause = 1,
     Reset = 2,
     Skip = 3,
-    Exit = 4
+    Exit = 4,
+    MediaPrev = 5,
+    MediaPlayPause = 6,
+    MediaNext = 7
 };
 
 class WeatherEngine {
@@ -98,6 +101,11 @@ public:
     // Feeds live Windows Accent RGB (0xRRGGBB) when ThemePalette::WindowsAccent is active.
     void SetWindowsAccentRgb(uint32_t rgb) noexcept {
         windowsAccentRgb_ = rgb & 0x00FFFFFFu;
+    }
+
+    // Feeds extracted Wallpaper Adaptive Accent RGB (0xRRGGBB) when ThemePalette::WallpaperAdaptive is active.
+    void SetWallpaperAccentRgb(uint32_t rgb) noexcept {
+        wallpaperAccentRgb_ = rgb & 0x00FFFFFFu;
     }
 
     // Queues a gentle typing rhythm pulse (never inspects keycodes; invoked only when typingBreeze is enabled).
@@ -390,6 +398,7 @@ private:
     void CarveSnowdriftsWithCursor(float cursorSpeed) noexcept;
     void UpdateRimeFrost(float dt, const VirtualScreenBounds& screenBounds) noexcept;
     bool CreateFrostCornerBitmap(ID2D1DeviceContext* ctx) noexcept;
+    void RefreshWipedFrostCornerBitmap(ID2D1DeviceContext* ctx, size_t cornerIdx) noexcept;
     bool CreateSeasonalSprites(ID2D1DeviceContext* ctx) noexcept;
     void RenderRimeFrost(ID2D1DeviceContext* ctx, const VirtualScreenBounds& screenBounds) noexcept;
 
@@ -505,6 +514,7 @@ private:
         ID2D1DeviceContext* ctx,
         const VirtualScreenBounds& screenBounds) noexcept;
     D2D1_RECT_F ComputeZenDockButtonRect(int btnIndex, const VirtualScreenBounds& screenBounds) const noexcept;
+    D2D1_RECT_F ComputeZenMediaButtonRect(int btnIndex, const VirtualScreenBounds& screenBounds) const noexcept;
     void RebuildEdgeGeometry(
         ID2D1Factory1* factory,
         const std::array<float, kMaxHeightmapCols>& heights,
@@ -597,6 +607,19 @@ private:
     // Procedural Rime Frost state for the 4 virtual screen corners (TL, TR, BL, BR)
     std::array<float, 4> screenCornerFrost_{};
 
+    // Interactive Rime Frost wipe & organic dendritic refreeze fields (fixed-size, zero per-frame heap allocs)
+    static constexpr uint32_t kFrostWipeDim = 64u;
+    static constexpr uint32_t kFrostWarmthDim = 32u;
+    std::array<uint32_t, kFrostWipeDim * kFrostWipeDim> frostBase64_{};
+    std::array<uint8_t, kFrostWipeDim * kFrostWipeDim> frostCrystalWeight64_{};
+    std::array<uint32_t, kFrostWipeDim * kFrostWipeDim> frostScratch64_{};
+    std::array<std::array<float, kFrostWarmthDim * kFrostWarmthDim>, 4> screenFrostWarmth_{};
+    std::array<bool, 4> screenFrostHasWipe_{};
+    std::array<bool, 4> screenFrostDirty_{};
+    std::array<ComPtr<ID2D1Bitmap>, 4> screenFrostDynamicBmp_{};
+    float frostWipeSfxCooldown_ = 0.0f;
+    float frostRefreezeAccum_ = 0.0f;
+
     // Phase 2-5 fixed-size pools & theme/monitor state (zero per-frame heap allocations)
     static constexpr size_t kMaxMeteors = 10;
     static constexpr size_t kMaxDroplets = 96;
@@ -635,6 +658,11 @@ private:
     float celebrationPulseAccum_ = 0.0f;
 
     uint32_t windowsAccentRgb_ = 0x7DD3FCu;
+    uint32_t wallpaperAccentRgb_ = 0x7DD3FCu;
+    bool themeAccentSmoothedInit_ = false;
+    float smoothedAccentR_ = 0.49f;
+    float smoothedAccentG_ = 0.83f;
+    float smoothedAccentB_ = 0.99f;
     D2D1_COLOR_F dayNightTint_{1.0f, 1.0f, 1.0f, 1.0f};
     float dayNightPollAccum_ = 999.0f;
 
@@ -724,6 +752,7 @@ private:
     float smoothedParticleSize_ = 0.95f;
     float smoothedParticleOpacity_ = 0.84f;
     float weatherTransitionAlpha_ = 1.0f;
+    float dioramaTransitionAlpha_ = 1.0f;
     float auroraPhase_ = 0.0f;
 
     // Pre-allocated scratch contour buffer & O(1) per-frame floor occlusion mask
@@ -739,6 +768,7 @@ private:
     float zenIdleSec_ = 99.0f;
     float zenDockAlpha_ = 0.0f;
     float mediaFadeAlpha_ = 0.0f;
+    float breathingPhaseSec_ = 0.0f;
 
     ComPtr<IDWriteFactory> hudDwriteFactory_;
     ComPtr<IDWriteTextFormat> fmtWidgetTime_;

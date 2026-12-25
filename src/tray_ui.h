@@ -25,6 +25,7 @@ public:
     virtual uint32_t GetMonitorCount() const noexcept { return 1; }
     virtual uint32_t GetNativeRefreshHz() const noexcept { return 60; }
     virtual uint32_t GetWindowsAccentRgb() const noexcept { return 0x7DD3FCu; }
+    virtual uint32_t GetWallpaperAccentRgb() const noexcept { return 0x7DD3FCu; }
     virtual void GetLiveAudioMeter(float* outEnergy, float* outBeat, bool* outSignal) const noexcept {
         if (outEnergy) *outEnergy = 0.0f;
         if (outBeat) *outBeat = 0.0f;
@@ -48,6 +49,9 @@ public:
     virtual void OnMeltSnowRequested() noexcept = 0;
     virtual void OnNextPresetRequested() noexcept {}
     virtual void OnSaveUserPreset(int slotIndex) noexcept { (void)slotIndex; }
+    virtual void OnApplyMoodScene(MoodSceneId sceneId) noexcept { (void)sceneId; }
+    virtual bool OnCopySceneCode() noexcept { return false; }
+    virtual bool OnPasteSceneCode() noexcept { return false; }
     virtual void OnAddAppRule(const wchar_t* exeName, AppRuleAction action) noexcept { (void)exeName; (void)action; }
     virtual void OnClearAppRules() noexcept {}
     virtual void OnTypingKeyActivity() noexcept {}
@@ -81,7 +85,7 @@ public:
     bool IsFlyoutAnimating() const noexcept {
         if (closingAnim_) return true;
         if (!flyoutVisible_) return false;
-        if (flyoutDirty_ || springsActive_ || openAnim_ < 0.999f || activeSlider_ != SliderId::None) return true;
+        if (flyoutDirty_ || springsActive_ || openAnim_ < 0.999f || activeSlider_ != SliderId::None || sceneToastTimer_ > 0.0f) return true;
         if (host_ && !host_->GetAppSettings().manualPaused) return true;
         return editingCity_;
     }
@@ -128,7 +132,9 @@ private:
         MixFire = 12,
         MixWind = 13,
         MixCrickets = 14,
-        Count = 15
+        MixOcean = 15,
+        MixFocus = 16,
+        Count = 17
     };
 
     struct HeaderParticle {
@@ -236,14 +242,16 @@ private:
     float moodTopR_ = 0.12f;
     float moodTopG_ = 0.17f;
     float moodTopB_ = 0.25f;
-    std::array<float, 24> toggleAnim_{};
-    std::array<float, 15> sliderVisual_{};
+    std::array<float, 26> toggleAnim_{};
+    std::array<float, 17> sliderVisual_{};
     std::array<float, 11> sliderHoverAnim_{};
     std::array<HeaderParticle, 24> headerParticles_{};
     float audioUiLevel_ = 0.0f;
     float audioUiBeat_ = 0.0f;
     bool audioUiSignal_ = false;
     bool animInitialized_ = false;
+    float sceneToastTimer_ = 0.0f;
+    int sceneToastKind_ = 0;  // 0=none, 1=copied, 2=applied, 3=invalid
 
     // DirectWrite (Segoe UI Variable on Win11, graceful fallback to Segoe UI on Win10)
     ComPtr<IDWriteFactory> dwriteFactory_;

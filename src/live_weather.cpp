@@ -27,14 +27,14 @@ bool HttpGetUtf8(
     }
 
     HINTERNET hSession = WinHttpOpen(
-        L"RimeDesktopWeather/1.3",
+        L"RimeDesktopWeather/1.4",
         WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
         WINHTTP_NO_PROXY_NAME,
         WINHTTP_NO_PROXY_BYPASS,
         0);
     if (!hSession) {
         hSession = WinHttpOpen(
-            L"RimeDesktopWeather/1.3",
+            L"RimeDesktopWeather/1.4",
             WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
             WINHTTP_NO_PROXY_NAME,
             WINHTTP_NO_PROXY_BYPASS,
@@ -137,7 +137,7 @@ bool ExtractJsonDouble(const char* json, const char* key, double* outVal) noexce
     }
     char* endPtr = nullptr;
     const double val = std::strtod(p, &endPtr);
-    if (endPtr == p) {
+    if (endPtr == p || !std::isfinite(val)) {
         return false;
     }
     *outVal = val;
@@ -361,7 +361,8 @@ bool LiveWeatherClient::FetchAndBuildSnapshot(uint32_t expectedGen, LiveWeatherS
         if (isStale()) return false;
     }
 
-    if (!haveCoords) {
+    if (!haveCoords || !std::isfinite(lat) || !std::isfinite(lon) ||
+        std::abs(lat) > 90.0 || std::abs(lon) > 180.0) {
         return false;
     }
 

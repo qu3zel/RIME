@@ -130,22 +130,24 @@ PresetId NameToPreset(const char* val) noexcept {
 
 const char* ThemePaletteToName(ThemePalette t) noexcept {
     switch (t) {
-        case ThemePalette::WindowsAccent: return "WindowsAccent";
-        case ThemePalette::Glacier:       return "Glacier";
-        case ThemePalette::CyberNeon:     return "CyberNeon";
-        case ThemePalette::BloodMoon:     return "BloodMoon";
-        case ThemePalette::Gold:          return "Gold";
+        case ThemePalette::WindowsAccent:     return "WindowsAccent";
+        case ThemePalette::Glacier:           return "Glacier";
+        case ThemePalette::CyberNeon:         return "CyberNeon";
+        case ThemePalette::BloodMoon:         return "BloodMoon";
+        case ThemePalette::Gold:              return "Gold";
+        case ThemePalette::WallpaperAdaptive: return "WallpaperAdaptive";
         case ThemePalette::Default:
-        default:                          return "Default";
+        default:                              return "Default";
     }
 }
 
 ThemePalette NameToThemePalette(const char* val) noexcept {
-    if (EqualsIgnoreCaseAscii(val, "WindowsAccent")) return ThemePalette::WindowsAccent;
-    if (EqualsIgnoreCaseAscii(val, "Glacier"))       return ThemePalette::Glacier;
-    if (EqualsIgnoreCaseAscii(val, "CyberNeon"))     return ThemePalette::CyberNeon;
-    if (EqualsIgnoreCaseAscii(val, "BloodMoon"))     return ThemePalette::BloodMoon;
-    if (EqualsIgnoreCaseAscii(val, "Gold"))          return ThemePalette::Gold;
+    if (EqualsIgnoreCaseAscii(val, "WindowsAccent"))     return ThemePalette::WindowsAccent;
+    if (EqualsIgnoreCaseAscii(val, "Glacier"))           return ThemePalette::Glacier;
+    if (EqualsIgnoreCaseAscii(val, "CyberNeon"))         return ThemePalette::CyberNeon;
+    if (EqualsIgnoreCaseAscii(val, "BloodMoon"))         return ThemePalette::BloodMoon;
+    if (EqualsIgnoreCaseAscii(val, "Gold"))              return ThemePalette::Gold;
+    if (EqualsIgnoreCaseAscii(val, "WallpaperAdaptive")) return ThemePalette::WallpaperAdaptive;
     return ThemePalette::Default;
 }
 
@@ -184,6 +186,36 @@ void FormatUserPreset(const UserPresetSlot& up, char* outBuf, size_t outSize) no
         outBuf[0] = '\0';
         return;
     }
+    if (up.hasFullScene) {
+        std::snprintf(
+            outBuf,
+            outSize,
+            "%s|%u|%.3f|%.3f|%.3f|%.3f|%.3f|%.3f|%.3f|%d|%d|%d|%d|%d|%u|%u|%u|%.3f|%.3f|%.3f|%.3f|%.3f|%.3f",
+            WeatherKindToName(up.kind),
+            up.particleCount,
+            static_cast<double>(up.fallSpeed),
+            static_cast<double>(up.windDirection),
+            static_cast<double>(up.gustiness),
+            static_cast<double>(up.particleSize),
+            static_cast<double>(up.particleOpacity),
+            static_cast<double>(up.accumSpeed),
+            static_cast<double>(up.maxPileScale),
+            up.stormLightning ? 1 : 0,
+            up.rimeFrost ? 1 : 0,
+            up.icicles ? 1 : 0,
+            up.windowDroplets ? 1 : 0,
+            up.dayNightTint ? 1 : 0,
+            static_cast<unsigned>(up.themePalette),
+            static_cast<unsigned>(up.dioramaScene),
+            static_cast<unsigned>(up.ambientMode),
+            static_cast<double>(up.mixRain),
+            static_cast<double>(up.mixFire),
+            static_cast<double>(up.mixWind),
+            static_cast<double>(up.mixCrickets),
+            static_cast<double>(up.mixOcean),
+            static_cast<double>(up.mixFocus));
+        return;
+    }
     std::snprintf(
         outBuf,
         outSize,
@@ -211,10 +243,12 @@ void ParseUserPreset(const char* val, UserPresetSlot& dst) noexcept {
     char kindName[32]{};
     unsigned count = 850u;
     float fall = 1.0f, wind = 0.16f, gust = 0.30f, size = 1.0f, opa = 0.90f, acc = 1.0f, pile = 1.0f;
-    int lt = 0, fr = 1, ic = 1, dr = 1;
+    int lt = 0, fr = 1, ic = 1, dr = 1, dn = 0;
+    unsigned tp = 0u, ds = 1u, am = 0u;
+    float mr = 0.70f, mf = 0.40f, mw = 0.25f, mc = 0.00f, mo = 0.00f, mfn = 0.00f;
     const int parsed = std::sscanf(
         val,
-        "%31[^|]|%u|%f|%f|%f|%f|%f|%f|%f|%d|%d|%d|%d",
+        "%31[^|]|%u|%f|%f|%f|%f|%f|%f|%f|%d|%d|%d|%d|%d|%u|%u|%u|%f|%f|%f|%f|%f|%f",
         kindName,
         &count,
         &fall,
@@ -227,7 +261,17 @@ void ParseUserPreset(const char* val, UserPresetSlot& dst) noexcept {
         &lt,
         &fr,
         &ic,
-        &dr);
+        &dr,
+        &dn,
+        &tp,
+        &ds,
+        &am,
+        &mr,
+        &mf,
+        &mw,
+        &mc,
+        &mo,
+        &mfn);
     if (parsed >= 9) {
         dst.valid = true;
         dst.kind = NameToWeatherKind(kindName);
@@ -243,6 +287,21 @@ void ParseUserPreset(const char* val, UserPresetSlot& dst) noexcept {
         dst.rimeFrost = (fr != 0);
         dst.icicles = (ic != 0);
         dst.windowDroplets = (dr != 0);
+        if (parsed >= 21) {
+            dst.hasFullScene = true;
+            dst.dayNightTint = (dn != 0);
+            dst.themePalette = static_cast<ThemePalette>(tp);
+            dst.dioramaScene = static_cast<DioramaScene>(ds);
+            dst.ambientMode = static_cast<AmbientSoundMode>(am);
+            dst.mixRain = mr;
+            dst.mixFire = mf;
+            dst.mixWind = mw;
+            dst.mixCrickets = mc;
+            dst.mixOcean = (parsed >= 23) ? mo : 0.00f;
+            dst.mixFocus = (parsed >= 23) ? mfn : 0.00f;
+        } else {
+            dst.hasFullScene = false;
+        }
     }
 }
 
@@ -327,23 +386,42 @@ DioramaPosition NameToDioramaPos(const char* val) noexcept {
 
 const char* AmbientModeToName(AmbientSoundMode m) noexcept {
     switch (m) {
-        case AmbientSoundMode::Rain:      return "Rain";
-        case AmbientSoundMode::Fireplace: return "Fireplace";
-        case AmbientSoundMode::Wind:      return "Wind";
-        case AmbientSoundMode::Crickets:  return "Crickets";
-        case AmbientSoundMode::Mixer:     return "Mixer";
+        case AmbientSoundMode::Rain:       return "Rain";
+        case AmbientSoundMode::Fireplace:  return "Fireplace";
+        case AmbientSoundMode::Wind:       return "Wind";
+        case AmbientSoundMode::Crickets:   return "Crickets";
+        case AmbientSoundMode::Mixer:      return "Mixer";
+        case AmbientSoundMode::Ocean:      return "Ocean";
+        case AmbientSoundMode::FocusNoise: return "FocusNoise";
         case AmbientSoundMode::Auto:
-        default:                          return "Auto";
+        default:                           return "Auto";
     }
 }
 
 AmbientSoundMode NameToAmbientMode(const char* val) noexcept {
-    if (EqualsIgnoreCaseAscii(val, "Rain"))      return AmbientSoundMode::Rain;
-    if (EqualsIgnoreCaseAscii(val, "Fireplace")) return AmbientSoundMode::Fireplace;
-    if (EqualsIgnoreCaseAscii(val, "Wind"))      return AmbientSoundMode::Wind;
-    if (EqualsIgnoreCaseAscii(val, "Crickets"))  return AmbientSoundMode::Crickets;
-    if (EqualsIgnoreCaseAscii(val, "Mixer"))     return AmbientSoundMode::Mixer;
+    if (EqualsIgnoreCaseAscii(val, "Rain"))       return AmbientSoundMode::Rain;
+    if (EqualsIgnoreCaseAscii(val, "Fireplace"))  return AmbientSoundMode::Fireplace;
+    if (EqualsIgnoreCaseAscii(val, "Wind"))       return AmbientSoundMode::Wind;
+    if (EqualsIgnoreCaseAscii(val, "Crickets"))   return AmbientSoundMode::Crickets;
+    if (EqualsIgnoreCaseAscii(val, "Mixer"))      return AmbientSoundMode::Mixer;
+    if (EqualsIgnoreCaseAscii(val, "Ocean"))      return AmbientSoundMode::Ocean;
+    if (EqualsIgnoreCaseAscii(val, "FocusNoise")) return AmbientSoundMode::FocusNoise;
     return AmbientSoundMode::Auto;
+}
+
+const char* WidgetStyleToName(DesktopWidgetStyle st) noexcept {
+    switch (st) {
+        case DesktopWidgetStyle::Compact:   return "Compact";
+        case DesktopWidgetStyle::Minimal:   return "Minimal";
+        case DesktopWidgetStyle::Editorial:
+        default:                            return "Editorial";
+    }
+}
+
+DesktopWidgetStyle NameToWidgetStyle(const char* val) noexcept {
+    if (EqualsIgnoreCaseAscii(val, "Compact")) return DesktopWidgetStyle::Compact;
+    if (EqualsIgnoreCaseAscii(val, "Minimal")) return DesktopWidgetStyle::Minimal;
+    return DesktopWidgetStyle::Editorial;
 }
 
 const char* WidgetPosToName(DesktopWidgetPos p) noexcept {
@@ -367,14 +445,16 @@ const char* PomodoroPresetToName(PomodoroPreset p) noexcept {
     switch (p) {
         case PomodoroPreset::Deep50_10:  return "50_10";
         case PomodoroPreset::Sprint15_3: return "15_3";
+        case PomodoroPreset::Custom:     return "Custom";
         case PomodoroPreset::Classic25_5:
         default:                         return "25_5";
     }
 }
 
 PomodoroPreset NameToPomodoroPreset(const char* val) noexcept {
-    if (EqualsIgnoreCaseAscii(val, "50_10")) return PomodoroPreset::Deep50_10;
-    if (EqualsIgnoreCaseAscii(val, "15_3"))  return PomodoroPreset::Sprint15_3;
+    if (EqualsIgnoreCaseAscii(val, "50_10"))  return PomodoroPreset::Deep50_10;
+    if (EqualsIgnoreCaseAscii(val, "15_3"))   return PomodoroPreset::Sprint15_3;
+    if (EqualsIgnoreCaseAscii(val, "Custom")) return PomodoroPreset::Custom;
     return PomodoroPreset::Classic25_5;
 }
 
@@ -684,6 +764,10 @@ bool ConfigManager::LoadFromFile(const wchar_t* filePath, AppSettings& inOutSett
                     inOutSettings.ambientMixWind = std::strtof(val, nullptr);
                 } else if (EqualsIgnoreCaseAscii(key, "ambient_mix_crickets")) {
                     inOutSettings.ambientMixCrickets = std::strtof(val, nullptr);
+                } else if (EqualsIgnoreCaseAscii(key, "ambient_mix_ocean")) {
+                    inOutSettings.ambientMixOcean = std::strtof(val, nullptr);
+                } else if (EqualsIgnoreCaseAscii(key, "ambient_mix_focus")) {
+                    inOutSettings.ambientMixFocus = std::strtof(val, nullptr);
                 } else if (EqualsIgnoreCaseAscii(key, "ambient_chime")) {
                     inOutSettings.ambientChime = ParseBoolValue(val, inOutSettings.ambientChime);
                 } else if (EqualsIgnoreCaseAscii(key, "interactive_sfx")) {
@@ -698,6 +782,8 @@ bool ConfigManager::LoadFromFile(const wchar_t* filePath, AppSettings& inOutSett
                     inOutSettings.widgetShowMedia = ParseBoolValue(val, inOutSettings.widgetShowMedia);
                 } else if (EqualsIgnoreCaseAscii(key, "widget_pos")) {
                     inOutSettings.widgetPos = NameToWidgetPos(val);
+                } else if (EqualsIgnoreCaseAscii(key, "widget_style")) {
+                    inOutSettings.widgetStyle = NameToWidgetStyle(val);
                 } else if (EqualsIgnoreCaseAscii(key, "schedule_enabled")) {
                     inOutSettings.scheduleEnabled = ParseBoolValue(val, inOutSettings.scheduleEnabled);
                 } else if (EqualsIgnoreCaseAscii(key, "schedule_day_hour")) {
@@ -710,12 +796,30 @@ bool ConfigManager::LoadFromFile(const wchar_t* filePath, AppSettings& inOutSett
                     inOutSettings.scheduleNightPreset = NameToPreset(val);
                 } else if (EqualsIgnoreCaseAscii(key, "pomodoro_preset")) {
                     inOutSettings.pomodoroPreset = NameToPomodoroPreset(val);
+                } else if (EqualsIgnoreCaseAscii(key, "pomo_custom_focus")) {
+                    inOutSettings.pomoCustomFocusMin = static_cast<int32_t>(std::strtol(val, nullptr, 10));
+                } else if (EqualsIgnoreCaseAscii(key, "pomo_custom_break")) {
+                    inOutSettings.pomoCustomBreakMin = static_cast<int32_t>(std::strtol(val, nullptr, 10));
+                } else if (EqualsIgnoreCaseAscii(key, "pomo_break_atmosphere")) {
+                    inOutSettings.pomoBreakAtmosphere = ParseBoolValue(val, inOutSettings.pomoBreakAtmosphere);
                 } else if (EqualsIgnoreCaseAscii(key, "zen_dim_wallpaper")) {
                     inOutSettings.zenDimWallpaper = ParseBoolValue(val, inOutSettings.zenDimWallpaper);
                 } else if (EqualsIgnoreCaseAscii(key, "zen_auto_ambient")) {
                     inOutSettings.zenAutoAmbient = ParseBoolValue(val, inOutSettings.zenAutoAmbient);
                 } else if (EqualsIgnoreCaseAscii(key, "zen_show_diorama")) {
                     inOutSettings.zenShowDiorama = ParseBoolValue(val, inOutSettings.zenShowDiorama);
+                } else if (EqualsIgnoreCaseAscii(key, "zen_breathing_pacer")) {
+                    inOutSettings.zenBreathingPacer = ParseBoolValue(val, inOutSettings.zenBreathingPacer);
+                } else if (EqualsIgnoreCaseAscii(key, "focus_total_min")) {
+                    inOutSettings.focusTotalMinutes = static_cast<uint32_t>(std::strtoul(val, nullptr, 10));
+                } else if (EqualsIgnoreCaseAscii(key, "focus_today_min")) {
+                    inOutSettings.focusTodayMinutes = static_cast<uint32_t>(std::strtoul(val, nullptr, 10));
+                } else if (EqualsIgnoreCaseAscii(key, "focus_sessions_today")) {
+                    inOutSettings.focusSessionsToday = static_cast<uint32_t>(std::strtoul(val, nullptr, 10));
+                } else if (EqualsIgnoreCaseAscii(key, "focus_streak_days")) {
+                    inOutSettings.focusStreakDays = static_cast<uint32_t>(std::strtoul(val, nullptr, 10));
+                } else if (EqualsIgnoreCaseAscii(key, "focus_last_day")) {
+                    inOutSettings.focusLastDayYmd = static_cast<uint32_t>(std::strtoul(val, nullptr, 10));
                 } else if (EqualsIgnoreCaseAscii(key, "fps_cap")) {
                     if (EqualsIgnoreCaseAscii(val, "Native") || EqualsIgnoreCaseAscii(val, "0")) {
                         inOutSettings.fpsCap = FramePacingMode::Native;
@@ -770,6 +874,23 @@ void ConfigManager::FlushImmediate() noexcept {
 
 bool ConfigManager::SaveImmediate(const AppSettings& settings) noexcept {
     ResolvePaths();
+    if (!EnsureConfigDirectory()) {
+        return false;
+    }
+    if (!SaveToFile(iniPath_, settings)) {
+        return false;
+    }
+    AppSettings clean = settings;
+    clean.ClampRanges();
+    stagedSettings_ = clean;
+    savePending_ = false;
+    return true;
+}
+
+bool ConfigManager::SaveToFile(const wchar_t* filePath, const AppSettings& settings) noexcept {
+    if (!filePath || filePath[0] == L'\0') {
+        return false;
+    }
 
     AppSettings clean = settings;
     clean.ClampRanges();
@@ -797,12 +918,12 @@ bool ConfigManager::SaveImmediate(const AppSettings& settings) noexcept {
         WideCharToMultiByte(CP_UTF8, 0, clean.appGentleExes, -1, gentleExesUtf8, static_cast<int>(sizeof(gentleExesUtf8)), nullptr, nullptr);
         gentleExesUtf8[sizeof(gentleExesUtf8) - 1] = '\0';
     }
-    char userPreset1Str[160]{};
-    char userPreset2Str[160]{};
+    char userPreset1Str[192]{};
+    char userPreset2Str[192]{};
     FormatUserPreset(clean.userPresets[0], userPreset1Str, sizeof(userPreset1Str));
     FormatUserPreset(clean.userPresets[1], userPreset2Str, sizeof(userPreset2Str));
 
-    char out[6144]{};
+    char out[8192]{};
     const int written = std::snprintf(
         out,
         sizeof(out),
@@ -848,6 +969,8 @@ bool ConfigManager::SaveImmediate(const AppSettings& settings) noexcept {
         "ambient_mix_fire=%.3f\r\n"
         "ambient_mix_wind=%.3f\r\n"
         "ambient_mix_crickets=%.3f\r\n"
+        "ambient_mix_ocean=%.3f\r\n"
+        "ambient_mix_focus=%.3f\r\n"
         "ambient_chime=%d\r\n"
         "interactive_sfx=%d\r\n"
         "ambient_duck_mode=%s\r\n"
@@ -855,15 +978,25 @@ bool ConfigManager::SaveImmediate(const AppSettings& settings) noexcept {
         "widget_clock=%d\r\n"
         "widget_media=%d\r\n"
         "widget_pos=%s\r\n"
+        "widget_style=%s\r\n"
         "schedule_enabled=%d\r\n"
         "schedule_day_hour=%d\r\n"
         "schedule_night_hour=%d\r\n"
         "schedule_day_preset=%s\r\n"
         "schedule_night_preset=%s\r\n"
         "pomodoro_preset=%s\r\n"
+        "pomo_custom_focus=%d\r\n"
+        "pomo_custom_break=%d\r\n"
+        "pomo_break_atmosphere=%d\r\n"
         "zen_dim_wallpaper=%d\r\n"
         "zen_auto_ambient=%d\r\n"
         "zen_show_diorama=%d\r\n"
+        "zen_breathing_pacer=%d\r\n"
+        "focus_total_min=%u\r\n"
+        "focus_today_min=%u\r\n"
+        "focus_sessions_today=%u\r\n"
+        "focus_streak_days=%u\r\n"
+        "focus_last_day=%u\r\n"
         "diorama_scene=%s\r\n"
         "diorama_pos=%s\r\n"
         "diorama_scale=%u\r\n"
@@ -919,6 +1052,8 @@ bool ConfigManager::SaveImmediate(const AppSettings& settings) noexcept {
         static_cast<double>(clean.ambientMixFire),
         static_cast<double>(clean.ambientMixWind),
         static_cast<double>(clean.ambientMixCrickets),
+        static_cast<double>(clean.ambientMixOcean),
+        static_cast<double>(clean.ambientMixFocus),
         clean.ambientChime ? 1 : 0,
         clean.interactiveSfx ? 1 : 0,
         AmbientDuckToName(clean.ambientDuckMode),
@@ -926,15 +1061,25 @@ bool ConfigManager::SaveImmediate(const AppSettings& settings) noexcept {
         clean.widgetShowClock ? 1 : 0,
         clean.widgetShowMedia ? 1 : 0,
         WidgetPosToName(clean.widgetPos),
+        WidgetStyleToName(clean.widgetStyle),
         clean.scheduleEnabled ? 1 : 0,
         static_cast<int>(clean.scheduleDayHour),
         static_cast<int>(clean.scheduleNightHour),
         PresetToName(clean.scheduleDayPreset),
         PresetToName(clean.scheduleNightPreset),
         PomodoroPresetToName(clean.pomodoroPreset),
+        static_cast<int>(clean.pomoCustomFocusMin),
+        static_cast<int>(clean.pomoCustomBreakMin),
+        clean.pomoBreakAtmosphere ? 1 : 0,
         clean.zenDimWallpaper ? 1 : 0,
         clean.zenAutoAmbient ? 1 : 0,
         clean.zenShowDiorama ? 1 : 0,
+        clean.zenBreathingPacer ? 1 : 0,
+        clean.focusTotalMinutes,
+        clean.focusTodayMinutes,
+        clean.focusSessionsToday,
+        clean.focusStreakDays,
+        clean.focusLastDayYmd,
         DioramaSceneToName(clean.dioramaScene),
         DioramaPosToName(clean.dioramaPos),
         clean.dioramaScale,
@@ -954,18 +1099,11 @@ bool ConfigManager::SaveImmediate(const AppSettings& settings) noexcept {
         return false;
     }
 
-    if (!EnsureConfigDirectory()) {
-        return false;
-    }
-
-    // Stage latest clean settings; clear savePending_ only after write+rename succeeds.
-    stagedSettings_ = clean;
-
     // Atomic write via temporary sibling file so crashes or power loss never corrupt rime.ini.
     wchar_t tmpPath[MAX_PATH + 8]{};
-    const int tmpLen = _snwprintf_s(tmpPath, std::size(tmpPath), _TRUNCATE, L"%s.tmp", iniPath_);
+    const int tmpLen = _snwprintf_s(tmpPath, std::size(tmpPath), _TRUNCATE, L"%s.tmp", filePath);
     const bool useAtomicTmp = (tmpLen > 0 && static_cast<size_t>(tmpLen) < MAX_PATH);
-    const wchar_t* writeTarget = useAtomicTmp ? tmpPath : iniPath_;
+    const wchar_t* writeTarget = useAtomicTmp ? tmpPath : filePath;
 
     {
         UniqueHandle file(CreateFileW(
@@ -997,12 +1135,11 @@ bool ConfigManager::SaveImmediate(const AppSettings& settings) noexcept {
     }
 
     if (useAtomicTmp) {
-        if (!MoveFileExW(tmpPath, iniPath_, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        if (!MoveFileExW(tmpPath, filePath, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
             DeleteFileW(tmpPath);
             return false;
         }
     }
-    savePending_ = false;
     return true;
 }
 

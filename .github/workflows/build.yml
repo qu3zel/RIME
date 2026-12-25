@@ -1,0 +1,38 @@
+name: Build & Test Rime
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure CMake (Release)
+        run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRIME_BUILD_TESTS=ON
+
+      - name: Build Rime & RimeTests
+        run: cmake --build build --config Release
+
+      - name: Run Automated C++ Unit Tests
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Verify Portable Binary Size
+        shell: pwsh
+        run: |
+          $exe = Get-Item build/Rime.exe
+          Write-Host "Rime.exe size: $([math]::Round($exe.Length / 1KB, 1)) KB ($($exe.Length) bytes)"
+
+      - name: Upload Rime.exe Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Rime-windows-x64
+          path: build/Rime.exe
+          if-no-files-found: error

@@ -157,6 +157,7 @@ void WeatherEngine::Initialize(const VirtualScreenBounds& screenBounds) noexcept
 
 void WeatherEngine::ApplySettings(const AppSettings& settings) noexcept {
     const WeatherKind prevKind = settings_.kind;
+    const DioramaScene prevDiorama = settings_.dioramaScene;
     const TargetMode prevMode = settings_.targetMode;
     const HWND prevTarget = settings_.targetWindow;
     const int32_t prevMonitorIdx = settings_.monitorIndex;
@@ -165,6 +166,18 @@ void WeatherEngine::ApplySettings(const AppSettings& settings) noexcept {
 
     settings_ = settings;
     settings_.ClampRanges();
+
+    if (initialized_ && (prevDiorama != settings_.dioramaScene ||
+                         (prevKind != settings_.kind && settings_.dioramaScene == DioramaScene::Auto))) {
+        dioramaTransitionAlpha_ = 0.0f;
+    }
+    if (!settings_.rimeFrost || (settings_.kind != WeatherKind::Snow && settings_.kind != WeatherKind::Rain)) {
+        for (size_t c = 0; c < 4u; ++c) {
+            screenFrostHasWipe_[c] = false;
+            screenFrostDirty_[c] = false;
+            screenFrostWarmth_[c].fill(0.0f);
+        }
+    }
 
     desiredParticleCount_ = std::clamp<uint32_t>(
         settings_.particleCount,
@@ -210,7 +223,7 @@ void WeatherEngine::ApplySettings(const AppSettings& settings) noexcept {
                                (currIsSingle && prevTarget != settings_.targetWindow);
     if ((prevKind != settings_.kind || domainChanged) && initialized_) {
         if (prevKind != settings_.kind) {
-            weatherTransitionAlpha_ = 0.08f;
+            weatherTransitionAlpha_ = 0.0f;
         }
         const float baseWind = settings_.windDirection * ((settings_.kind == WeatherKind::Rain) ? 420.0f : 195.0f);
         const SpawnDomain domain = ComputeSpawnDomain(lastBounds_, baseWind);
@@ -255,7 +268,11 @@ void WeatherEngine::ApplySettings(const AppSettings& settings) noexcept {
 
 void WeatherEngine::SetPomodoroState(const PomodoroState& st) noexcept {
     const bool zenChanged = (pomodoroState_.zenFullscreen != st.zenFullscreen);
+    const bool enteredBreak = (pomodoroState_.phase != st.phase) && (st.phase != PomodoroPhase::Focus);
     pomodoroState_ = st;
+    if (enteredBreak) {
+        breathingPhaseSec_ = 0.0f;
+    }
     if (zenChanged && initialized_ && settings_.targetMode == TargetMode::SingleWindow) {
         const float baseWind = settings_.windDirection * ((settings_.kind == WeatherKind::Rain) ? 420.0f : 195.0f);
         const SpawnDomain domain = ComputeSpawnDomain(lastBounds_, baseWind);
@@ -300,6 +317,11 @@ void WeatherEngine::ClearSnowImmediate() noexcept {
     }
 
     screenCornerFrost_.fill(0.0f);
+    for (size_t c = 0; c < 4u; ++c) {
+        screenFrostHasWipe_[c] = false;
+        screenFrostDirty_[c] = false;
+        screenFrostWarmth_[c].fill(0.0f);
+    }
 
     for (auto& clump : clumps_) {
         clump.active = false;
@@ -325,6 +347,12 @@ void WeatherEngine::ClearSnowImmediate() noexcept {
 void WeatherEngine::ReleaseGpuResources() noexcept {
     flakeSprite_.Reset();
     frostCornerSprite_.Reset();
+    for (size_t c = 0; c < 4u; ++c) {
+        screenFrostDynamicBmp_[c].Reset();
+        if (screenFrostHasWipe_[c]) {
+            screenFrostDirty_[c] = true;
+        }
+    }
     for (auto& bmp : leafSprites_) {
         bmp.Reset();
     }
@@ -2100,6 +2128,7 @@ void WeatherEngine::Update(float dt, const VirtualScreenBounds& screenBounds) no
         smoothedParticleSize_ = settings_.particleSize;
         smoothedParticleOpacity_ = settings_.particleOpacity;
         weatherTransitionAlpha_ = 1.0f;
+        dioramaTransitionAlpha_ = 1.0f;
         paramsSmoothedInit_ = true;
     } else {
         smoothedWindDir_ += (settings_.windDirection - smoothedWindDir_) * FastOneMinusExpNeg(7.5f * clampedDt);
@@ -2107,8 +2136,31 @@ void WeatherEngine::Update(float dt, const VirtualScreenBounds& screenBounds) no
         smoothedParticleSize_ += (settings_.particleSize - smoothedParticleSize_) * FastOneMinusExpNeg(12.0f * clampedDt);
         smoothedParticleOpacity_ += (settings_.particleOpacity - smoothedParticleOpacity_) * FastOneMinusExpNeg(12.0f * clampedDt);
         if (weatherTransitionAlpha_ < 0.999f) {
-            weatherTransitionAlpha_ += (1.0f - weatherTransitionAlpha_) * FastOneMinusExpNeg(8.5f * clampedDt);
-            if (weatherTransitionAlpha_ > 0.997f) weatherTransitionAlpha_ = 1.0f;
+            weatherTransitionAlpha_ += (1.0f - weatherTransitionAlpha_) * FastOneMinusExpNeg(2.6f * clampedDt);
+            if (weatherTransitionAlpha_ > 0.996f) weatherTransitionAlpha_ = 1.0f;
+        }
+        if (dioramaTransitionAlpha_ < 0.999f) {
+            dioramaTransitionAlpha_ += (1.0f - dioramaTransitionAlpha_) * FastOneMinusExpNeg(3.4f * clampedDt);
+            if (dioramaTransitionAlpha_ > 0.996f) dioramaTransitionAlpha_ = 1.0f;
+        }
+    }
+
+    // Smoothly glide active theme accent color so switching Palette / Wallpaper Adaptive / Mood Scene feels liquid.
+    {
+        const uint32_t targetRgb = ResolveThemeAccentRgb(settings_.themePalette, windowsAccentRgb_, wallpaperAccentRgb_);
+        const float tr = static_cast<float>((targetRgb >> 16) & 0xFFu) / 255.0f;
+        const float tg = static_cast<float>((targetRgb >> 8) & 0xFFu) / 255.0f;
+        const float tb = static_cast<float>(targetRgb & 0xFFu) / 255.0f;
+        if (!themeAccentSmoothedInit_) {
+            smoothedAccentR_ = tr;
+            smoothedAccentG_ = tg;
+            smoothedAccentB_ = tb;
+            themeAccentSmoothedInit_ = true;
+        } else {
+            const float kAccent = FastOneMinusExpNeg(5.5f * clampedDt);
+            smoothedAccentR_ += (tr - smoothedAccentR_) * kAccent;
+            smoothedAccentG_ += (tg - smoothedAccentG_) * kAccent;
+            smoothedAccentB_ += (tb - smoothedAccentB_) * kAccent;
         }
     }
     auroraPhase_ += clampedDt * (0.28f + 0.32f * smoothedFallSpeed_);
@@ -3087,7 +3139,8 @@ void WeatherEngine::Update(float dt, const VirtualScreenBounds& screenBounds) no
     }
 
     // 10. Cozy Pixel-Art Desktop Diorama (0% CPU when Off) with mouse interaction.
-    const bool dioramaLeftDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+    const bool dioramaLeftDown = (settings_.dioramaScene != DioramaScene::Off) &&
+                                 ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0);
     if (settings_.dioramaScene != DioramaScene::Off) {
         DioramaUpdateInput di{};
         if (cursorInitialized_) {
@@ -3164,6 +3217,13 @@ void WeatherEngine::Update(float dt, const VirtualScreenBounds& screenBounds) no
     mediaFadeAlpha_ += (mediaTarget - mediaFadeAlpha_) * std::min(1.0f, clampedDt * 4.5f);
     if (mediaFadeAlpha_ < 0.004f) mediaFadeAlpha_ = 0.0f;
 
+    if (pomodoroState_.zenFullscreen && settings_.zenBreathingPacer && pomodoroState_.phase != PomodoroPhase::Focus) {
+        breathingPhaseSec_ += clampedDt;
+        if (breathingPhaseSec_ >= 16.0f) {
+            breathingPhaseSec_ -= 16.0f;
+        }
+    }
+
     // Record exact end-of-step window bounds so next frame accurately distinguishes interior vs exterior particles.
     for (uint32_t sIdx = 0; sIdx < activeSlotCount_; ++sIdx) {
         SurfaceSnowState& slot = surfaceSlots_[activeSlotIndices_[sIdx]];
@@ -3216,16 +3276,25 @@ D2D1_RECT_F WeatherEngine::ComputeFrostWorldRect(const VirtualScreenBounds& scre
 }
 
 void WeatherEngine::UpdateRimeFrost(float dt, const VirtualScreenBounds& screenBounds) noexcept {
-    const bool canGrow = settings_.rimeFrost && (settings_.kind == WeatherKind::Snow) && !meltAllActive_;
-    const float growRate = (0.040f + 0.024f * settings_.gustiness) * std::clamp(settings_.accumSpeed, 0.45f, 1.85f);
+    const bool isSnowFrost = (settings_.kind == WeatherKind::Snow);
+    const bool isRainMist = (settings_.kind == WeatherKind::Rain);
+    const bool canGrow = settings_.rimeFrost && (isSnowFrost || isRainMist) && !meltAllActive_;
+    const float modeRate = isRainMist ? 0.68f : 1.0f;
+    const float growRate = (0.040f + 0.024f * settings_.gustiness) * std::clamp(settings_.accumSpeed, 0.45f, 1.85f) * modeRate;
     const float cursorX = static_cast<float>(lastCursorPt_.x);
     const float cursorY = static_cast<float>(lastCursorPt_.y);
+    const float prevCurX = static_cast<float>(prevCursorPt_.x);
+    const float prevCurY = static_cast<float>(prevCursorPt_.y);
     const float curMinX = cursorX + cursorOffLeft_;
     const float curMaxX = cursorX + cursorOffRight_;
     const float curMinY = cursorY + cursorOffTop_;
     const float curMaxY = cursorY + cursorOffBottom_;
+    const float cursorSpeed = std::hypot(cursorVx_, cursorVy_);
+    if (frostWipeSfxCooldown_ > 0.0f) {
+        frostWipeSfxCooldown_ = std::max(0.0f, frostWipeSfxCooldown_ - dt);
+    }
 
-    auto stepCorner = [&](float& level, float cx, float cy, bool allowed, float warmRadius) {
+    auto stepWindowCorner = [&](float& level, float cx, float cy, bool allowed, float warmRadius) {
         if (cursorInitialized_) {
             const float nearX = std::clamp(cx, curMinX, curMaxX);
             const float nearY = std::clamp(cy, curMinY, curMaxY);
@@ -3245,14 +3314,120 @@ void WeatherEngine::UpdateRimeFrost(float dt, const VirtualScreenBounds& screenB
         }
     };
 
-    // Virtual desktop (or active selected monitor) corners inside visible work area (or full monitor in Zen Fullscreen)
+    // Virtual desktop (or active selected monitor) corners inside visible work area (or full monitor in Zen Fullscreen).
+    // Screen corners support true pixel-level Interactive Rime Wipe & organic dendritic refreeze!
     const TargetMode effMode = pomodoroState_.zenFullscreen ? TargetMode::DesktopWide : settings_.targetMode;
     const bool allowScreenFrost = (effMode != TargetMode::SingleWindow);
     const D2D1_RECT_F frostR = ComputeFrostWorldRect(screenBounds);
-    stepCorner(screenCornerFrost_[0], frostR.left,  frostR.top,    allowScreenFrost, 165.0f);
-    stepCorner(screenCornerFrost_[1], frostR.right, frostR.top,    allowScreenFrost, 165.0f);
-    stepCorner(screenCornerFrost_[2], frostR.left,  frostR.bottom, allowScreenFrost, 165.0f);
-    stepCorner(screenCornerFrost_[3], frostR.right, frostR.bottom, allowScreenFrost, 165.0f);
+    const float screenFrostMaxSize = std::clamp(172.0f * (0.76f + 0.24f * settings_.maxPileScale), 124.0f, 224.0f);
+
+    const float cornerAx[4] = {frostR.left,  frostR.right, frostR.left,  frostR.right};
+    const float cornerAy[4] = {frostR.top,   frostR.top,   frostR.bottom, frostR.bottom};
+    const float cornerSx[4] = { 1.0f, -1.0f,  1.0f, -1.0f};
+    const float cornerSy[4] = { 1.0f,  1.0f, -1.0f, -1.0f};
+
+    frostRefreezeAccum_ += dt;
+    const bool refreezeUploadDue = (frostRefreezeAccum_ >= (1.0f / 30.0f));
+    if (refreezeUploadDue) {
+        frostRefreezeAccum_ = 0.0f;
+    }
+
+    for (size_t c = 0; c < 4u; ++c) {
+        if (!canGrow || !allowScreenFrost) {
+            screenCornerFrost_[c] = std::max(0.0f, screenCornerFrost_[c] - 0.95f * dt);
+        } else {
+            screenCornerFrost_[c] = std::min(1.0f, screenCornerFrost_[c] + growRate * dt);
+        }
+
+        if (screenCornerFrost_[c] <= 0.01f && screenFrostHasWipe_[c]) {
+            screenFrostHasWipe_[c] = false;
+            screenFrostDirty_[c] = false;
+            screenFrostWarmth_[c].fill(0.0f);
+            continue;
+        }
+
+        const float growT = SmoothStep(0.0f, 1.0f, screenCornerFrost_[c]);
+        const float sizePx = screenFrostMaxSize * (0.36f + 0.64f * growT);
+        auto& warmth = screenFrostWarmth_[c];
+        bool wipedNow = false;
+
+        if (cursorInitialized_ && screenCornerFrost_[c] > 0.08f && sizePx >= 24.0f) {
+            // Map cursor path segment [prev -> curr] into this corner's normalized UV [0..1]x[0..1] space.
+            const float invSz = 1.0f / sizePx;
+            const float u1 = (cursorX - cornerAx[c]) * cornerSx[c] * invSz;
+            const float v1 = (cursorY - cornerAy[c]) * cornerSy[c] * invSz;
+            const float u0 = (prevCurX - cornerAx[c]) * cornerSx[c] * invSz;
+            const float v0 = (prevCurY - cornerAy[c]) * cornerSy[c] * invSz;
+
+            constexpr float kBrushR = 0.24f;
+            if ((u1 >= -kBrushR && u1 <= 1.0f + kBrushR && v1 >= -kBrushR && v1 <= 1.0f + kBrushR) ||
+                (u0 >= -kBrushR && u0 <= 1.0f + kBrushR && v0 >= -kBrushR && v0 <= 1.0f + kBrushR)) {
+                const float brushAdd = (cursorSpeed > 25.0f)
+                                           ? std::clamp(0.45f + cursorSpeed * 0.0018f, 0.45f, 1.0f)
+                                           : std::clamp(2.4f * dt, 0.04f, 0.45f);
+                const float invGrid = 1.0f / static_cast<float>(kFrostWarmthDim - 1u);
+                float maxAdded = 0.0f;
+                for (uint32_t gy = 0; gy < kFrostWarmthDim; ++gy) {
+                    const float gv = static_cast<float>(gy) * invGrid;
+                    if (gv < std::min(v0, v1) - kBrushR || gv > std::max(v0, v1) + kBrushR) {
+                        continue;
+                    }
+                    for (uint32_t gx = 0; gx < kFrostWarmthDim; ++gx) {
+                        const float gu = static_cast<float>(gx) * invGrid;
+                        if (gu < std::min(u0, u1) - kBrushR || gu > std::max(u0, u1) + kBrushR) {
+                            continue;
+                        }
+                        const float d = DistPointToSegment(gu, gv, u0, v0, u1, v1);
+                        if (d < kBrushR) {
+                            const float falloff = SmoothStep(kBrushR, 0.03f, d);
+                            float& cell = warmth[static_cast<size_t>(gy) * kFrostWarmthDim + gx];
+                            const float prevVal = cell;
+                            cell = std::min(1.0f, std::max(cell, falloff * brushAdd) + falloff * 1.8f * dt);
+                            if (cell > prevVal + 0.004f) {
+                                wipedNow = true;
+                                maxAdded = std::max(maxAdded, cell - prevVal);
+                            }
+                        }
+                    }
+                }
+                if (wipedNow) {
+                    screenFrostHasWipe_[c] = true;
+                    screenFrostDirty_[c] = true;
+                    if (maxAdded > 0.14f && cursorSpeed > 120.0f && frostWipeSfxCooldown_ <= 0.0f &&
+                        u1 >= 0.0f && u1 <= 0.92f && v1 >= 0.0f && v1 <= 0.92f) {
+                        if (isRainMist) {
+                            SpawnRainSplash(cursorX, cursorY, cursorVx_ * 0.12f, 0.45f);
+                        }
+                        if (settings_.interactiveSfx) {
+                            PushSfx(isRainMist ? SfxEvent::WaterPlink : SfxEvent::FrostChime);
+                        }
+                        frostWipeSfxCooldown_ = 0.45f;
+                    }
+                }
+            }
+        }
+
+        // Cool wiped regions gradually so dendritic frost crystals regrow organically back over ~9-11 seconds!
+        if (screenFrostHasWipe_[c]) {
+            const float coolRate = (isRainMist ? 0.11f : 0.088f) * std::clamp(settings_.accumSpeed, 0.55f, 1.85f) * dt;
+            float maxRemaining = 0.0f;
+            for (float& cell : warmth) {
+                if (cell > 0.0f) {
+                    cell = std::max(0.0f, cell - coolRate);
+                    if (cell > maxRemaining) {
+                        maxRemaining = cell;
+                    }
+                }
+            }
+            if (refreezeUploadDue) {
+                screenFrostDirty_[c] = true;
+            }
+            if (maxRemaining <= 0.002f) {
+                screenFrostHasWipe_[c] = false;
+                screenFrostDirty_[c] = false;
+            }
+        }
+    }
 
     // Idle exposed window corners (respects exact Z-order occlusion via topExposed/bottomExposed)
     for (uint32_t sIdx = 0; sIdx < activeSlotCount_; ++sIdx) {
@@ -3280,10 +3455,10 @@ void WeatherEngine::UpdateRimeFrost(float dt, const VirtualScreenBounds& screenB
         const float wR = static_cast<float>(slot.bounds.right);
         const float wB = static_cast<float>(slot.bounds.bottom);
 
-        stepCorner(slot.cornerFrost[0], wL, wT, tlOk, 125.0f);
-        stepCorner(slot.cornerFrost[1], wR, wT, trOk, 125.0f);
-        stepCorner(slot.cornerFrost[2], wL, wB, blOk, 125.0f);
-        stepCorner(slot.cornerFrost[3], wR, wB, brOk, 125.0f);
+        stepWindowCorner(slot.cornerFrost[0], wL, wT, tlOk, 125.0f);
+        stepWindowCorner(slot.cornerFrost[1], wR, wT, trOk, 125.0f);
+        stepWindowCorner(slot.cornerFrost[2], wL, wB, blOk, 125.0f);
+        stepWindowCorner(slot.cornerFrost[3], wR, wB, brOk, 125.0f);
     }
 }
 
@@ -3406,7 +3581,15 @@ bool WeatherEngine::CreateFrostCornerBitmap(ID2D1DeviceContext* ctx) noexcept {
             const uint32_t r8 = static_cast<uint32_t>(rf * 255.0f + 0.5f);
             const uint32_t g8 = static_cast<uint32_t>(gf * 255.0f + 0.5f);
             const uint32_t b8 = static_cast<uint32_t>(bf * 255.0f + 0.5f);
-            pixels[static_cast<size_t>(y) * kFrostSpriteDim + x] = (a8 << 24) | (r8 << 16) | (g8 << 8) | b8;
+            const uint32_t packed = (a8 << 24) | (r8 << 16) | (g8 << 8) | b8;
+            pixels[static_cast<size_t>(y) * kFrostSpriteDim + x] = packed;
+
+            // Populate compact 64x64 interactive wipe base + dendritic crystal weight (192 / 64 = 3 exact).
+            if ((x % 3u) == 1u && (y % 3u) == 1u) {
+                const size_t idx64 = static_cast<size_t>(y / 3u) * kFrostWipeDim + (x / 3u);
+                frostBase64_[idx64] = packed;
+                frostCrystalWeight64_[idx64] = static_cast<uint8_t>(std::clamp(iceBright * 255.0f + 0.5f, 0.0f, 255.0f));
+            }
         }
     }
 
@@ -3424,6 +3607,87 @@ bool WeatherEngine::CreateFrostCornerBitmap(ID2D1DeviceContext* ctx) noexcept {
         frostCornerSprite_.ReleaseAndGetAddressOf()));
 }
 
+void WeatherEngine::RefreshWipedFrostCornerBitmap(ID2D1DeviceContext* ctx, size_t cornerIdx) noexcept {
+    if (!ctx || cornerIdx >= 4u) {
+        return;
+    }
+    const auto& warmth = screenFrostWarmth_[cornerIdx];
+    const float scaleGrid = static_cast<float>(kFrostWarmthDim - 1u) / static_cast<float>(kFrostWipeDim - 1u);
+
+    for (uint32_t y = 0; y < kFrostWipeDim; ++y) {
+        const float fy = static_cast<float>(y) * scaleGrid;
+        const uint32_t y0 = std::min(kFrostWarmthDim - 1u, static_cast<uint32_t>(fy));
+        const uint32_t y1 = std::min(kFrostWarmthDim - 1u, y0 + 1u);
+        const float ty = fy - static_cast<float>(y0);
+
+        for (uint32_t x = 0; x < kFrostWipeDim; ++x) {
+            const size_t idx = static_cast<size_t>(y) * kFrostWipeDim + x;
+            const uint32_t base = frostBase64_[idx];
+            if (base == 0u) {
+                frostScratch64_[idx] = 0u;
+                continue;
+            }
+
+            const float fx = static_cast<float>(x) * scaleGrid;
+            const uint32_t x0 = std::min(kFrostWarmthDim - 1u, static_cast<uint32_t>(fx));
+            const uint32_t x1 = std::min(kFrostWarmthDim - 1u, x0 + 1u);
+            const float tx = fx - static_cast<float>(x0);
+
+            const float w00 = warmth[static_cast<size_t>(y0) * kFrostWarmthDim + x0];
+            const float w10 = warmth[static_cast<size_t>(y0) * kFrostWarmthDim + x1];
+            const float w01 = warmth[static_cast<size_t>(y1) * kFrostWarmthDim + x0];
+            const float w11 = warmth[static_cast<size_t>(y1) * kFrostWarmthDim + x1];
+            const float wTop = w00 + (w10 - w00) * tx;
+            const float wBot = w01 + (w11 - w01) * tx;
+            const float w = wTop + (wBot - wTop) * ty;
+
+            if (w <= 0.005f) {
+                frostScratch64_[idx] = base;
+                continue;
+            }
+
+            // Dendritic crystal ridges refreeze FIRST along the frost veins as warmth fades!
+            const float crystal = static_cast<float>(frostCrystalWeight64_[idx]) * (1.0f / 255.0f);
+            const float freezeMetric = 0.28f + 0.72f * crystal;
+            const float keep = SmoothStep(w - 0.14f, w + 0.20f, freezeMetric) * (1.0f - SmoothStep(0.74f, 0.96f, w));
+            if (keep <= 0.005f) {
+                frostScratch64_[idx] = 0u;
+                continue;
+            }
+            if (keep >= 0.995f) {
+                frostScratch64_[idx] = base;
+                continue;
+            }
+
+            const uint32_t a8 = static_cast<uint32_t>(static_cast<float>((base >> 24) & 0xFFu) * keep + 0.5f);
+            const uint32_t r8 = static_cast<uint32_t>(static_cast<float>((base >> 16) & 0xFFu) * keep + 0.5f);
+            const uint32_t g8 = static_cast<uint32_t>(static_cast<float>((base >> 8) & 0xFFu) * keep + 0.5f);
+            const uint32_t b8 = static_cast<uint32_t>(static_cast<float>(base & 0xFFu) * keep + 0.5f);
+            frostScratch64_[idx] = (a8 << 24) | (r8 << 16) | (g8 << 8) | b8;
+        }
+    }
+
+    if (!screenFrostDynamicBmp_[cornerIdx]) {
+        D2D1_BITMAP_PROPERTIES bmpProps{};
+        bmpProps.pixelFormat.format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        bmpProps.pixelFormat.alphaMode = D2D1_ALPHA_MODE_PREMULTIPLIED;
+        bmpProps.dpiX = 96.0f;
+        bmpProps.dpiY = 96.0f;
+        if (FAILED(ctx->CreateBitmap(
+                D2D1::SizeU(kFrostWipeDim, kFrostWipeDim),
+                frostScratch64_.data(),
+                kFrostWipeDim * sizeof(uint32_t),
+                &bmpProps,
+                screenFrostDynamicBmp_[cornerIdx].ReleaseAndGetAddressOf()))) {
+            return;
+        }
+    } else {
+        const D2D1_RECT_U dstU = D2D1::RectU(0u, 0u, kFrostWipeDim, kFrostWipeDim);
+        screenFrostDynamicBmp_[cornerIdx]->CopyFromMemory(&dstU, frostScratch64_.data(), kFrostWipeDim * sizeof(uint32_t));
+    }
+    screenFrostDirty_[cornerIdx] = false;
+}
+
 void WeatherEngine::RenderRimeFrost(
     ID2D1DeviceContext* ctx,
     const VirtualScreenBounds& screenBounds) noexcept {
@@ -3434,16 +3698,31 @@ void WeatherEngine::RenderRimeFrost(
     const float originX = static_cast<float>(screenBounds.left);
     const float originY = static_cast<float>(screenBounds.top);
     const D2D1_RECT_F srcRect = D2D1::RectF(0.0f, 0.0f, kFrostSpriteSizePx, kFrostSpriteSizePx);
+    const D2D1_RECT_F dynSrcRect = D2D1::RectF(0.0f, 0.0f, static_cast<float>(kFrostWipeDim), static_cast<float>(kFrostWipeDim));
+    const float modeOpaScale = (settings_.kind == WeatherKind::Rain) ? 0.62f : 1.0f;
 
-    auto drawCorner = [&](float anchorX, float anchorY, float sx, float sy, float level, float maxSizePx, float maxOpacity) {
+    auto drawCorner = [&](float anchorX, float anchorY, float sx, float sy, float level, float maxSizePx, float maxOpacity, int screenCornerIdx) {
         if (level <= 0.01f) {
             return;
         }
         const float growT = SmoothStep(0.0f, 1.0f, level);
         const float sizePx = maxSizePx * (0.36f + 0.64f * growT);
-        const float opacity = std::clamp(maxOpacity * growT * settings_.particleOpacity, 0.0f, 0.85f);
+        const float opacity = std::clamp(maxOpacity * modeOpaScale * growT * settings_.particleOpacity, 0.0f, 0.85f);
         if (opacity <= 0.01f || sizePx < 8.0f) {
             return;
+        }
+
+        ID2D1Bitmap* bmp = frostCornerSprite_.Get();
+        D2D1_RECT_F useSrc = srcRect;
+        if (screenCornerIdx >= 0 && screenCornerIdx < 4 && screenFrostHasWipe_[static_cast<size_t>(screenCornerIdx)]) {
+            const size_t ci = static_cast<size_t>(screenCornerIdx);
+            if (screenFrostDirty_[ci] || !screenFrostDynamicBmp_[ci]) {
+                RefreshWipedFrostCornerBitmap(ctx, ci);
+            }
+            if (screenFrostDynamicBmp_[ci]) {
+                bmp = screenFrostDynamicBmp_[ci].Get();
+                useSrc = dynSrcRect;
+            }
         }
 
         const D2D1::Matrix3x2F xform =
@@ -3451,11 +3730,11 @@ void WeatherEngine::RenderRimeFrost(
             D2D1::Matrix3x2F::Translation(anchorX, anchorY);
         ctx->SetTransform(xform);
         ctx->DrawBitmap(
-            frostCornerSprite_.Get(),
+            bmp,
             D2D1::RectF(0.0f, 0.0f, sizePx, sizePx),
             opacity,
             D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
-            srcRect);
+            useSrc);
     };
 
     // 1. Virtual screen (or active selected monitor) corners inside visible work area (or full monitor in Zen Fullscreen)
@@ -3465,10 +3744,10 @@ void WeatherEngine::RenderRimeFrost(
     const float fR = frostR.right - originX;
     const float fB = frostR.bottom - originY;
     const float screenFrostSize = std::clamp(172.0f * (0.76f + 0.24f * settings_.maxPileScale), 124.0f, 224.0f);
-    drawCorner(fL, fT,  1.0f,  1.0f, screenCornerFrost_[0], screenFrostSize, 0.74f);
-    drawCorner(fR, fT, -1.0f,  1.0f, screenCornerFrost_[1], screenFrostSize, 0.74f);
-    drawCorner(fL, fB,  1.0f, -1.0f, screenCornerFrost_[2], screenFrostSize, 0.74f);
-    drawCorner(fR, fB, -1.0f, -1.0f, screenCornerFrost_[3], screenFrostSize, 0.74f);
+    drawCorner(fL, fT,  1.0f,  1.0f, screenCornerFrost_[0], screenFrostSize, 0.74f, 0);
+    drawCorner(fR, fT, -1.0f,  1.0f, screenCornerFrost_[1], screenFrostSize, 0.74f, 1);
+    drawCorner(fL, fB,  1.0f, -1.0f, screenCornerFrost_[2], screenFrostSize, 0.74f, 2);
+    drawCorner(fR, fB, -1.0f, -1.0f, screenCornerFrost_[3], screenFrostSize, 0.74f, 3);
 
     // 2. Exposed idle window corners (drawn back-to-front so foreground windows always layer on top!)
     for (int sIdx = static_cast<int>(activeSlotCount_) - 1; sIdx >= 0; --sIdx) {
@@ -3495,16 +3774,16 @@ void WeatherEngine::RenderRimeFrost(
 
         const float fProbe = std::min(16.0f, winFrostSize * 0.25f);
         if (!IsPointOccludedByForeground(sIdx, static_cast<float>(slot.bounds.left) + fProbe, static_cast<float>(slot.bounds.top) + fProbe)) {
-            drawCorner(wL, wT,  1.0f,  1.0f, slot.cornerFrost[0], winFrostSize, 0.56f);
+            drawCorner(wL, wT,  1.0f,  1.0f, slot.cornerFrost[0], winFrostSize, 0.56f, -1);
         }
         if (!IsPointOccludedByForeground(sIdx, static_cast<float>(slot.bounds.right) - fProbe, static_cast<float>(slot.bounds.top) + fProbe)) {
-            drawCorner(wR, wT, -1.0f,  1.0f, slot.cornerFrost[1], winFrostSize, 0.56f);
+            drawCorner(wR, wT, -1.0f,  1.0f, slot.cornerFrost[1], winFrostSize, 0.56f, -1);
         }
         if (!IsPointOccludedByForeground(sIdx, static_cast<float>(slot.bounds.left) + fProbe, static_cast<float>(slot.bounds.bottom) - fProbe)) {
-            drawCorner(wL, wB,  1.0f, -1.0f, slot.cornerFrost[2], winFrostSize, 0.52f);
+            drawCorner(wL, wB,  1.0f, -1.0f, slot.cornerFrost[2], winFrostSize, 0.52f, -1);
         }
         if (!IsPointOccludedByForeground(sIdx, static_cast<float>(slot.bounds.right) - fProbe, static_cast<float>(slot.bounds.bottom) - fProbe)) {
-            drawCorner(wR, wB, -1.0f, -1.0f, slot.cornerFrost[3], winFrostSize, 0.52f);
+            drawCorner(wR, wB, -1.0f, -1.0f, slot.cornerFrost[3], winFrostSize, 0.52f, -1);
         }
     }
 
@@ -4028,7 +4307,7 @@ void WeatherEngine::RenderDesktopDiorama(
     }
 
     ctx->PushAxisAlignedClip(clipBounds, D2D1_ANTIALIAS_MODE_ALIASED);
-    diorama_.Render(ctx, deviceGeneration, dstRect, settings_.particleOpacity, dayNightTint_);
+    diorama_.Render(ctx, deviceGeneration, dstRect, settings_.particleOpacity * dioramaTransitionAlpha_, dayNightTint_);
     ctx->PopAxisAlignedClip();
 
     if (pushedMask) {
@@ -5516,7 +5795,7 @@ void WeatherEngine::Render(
 
         if (settings_.zenShowDiorama && settings_.dioramaScene != DioramaScene::Off) {
             const D2D1_RECT_F zenDioRect = ComputeDioramaLocalRect(screenBounds);
-            diorama_.Render(ctx, deviceGeneration, zenDioRect, settings_.particleOpacity, dayNightTint_);
+            diorama_.Render(ctx, deviceGeneration, zenDioRect, settings_.particleOpacity * dioramaTransitionAlpha_, dayNightTint_);
         }
 
         RenderZenPomodoroHud(ctx, screenBounds);
@@ -5809,7 +6088,7 @@ void WeatherEngine::Render(
                 continue;
             }
             const float lifeFrac = 1.0f - (s.age / std::max(0.01f, s.maxLife));
-            const float opacity = std::clamp(lifeFrac * settings_.particleOpacity * 0.9f, 0.0f, 0.95f);
+            const float opacity = std::clamp(lifeFrac * settings_.particleOpacity * weatherTransitionAlpha_ * 0.9f, 0.0f, 0.95f);
             const float lx = s.x - originX;
             const float ly = s.y - originY;
             splashBrush_->SetOpacity(opacity);

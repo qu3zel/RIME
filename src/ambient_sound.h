@@ -32,8 +32,14 @@ public:
         uint32_t particleCount,
         bool blizzardStorm = false) noexcept;
 
-    // Updates independent 4-channel layered mixer weights [0..1] used in AmbientSoundMode::Mixer.
-    void SetMixerLevels(float rain, float fire, float wind, float crickets) noexcept;
+    // Updates independent 6-channel layered mixer weights [0..1] used in AmbientSoundMode::Mixer.
+    void SetMixerLevels(
+        float rain,
+        float fire,
+        float wind,
+        float crickets,
+        float ocean = 0.0f,
+        float focus = 0.0f) noexcept;
 
     // Configures Wallpaper-Engine-style behavior when another external application plays audio.
     void SetDuckMode(AmbientDuckMode mode) noexcept;
@@ -134,7 +140,9 @@ private:
         float* outRain,
         float* outFire,
         float* outWind,
-        float* outCrickets) const noexcept;
+        float* outCrickets,
+        float* outOcean,
+        float* outFocus) const noexcept;
 
     std::atomic<bool> enabled_{false};
     std::atomic<bool> stopRequested_{false};
@@ -147,6 +155,8 @@ private:
     std::atomic<float> mixFireTarget_{0.40f};
     std::atomic<float> mixWindTarget_{0.25f};
     std::atomic<float> mixCricketsTarget_{0.00f};
+    std::atomic<float> mixOceanTarget_{0.00f};
+    std::atomic<float> mixFocusTarget_{0.00f};
     std::atomic<float> windDirection_{0.15f};
     std::atomic<float> gustiness_{0.30f};
     std::atomic<float> intensity_{0.60f};
@@ -185,6 +195,10 @@ private:
     SimpleBiquad windHowlL_{}, windHowlR_{};
     SimpleBiquad snowHissL_{}, snowHissR_{};
     SimpleBiquad thunderLp_{};
+    SimpleBiquad oceanLpL_{}, oceanLpR_{};
+    SimpleBiquad oceanFoamBpL_{}, oceanFoamBpR_{};
+    SimpleBiquad focusLpL_{}, focusLpR_{};
+    SimpleBiquad focusHpL_{}, focusHpR_{};
 
     float smoothGain_ = 0.0f;
     float smoothDuck_ = 1.0f;
@@ -192,6 +206,12 @@ private:
     float mixFire_ = 0.0f;
     float mixWind_ = 1.0f;
     float mixCrickets_ = 0.0f;
+    float mixOcean_ = 0.0f;
+    float mixFocus_ = 0.0f;
+    float oceanWavePhaseL_ = 0.0f;
+    float oceanWavePhaseR_ = 1.35f;
+    float focusBrownL_ = 0.0f;
+    float focusBrownR_ = 0.0f;
 
     // Pure noise-transient micro-events (zero tonal sine oscillators -> 100% organic Rain & Fireplace!)
     float dropEnvL_ = 0.0f;

@@ -232,11 +232,19 @@ void AmbientSoundEngine::SetParams(
     blizzardStorm_.store(blizzardStorm, std::memory_order_relaxed);
 }
 
-void AmbientSoundEngine::SetMixerLevels(float rain, float fire, float wind, float crickets) noexcept {
+void AmbientSoundEngine::SetMixerLevels(
+    float rain,
+    float fire,
+    float wind,
+    float crickets,
+    float ocean,
+    float focus) noexcept {
     mixRainTarget_.store(SafeClamp(rain, 0.0f, 1.0f, 0.70f), std::memory_order_relaxed);
     mixFireTarget_.store(SafeClamp(fire, 0.0f, 1.0f, 0.40f), std::memory_order_relaxed);
     mixWindTarget_.store(SafeClamp(wind, 0.0f, 1.0f, 0.25f), std::memory_order_relaxed);
     mixCricketsTarget_.store(SafeClamp(crickets, 0.0f, 1.0f, 0.0f), std::memory_order_relaxed);
+    mixOceanTarget_.store(SafeClamp(ocean, 0.0f, 1.0f, 0.0f), std::memory_order_relaxed);
+    mixFocusTarget_.store(SafeClamp(focus, 0.0f, 1.0f, 0.0f), std::memory_order_relaxed);
 }
 
 void AmbientSoundEngine::SetDuckMode(AmbientDuckMode mode) noexcept {
@@ -409,6 +417,21 @@ void AmbientSoundEngine::ResetDspState(uint32_t sampleRate) noexcept {
     cricketPulseL_ = cricketPulseR_ = 0.0f;
     cricketCycleL_ = 0.0f;
     cricketCycleR_ = 0.55f;
+    oceanLpL_.Reset(); oceanLpR_.Reset();
+    oceanLpL_.SetLowPass(static_cast<float>(sampleRate), 240.0f, 0.707f);
+    oceanLpR_.SetLowPass(static_cast<float>(sampleRate), 255.0f, 0.707f);
+    oceanFoamBpL_.Reset(); oceanFoamBpR_.Reset();
+    oceanFoamBpL_.SetBandPass(static_cast<float>(sampleRate), 1320.0f, 0.85f);
+    oceanFoamBpR_.SetBandPass(static_cast<float>(sampleRate), 1460.0f, 0.85f);
+    focusLpL_.Reset(); focusLpR_.Reset();
+    focusLpL_.SetLowPass(static_cast<float>(sampleRate), 620.0f, 0.65f);
+    focusLpR_.SetLowPass(static_cast<float>(sampleRate), 640.0f, 0.65f);
+    focusHpL_.Reset(); focusHpR_.Reset();
+    focusHpL_.SetHighPass(static_cast<float>(sampleRate), 42.0f, 0.707f);
+    focusHpR_.SetHighPass(static_cast<float>(sampleRate), 42.0f, 0.707f);
+    oceanWavePhaseL_ = 0.0f;
+    oceanWavePhaseR_ = 1.35f;
+    focusBrownL_ = focusBrownR_ = 0.0f;
     chimeEnv1_ = chimeEnv2_ = chimeEnv3_ = 0.0f;
     chimePhase1_ = chimePhase2_ = chimePhase3_ = 0.0f;
     chimeAge_ = 0.0f;
@@ -417,7 +440,7 @@ void AmbientSoundEngine::ResetDspState(uint32_t sampleRate) noexcept {
     ResolveTargetMix(
         static_cast<AmbientSoundMode>(mode_.load(std::memory_order_relaxed)),
         static_cast<WeatherKind>(weather_.load(std::memory_order_relaxed)),
-        &mixRain_, &mixFire_, &mixWind_, &mixCrickets_);
+        &mixRain_, &mixFire_, &mixWind_, &mixCrickets_, &mixOcean_, &mixFocus_);
 }
 
 void AmbientSoundEngine::ResolveTargetMix(
@@ -426,18 +449,24 @@ void AmbientSoundEngine::ResolveTargetMix(
     float* outRain,
     float* outFire,
     float* outWind,
-    float* outCrickets) const noexcept {
-    float r = 0.0f, f = 0.0f, w = 0.0f, c = 0.0f;
+    float* outCrickets,
+    float* outOcean,
+    float* outFocus) const noexcept {
+    float r = 0.0f, f = 0.0f, w = 0.0f, c = 0.0f, o = 0.0f, fn = 0.0f;
     switch (mode) {
-        case AmbientSoundMode::Rain:      r = 1.0f; break;
-        case AmbientSoundMode::Fireplace: f = 1.0f; break;
-        case AmbientSoundMode::Wind:      w = 1.0f; break;
-        case AmbientSoundMode::Crickets:  c = 1.0f; w = 0.16f; break;
+        case AmbientSoundMode::Rain:       r = 1.0f; break;
+        case AmbientSoundMode::Fireplace:  f = 1.0f; break;
+        case AmbientSoundMode::Wind:       w = 1.0f; break;
+        case AmbientSoundMode::Crickets:   c = 1.0f; w = 0.16f; break;
+        case AmbientSoundMode::Ocean:      o = 1.0f; w = 0.14f; break;
+        case AmbientSoundMode::FocusNoise: fn = 1.0f; break;
         case AmbientSoundMode::Mixer:
             r = mixRainTarget_.load(std::memory_order_relaxed);
             f = mixFireTarget_.load(std::memory_order_relaxed);
             w = mixWindTarget_.load(std::memory_order_relaxed);
             c = mixCricketsTarget_.load(std::memory_order_relaxed);
+            o = mixOceanTarget_.load(std::memory_order_relaxed);
+            fn = mixFocusTarget_.load(std::memory_order_relaxed);
             break;
         case AmbientSoundMode::Auto:
         default:
@@ -476,6 +505,8 @@ void AmbientSoundEngine::ResolveTargetMix(
     *outFire = f;
     *outWind = w;
     *outCrickets = c;
+    *outOcean = o;
+    *outFocus = fn;
 }
 
 void AmbientSoundEngine::SynthesizeInterleaved(
@@ -503,7 +534,8 @@ void AmbientSoundEngine::SynthesizeInterleaved(
     const float inten = intensity_.load(std::memory_order_relaxed);
 
     float targetRain = 0.0f, targetFire = 0.0f, targetWind = 0.0f, targetCrickets = 0.0f;
-    ResolveTargetMix(mode, weather, &targetRain, &targetFire, &targetWind, &targetCrickets);
+    float targetOcean = 0.0f, targetFocus = 0.0f;
+    ResolveTargetMix(mode, weather, &targetRain, &targetFire, &targetWind, &targetCrickets, &targetOcean, &targetFocus);
 
     // Detect fresh lightning strike -> queue realistic distant thunder delay (0.18s..0.45s)
     const uint32_t curThunder = thunderSerial_.load(std::memory_order_acquire);
@@ -543,7 +575,9 @@ void AmbientSoundEngine::SynthesizeInterleaved(
     const float targetDuck = (!extAudio || duckMode == AmbientDuckMode::Keep)
                                  ? 1.0f
                                  : ((duckMode == AmbientDuckMode::Mute) ? 0.0f : 0.22f);
-    const float mixCoeff = 1.0f - std::exp(-2.4f * invSr);
+    const float mixCoeff = 1.0f - std::exp(-1.8f * invSr);  // ~1.2 s silky acoustic scene cross-fade
+    const float brownPole = std::exp(-670.0f * invSr);      // Sample-rate-independent ~1.5 ms warm Brown pole
+    const float brownIn = 0.085f * std::sqrt(48000.0f * invSr);
     const float dropDecay = std::exp(-560.0f * invSr);     // ~1.8 ms crisp droplet impact (zero sine!)
     const float dropThudDecay = std::exp(-240.0f * invSr); // ~4.2 ms soft heavier glass/roof pat
     const float crackleDecay = std::exp(-1350.0f * invSr); // ~0.75 ms sharp dry-wood crackle snap
@@ -572,6 +606,8 @@ void AmbientSoundEngine::SynthesizeInterleaved(
         mixFire_ += (targetFire - mixFire_) * mixCoeff;
         mixWind_ += (targetWind - mixWind_) * mixCoeff;
         mixCrickets_ += (targetCrickets - mixCrickets_) * mixCoeff;
+        mixOcean_ += (targetOcean - mixOcean_) * mixCoeff;
+        mixFocus_ += (targetFocus - mixFocus_) * mixCoeff;
 
         // Advance slow organic LFOs
         lfoPhase1_ += (0.14f + 0.16f * gust) * kTwoPi * invSr;
@@ -771,6 +807,42 @@ void AmbientSoundEngine::SynthesizeInterleaved(
             const float cR = std::sin(cricketPhaseR_) * gateR * pulseR * pulseR * 0.11f;
             sigL += (cL + cR * 0.24f) * mixCrickets_;
             sigR += (cR + cL * 0.24f) * mixCrickets_;
+        }
+
+        // 5. Coastal Ocean Surf (Dual slow breaking waves + foamy receding shore wash)
+        if (mixOcean_ > 0.001f) {
+            oceanWavePhaseL_ += (0.105f + 0.035f * gust) * kTwoPi * invSr;
+            oceanWavePhaseR_ += (0.088f + 0.030f * gust) * kTwoPi * invSr;
+            if (oceanWavePhaseL_ > kTwoPi) oceanWavePhaseL_ -= kTwoPi;
+            if (oceanWavePhaseR_ > kTwoPi) oceanWavePhaseR_ -= kTwoPi;
+
+            // Asymmetric ocean surf curve: steep breaking crest + long soothing foam wash-back
+            const float rawL = 0.5f + 0.5f * std::sin(oceanWavePhaseL_);
+            const float rawR = 0.5f + 0.5f * std::sin(oceanWavePhaseR_);
+            const float swellL = 0.24f + 0.76f * (rawL * rawL);
+            const float swellR = 0.24f + 0.76f * (rawR * rawR);
+            const float foamL = rawL * rawL * rawL;
+            const float foamR = rawR * rawR * rawR;
+
+            const float bodyL = oceanLpL_.Process(pL) * 1.15f * swellL;
+            const float bodyR = oceanLpR_.Process(pR) * 1.15f * swellR;
+            const float washL = oceanFoamBpL_.Process(pinkL_.NextWhite() * 0.42f + pL * 0.58f) * 0.52f * foamL;
+            const float washR = oceanFoamBpR_.Process(pinkR_.NextWhite() * 0.42f + pR * 0.58f) * 0.52f * foamR;
+
+            sigL += (bodyL + washL + (bodyR + washR) * 0.22f) * mixOcean_;
+            sigR += (bodyR + washR + (bodyL + washL) * 0.22f) * mixOcean_;
+        }
+
+        // 6. Warm Brown / Pink Lo-Fi Focus Noise (fatigue-free deep study acoustic bed, sample-rate independent)
+        if (mixFocus_ > 0.001f) {
+            focusBrownL_ = FlushDenormal(focusBrownL_ * brownPole + pinkL_.NextWhite() * brownIn);
+            focusBrownR_ = FlushDenormal(focusBrownR_ * brownPole + pinkR_.NextWhite() * brownIn);
+            focusBrownL_ = std::clamp(focusBrownL_, -1.5f, 1.5f);
+            focusBrownR_ = std::clamp(focusBrownR_, -1.5f, 1.5f);
+            const float warmL = focusHpL_.Process(focusLpL_.Process(focusBrownL_ * 1.10f + pL * 0.26f));
+            const float warmR = focusHpR_.Process(focusLpR_.Process(focusBrownR_ * 1.10f + pR * 0.26f));
+            sigL += warmL * 0.92f * mixFocus_;
+            sigR += warmR * 0.92f * mixFocus_;
         }
 
         // Warm master gain curve (perceptual quadratic volume * external-audio ducking + soft tanh safety limiter)

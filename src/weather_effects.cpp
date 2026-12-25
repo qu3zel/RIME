@@ -81,8 +81,13 @@ void WeatherEngine::UpdateDayNightTint(float dt) noexcept {
 }
 
 D2D1_COLOR_F WeatherEngine::ComputeThemeAccentColor(float alpha) const noexcept {
-    const uint32_t rgb = ResolveThemeAccentRgb(settings_.themePalette, windowsAccentRgb_);
-    D2D1_COLOR_F c = RgbToD2D(rgb, alpha);
+    D2D1_COLOR_F c{};
+    if (themeAccentSmoothedInit_) {
+        c = D2D1::ColorF(smoothedAccentR_, smoothedAccentG_, smoothedAccentB_, alpha);
+    } else {
+        const uint32_t rgb = ResolveThemeAccentRgb(settings_.themePalette, windowsAccentRgb_, wallpaperAccentRgb_);
+        c = RgbToD2D(rgb, alpha);
+    }
     if (settings_.dayNightTint) {
         c.r = std::clamp(c.r * dayNightTint_.r, 0.0f, 1.0f);
         c.g = std::clamp(c.g * dayNightTint_.g, 0.0f, 1.0f);
@@ -183,7 +188,10 @@ void WeatherEngine::RenderStarfallMeteors(ID2D1DeviceContext* ctx, const Virtual
     const float originX = static_cast<float>(screenBounds.left);
     const float originY = static_cast<float>(screenBounds.top);
     const D2D1_COLOR_F accent = ComputeThemeAccentColor(1.0f);
-    const float masterOpa = std::clamp(settings_.particleOpacity, 0.30f, 1.0f);
+    const float masterOpa = std::clamp(settings_.particleOpacity * weatherTransitionAlpha_, 0.0f, 1.0f);
+    if (masterOpa <= 0.01f) {
+        return;
+    }
 
     ctx->SetTransform(D2D1::Matrix3x2F::Identity());
     for (const auto& m : meteors_) {
@@ -305,9 +313,9 @@ void WeatherEngine::RenderAurora(
         const auto uLayer = static_cast<size_t>(layer);
         const bool needGradRebuild = !auroraGradBrushes_[uLayer] ||
                                      auroraGradGen_ != cachedDeviceGeneration_ ||
-                                     std::abs(auroraGradCols_[uLayer].r - c.r) > 0.004f ||
-                                     std::abs(auroraGradCols_[uLayer].g - c.g) > 0.004f ||
-                                     std::abs(auroraGradCols_[uLayer].b - c.b) > 0.004f;
+                                     std::abs(auroraGradCols_[uLayer].r - c.r) > 0.015f ||
+                                     std::abs(auroraGradCols_[uLayer].g - c.g) > 0.015f ||
+                                     std::abs(auroraGradCols_[uLayer].b - c.b) > 0.015f;
         if (needGradRebuild) {
             const D2D1_GRADIENT_STOP stops[4] = {
                 {0.00f, D2D1::ColorF(c.r, c.g, c.b, 0.32f)},

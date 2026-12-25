@@ -27,9 +27,9 @@ enum class UpdateCheckState : uint8_t {
 // Zero background network polling, 0 threads when idle.
 class UpdateChecker {
 public:
-    static constexpr const wchar_t* kCurrentVersion = L"1.3.0";
+    static constexpr const wchar_t* kCurrentVersion = L"1.4.0";
     static constexpr int kCurMajor = 1;
-    static constexpr int kCurMinor = 3;
+    static constexpr int kCurMinor = 4;
     static constexpr int kCurPatch = 0;
     static constexpr const wchar_t* kReleasesUrl = L"https://github.com/qu3zel/RIME/releases/latest";
 
@@ -109,7 +109,7 @@ public:
         if (!s || !maj || !min || !pat) return false;
         while (*s == 'v' || *s == 'V' || *s == ' ') ++s;
         int a = 0, b = 0, c = 0;
-        if (std::sscanf(s, "%d.%d.%d", &a, &b, &c) >= 2) {
+        if (std::sscanf(s, "%d.%d.%d", &a, &b, &c) >= 2 && a >= 0 && b >= 0 && c >= 0) {
             *maj = a; *min = b; *pat = c;
             return true;
         }
@@ -144,14 +144,14 @@ private:
 
     static HINTERNET OpenWinHttpSession() noexcept {
         HINTERNET s = WinHttpOpen(
-            L"Rime/1.3.0 (Windows)",
+            L"Rime/1.4.0 (Windows)",
             WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
             WINHTTP_NO_PROXY_NAME,
             WINHTTP_NO_PROXY_BYPASS,
             0);
         if (!s) {
             s = WinHttpOpen(
-                L"Rime/1.3.0 (Windows)",
+                L"Rime/1.4.0 (Windows)",
                 WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                 WINHTTP_NO_PROXY_NAME,
                 WINHTTP_NO_PROXY_BYPASS,
@@ -307,7 +307,7 @@ private:
         uc.dwHostNameLength = static_cast<DWORD>(std::size(hostName));
         uc.lpszUrlPath = urlPath;
         uc.dwUrlPathLength = static_cast<DWORD>(std::size(urlPath));
-        if (!WinHttpCrackUrl(url, 0, 0, &uc) || hostName[0] == L'\0') {
+        if (!WinHttpCrackUrl(url, 0, 0, &uc) || hostName[0] == L'\0' || uc.nScheme != INTERNET_SCHEME_HTTPS) {
             OpenReleasesPageSafe();
             state_.store(UpdateCheckState::UpdateAvailable, std::memory_order_release);
             return;

@@ -4,9 +4,11 @@
 #include "live_weather.h"
 #include "media_tracker.h"
 #include "overlay.h"
+#include "scene_codec.h"
 #include "tray_ui.h"
 #include "types.h"
 #include "update_checker.h"
+#include "wallpaper_palette.h"
 #include "weather_engine.h"
 #include "window_tracker.h"
 
@@ -105,6 +107,7 @@ public:
         if (!config_.Load(settings_)) {
             config_.SaveImmediate(settings_);
         }
+        RefreshFocusStatsForDate(settings_, QueryTodayYmd());
         // Start in Desktop-Wide mode ONLY if Target Window Mode has neither an HWND nor a saved .exe name.
         if (settings_.targetMode == TargetMode::SingleWindow &&
             settings_.targetWindow == nullptr &&
@@ -120,6 +123,7 @@ public:
 
         windowsAccentRgb_ = QueryWindowsAccentColorRgb();
         engine_.SetWindowsAccentRgb(windowsAccentRgb_);
+        RefreshWallpaperAccent(true);
 
         if (!trayUi_.Initialize(hInstance_, overlay_.GetD2DFactory(), this)) {
             Shutdown();
@@ -231,6 +235,23 @@ public:
                 }
             }
 
+            // Instant wallpaper change detection via Windows SPI_SETDESKWALLPAPER broadcast!
+            if (overlay_.ConsumeWallpaperChange()) {
+                engine_.ReleaseWallpaperResource();
+                if (RefreshWallpaperAccent(true) && settings_.themePalette == ThemePalette::WallpaperAdaptive) {
+                    trayUi_.RequestFlyoutRedraw();
+                }
+            }
+
+            // Refresh Wallpaper Adaptive Palette every 8 seconds ONLY if wallpaper file signature changed.
+            if (settings_.themePalette == ThemePalette::WallpaperAdaptive &&
+                qpcFreq_ > 0 && (now.QuadPart - lastWallpaperPollQpc_) >= (qpcFreq_ * 8)) {
+                lastWallpaperPollQpc_ = now.QuadPart;
+                if (RefreshWallpaperAccent(false)) {
+                    trayUi_.RequestFlyoutRedraw();
+                }
+            }
+
             // Evaluate Fullscreen Auto-Pause when enabled and not manually paused.
             const bool prevAutoPaused = fullscreenAutoPaused_;
             if (settings_.autoPauseFullscreen && !settings_.manualPaused) {
@@ -293,10 +314,13 @@ public:
                     int clickX = 0, clickY = 0;
                     if (overlay_.ConsumeZenClick(&clickX, &clickY)) {
                         const ZenDockAction act = engine_.HitTestZenDock(clickX, clickY, overlay_.GetBounds());
-                        if (act == ZenDockAction::TogglePause)      TogglePomodoro();
-                        else if (act == ZenDockAction::Reset)       ResetPomodoro();
-                        else if (act == ZenDockAction::Skip)        SkipPomodoroPhase();
-                        else if (act == ZenDockAction::Exit)        SetZenFullscreen(false);
+                        if (act == ZenDockAction::TogglePause)         TogglePomodoro();
+                        else if (act == ZenDockAction::Reset)          ResetPomodoro();
+                        else if (act == ZenDockAction::Skip)           SkipPomodoroPhase();
+                        else if (act == ZenDockAction::Exit)           SetZenFullscreen(false);
+                        else if (act == ZenDockAction::MediaPrev)      { MediaTracker::SendMediaCommand(MediaCommand::Previous); if (settings_.interactiveSfx) PlayInteractiveSfx(SfxEvent::PomodoroTick, 0.30f); }
+                        else if (act == ZenDockAction::MediaPlayPause) { MediaTracker::SendMediaCommand(MediaCommand::PlayPause); if (settings_.interactiveSfx) PlayInteractiveSfx(SfxEvent::PomodoroTick, 0.30f); }
+                        else if (act == ZenDockAction::MediaNext)      { MediaTracker::SendMediaCommand(MediaCommand::Next); if (settings_.interactiveSfx) PlayInteractiveSfx(SfxEvent::PomodoroTick, 0.30f); }
                     }
                 }
             }
@@ -338,6 +362,7 @@ public:
             if (settings_.liveWeather) {
                 LiveWeatherSnapshot snap{};
                 if (liveWeather_.ConsumePendingSnapshot(&snap) && snap.valid) {
+                    breakAtmosphereApplied_ = false;
                     ApplyPresetToSettings(snap.preset, settings_);
                     settings_.kind = snap.kind;
                     settings_.particleCount = snap.particleCount;
@@ -573,6 +598,7 @@ public:
     }
 
     void Shutdown() noexcept {
+        RestoreBreakAtmosphereIfNeeded(false);
         config_.FlushImmediate();
         overlay_.SetInteractiveZenMode(false);
         updateChecker_.Shutdown();
@@ -597,6 +623,7 @@ public:
     uint32_t GetMonitorCount() const noexcept override { return std::max<uint32_t>(1u, tracker_.GetMonitorCount()); }
     uint32_t GetNativeRefreshHz() const noexcept override { return overlay_.GetNativeRefreshHz(); }
     uint32_t GetWindowsAccentRgb() const noexcept override { return windowsAccentRgb_; }
+    uint32_t GetWallpaperAccentRgb() const noexcept override { return wallpaperAccentRgb_; }
     void GetLiveAudioMeter(float* outEnergy, float* outBeat, bool* outSignal) const noexcept override {
         const bool active = settings_.audioReactive && !overlayClearedForPause_;
         if (outEnergy) *outEnergy = active ? lastAudioEnergy_ : 0.0f;
@@ -641,6 +668,7 @@ public:
 
     void ResetPomodoro() noexcept override {
         const bool wasZen = pomodoro_.zenFullscreen;
+        RestoreBreakAtmosphereIfNeeded(true);
         ResetPomodoroToPreset(settings_.pomodoroPreset);
         pomodoro_.zenFullscreen = wasZen;
         SyncAmbientSoundState();
@@ -730,6 +758,9 @@ public:
         const int32_t prevMonitorIdx = settings_.monitorIndex;
         const ThemePalette prevTheme = settings_.themePalette;
         const PomodoroPreset prevPomoPreset = settings_.pomodoroPreset;
+        const int32_t prevCustomF = settings_.pomoCustomFocusMin;
+        const int32_t prevCustomB = settings_.pomoCustomBreakMin;
+        const bool prevBreakAtmo = settings_.pomoBreakAtmosphere;
         const bool prevSched = settings_.scheduleEnabled;
         const PresetId prevSchedDay = settings_.scheduleDayPreset;
         const PresetId prevSchedNight = settings_.scheduleNightPreset;
@@ -737,16 +768,30 @@ public:
         const int32_t prevSchedNightH = settings_.scheduleNightHour;
         const bool prevInteractiveSfx = settings_.interactiveSfx;
 
+        const bool prevManualWeatherChange = (updated.kind != settings_.kind) || (updated.preset != settings_.preset);
         settings_ = updated;
         settings_.ClampRanges();
 
-        if (settings_.pomodoroPreset != prevPomoPreset && !pomodoro_.active) {
+        if (breakAtmosphereApplied_ && prevManualWeatherChange) {
+            breakAtmosphereApplied_ = false;  // Respect user's explicit weather choice during Break
+        }
+
+        if ((settings_.pomodoroPreset != prevPomoPreset ||
+             (settings_.pomodoroPreset == PomodoroPreset::Custom &&
+              (settings_.pomoCustomFocusMin != prevCustomF || settings_.pomoCustomBreakMin != prevCustomB))) &&
+            !pomodoro_.active) {
             ResetPomodoroToPreset(settings_.pomodoroPreset);
+        }
+        if (prevBreakAtmo && !settings_.pomoBreakAtmosphere) {
+            RestoreBreakAtmosphereIfNeeded(false);
         }
 
         if (settings_.themePalette == ThemePalette::WindowsAccent && prevTheme != ThemePalette::WindowsAccent) {
             windowsAccentRgb_ = QueryWindowsAccentColorRgb();
             engine_.SetWindowsAccentRgb(windowsAccentRgb_);
+        }
+        if (settings_.themePalette == ThemePalette::WallpaperAdaptive && prevTheme != ThemePalette::WallpaperAdaptive) {
+            RefreshWallpaperAccent(false);
         }
         if (settings_.globalHotkeys != prevHotkeys) {
             trayUi_.UpdateGlobalHotkeys(settings_.globalHotkeys);
@@ -851,6 +896,78 @@ public:
         ApplyEffectiveEngineSettings();
         config_.SaveImmediate(settings_);
         trayUi_.RequestFlyoutRedraw();
+    }
+
+    void OnApplyMoodScene(MoodSceneId sceneId) noexcept override {
+        AppSettings next = settings_;
+        ApplyMoodScene(sceneId, next);
+        OnSettingsChanged(next, true);
+        if (settings_.interactiveSfx) {
+            PlayInteractiveSfx(SfxEvent::FrostChime, 0.34f);
+        }
+        trayUi_.RequestFlyoutRedraw();
+    }
+
+    bool OnCopySceneCode() noexcept override {
+        wchar_t code[96]{};
+        if (!EncodeSceneCode(settings_, code, std::size(code))) {
+            return false;
+        }
+        if (!OpenClipboard(trayUi_.GetTrayHwnd())) {
+            return false;
+        }
+        EmptyClipboard();
+        const size_t chars = std::wcslen(code) + 1u;
+        HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, chars * sizeof(wchar_t));
+        bool ok = false;
+        if (hMem) {
+            void* dst = GlobalLock(hMem);
+            if (dst) {
+                std::memcpy(dst, code, chars * sizeof(wchar_t));
+                GlobalUnlock(hMem);
+                if (SetClipboardData(CF_UNICODETEXT, hMem) != nullptr) {
+                    ok = true;
+                } else {
+                    GlobalFree(hMem);
+                }
+            } else {
+                GlobalFree(hMem);
+            }
+        }
+        CloseClipboard();
+        if (ok && settings_.interactiveSfx) {
+            PlayInteractiveSfx(SfxEvent::PomodoroTick, 0.32f);
+        }
+        return ok;
+    }
+
+    bool OnPasteSceneCode() noexcept override {
+        if (!IsClipboardFormatAvailable(CF_UNICODETEXT) || !OpenClipboard(trayUi_.GetTrayHwnd())) {
+            return false;
+        }
+        wchar_t clipBuf[256]{};
+        bool gotText = false;
+        if (HANDLE hData = GetClipboardData(CF_UNICODETEXT)) {
+            if (const auto* src = static_cast<const wchar_t*>(GlobalLock(hData))) {
+                wcsncpy_s(clipBuf, src, _TRUNCATE);
+                gotText = true;
+                GlobalUnlock(hData);
+            }
+        }
+        CloseClipboard();
+        if (!gotText || clipBuf[0] == L'\0') {
+            return false;
+        }
+        AppSettings next = settings_;
+        if (!DecodeSceneCode(clipBuf, next)) {
+            return false;
+        }
+        OnSettingsChanged(next, true);
+        if (settings_.interactiveSfx) {
+            PlayInteractiveSfx(SfxEvent::StarSparkle, 0.36f);
+        }
+        trayUi_.RequestFlyoutRedraw();
+        return true;
     }
 
     void OnAddAppRule(const wchar_t* exeName, AppRuleAction action) noexcept override {
@@ -998,7 +1115,9 @@ private:
             settings_.ambientMixRain,
             settings_.ambientMixFire,
             settings_.ambientMixWind,
-            settings_.ambientMixCrickets);
+            settings_.ambientMixCrickets,
+            settings_.ambientMixOcean,
+            settings_.ambientMixFocus);
         ambientSound_.SetDuckMode(settings_.ambientDuckMode);
         ambientSound_.SetEnabled(allowSound);
     }
@@ -1017,7 +1136,7 @@ private:
     }
 
     void ResetPomodoroToPreset(PomodoroPreset preset) noexcept {
-        const PomodoroDurations dur = GetPomodoroDurations(preset);
+        const PomodoroDurations dur = GetPomodoroDurations(preset, settings_.pomoCustomFocusMin, settings_.pomoCustomBreakMin);
         pomodoro_.active = false;
         pomodoro_.paused = false;
         pomodoro_.phase = PomodoroPhase::Focus;
@@ -1027,8 +1146,46 @@ private:
         pomodoroBaseRemSec_ = dur.focusSec;
     }
 
+    void ApplyBreakAtmosphereIfEnabled() noexcept {
+        if (!settings_.pomoBreakAtmosphere || settings_.liveWeather || breakAtmosphereApplied_) {
+            return;
+        }
+        preBreakSettings_ = settings_;
+        breakAtmosphereApplied_ = true;
+        SYSTEMTIME st{};
+        GetLocalTime(&st);
+        const bool isDay = (st.wHour >= 7 && st.wHour < 19);
+        ApplyPresetToSettings(isDay ? PresetId::Sakura : PresetId::Fireflies, settings_);
+        ApplyEffectiveEngineSettings();
+        SyncAmbientSoundState();
+    }
+
+    void RestoreBreakAtmosphereIfNeeded(bool applyToEngine) noexcept {
+        if (!breakAtmosphereApplied_) {
+            return;
+        }
+        breakAtmosphereApplied_ = false;
+        // Restore only weather atmosphere fields (preserve updated Focus stats & non-weather toggles!).
+        settings_.kind = preBreakSettings_.kind;
+        settings_.preset = preBreakSettings_.preset;
+        settings_.particleCount = preBreakSettings_.particleCount;
+        settings_.fallSpeed = preBreakSettings_.fallSpeed;
+        settings_.windDirection = preBreakSettings_.windDirection;
+        settings_.gustiness = preBreakSettings_.gustiness;
+        settings_.particleSize = preBreakSettings_.particleSize;
+        settings_.particleOpacity = preBreakSettings_.particleOpacity;
+        settings_.accumSpeed = preBreakSettings_.accumSpeed;
+        settings_.maxPileScale = preBreakSettings_.maxPileScale;
+        settings_.stormLightning = preBreakSettings_.stormLightning;
+        settings_.ClampRanges();
+        if (applyToEngine) {
+            ApplyEffectiveEngineSettings();
+            SyncAmbientSoundState();
+        }
+    }
+
     void AdvancePomodoroPhase(bool playEffects) noexcept {
-        const PomodoroDurations dur = GetPomodoroDurations(settings_.pomodoroPreset);
+        const PomodoroDurations dur = GetPomodoroDurations(settings_.pomodoroPreset, settings_.pomoCustomFocusMin, settings_.pomoCustomBreakMin);
         if (playEffects) {
             if (settings_.ambientChime) {
                 ambientSound_.TriggerChime(0.48f);
@@ -1039,6 +1196,11 @@ private:
         }
         if (pomodoro_.phase == PomodoroPhase::Focus) {
             ++pomodoro_.completedSessions;
+            if (playEffects) {
+                const uint32_t focusedMin = static_cast<uint32_t>(std::max(1, pomodoro_.totalSec / 60));
+                RecordCompletedFocusSession(settings_, focusedMin, QueryTodayYmd());
+                config_.SaveImmediate(settings_);
+            }
             if ((pomodoro_.completedSessions % 4) == 0) {
                 pomodoro_.phase = PomodoroPhase::LongBreak;
                 pomodoro_.totalSec = dur.longBreakSec;
@@ -1046,9 +1208,11 @@ private:
                 pomodoro_.phase = PomodoroPhase::ShortBreak;
                 pomodoro_.totalSec = dur.shortBreakSec;
             }
+            ApplyBreakAtmosphereIfEnabled();
         } else {
             pomodoro_.phase = PomodoroPhase::Focus;
             pomodoro_.totalSec = dur.focusSec;
+            RestoreBreakAtmosphereIfNeeded(true);
         }
         pomodoro_.remainingSec = pomodoro_.totalSec;
         pomodoroBaseRemSec_ = pomodoro_.totalSec;
@@ -1059,14 +1223,28 @@ private:
     }
 
     void UpdateDayNightSchedule(int64_t nowQpc, bool force) noexcept {
-        if (!settings_.scheduleEnabled || settings_.liveWeather) {
-            lastScheduleBucket_ = -1;
-            return;
-        }
         if (!force && qpcFreq_ > 0 && (nowQpc - lastSchedulePollQpc_) < (qpcFreq_ * 30)) {
             return;
         }
         lastSchedulePollQpc_ = nowQpc;
+
+        // Roll over daily Focus stats cleanly at midnight even during multi-day uptime.
+        const uint32_t todayYmd = QueryTodayYmd();
+        if (settings_.focusLastDayYmd != 0u && settings_.focusLastDayYmd != todayYmd) {
+            const uint32_t prevToday = settings_.focusTodayMinutes;
+            const uint32_t prevStreak = settings_.focusStreakDays;
+            RefreshFocusStatsForDate(settings_, todayYmd);
+            if (settings_.focusTodayMinutes != prevToday || settings_.focusStreakDays != prevStreak) {
+                trayUi_.RequestFlyoutRedraw();
+            }
+        }
+
+        if (!settings_.scheduleEnabled || settings_.liveWeather || breakAtmosphereApplied_) {
+            if (!settings_.scheduleEnabled || settings_.liveWeather) {
+                lastScheduleBucket_ = -1;
+            }
+            return;
+        }
 
         SYSTEMTIME st{};
         GetLocalTime(&st);
@@ -1151,7 +1329,26 @@ private:
     bool lastAudioSignal_ = false;
     bool lastAmbientDucked_ = false;
     HWND shellFlyoutHwnd_ = nullptr;
+    bool RefreshWallpaperAccent(bool force) noexcept {
+        uint64_t sig = 0;
+        if (!QueryWallpaperSignature(&sig)) {
+            return false;
+        }
+        if (!force && sig != 0 && sig == lastWallpaperSig_) {
+            return false;
+        }
+        lastWallpaperSig_ = sig;
+        const uint32_t fresh = ExtractWallpaperAccentRgb(windowsAccentRgb_);
+        const bool changed = (fresh != wallpaperAccentRgb_) || force;
+        wallpaperAccentRgb_ = fresh;
+        engine_.SetWallpaperAccentRgb(wallpaperAccentRgb_);
+        return changed;
+    }
+
     uint32_t windowsAccentRgb_ = 0x7DD3FCu;
+    uint32_t wallpaperAccentRgb_ = 0x7DD3FCu;
+    uint64_t lastWallpaperSig_ = 0;
+    int64_t lastWallpaperPollQpc_ = 0;
     AppRuleAction activeAppRule_ = AppRuleAction::None;
     wchar_t lastExternalAppExe_[64]{};
     bool overlayClearedForPause_ = false;
@@ -1175,6 +1372,8 @@ private:
     mutable wchar_t cachedLiveStatus_[128]{};
     mutable wchar_t cachedUpdateTag_[32]{};
     PomodoroState pomodoro_{};
+    bool breakAtmosphereApplied_ = false;
+    AppSettings preBreakSettings_{};
     int64_t pomodoroPhaseStartQpc_ = 0;
     double pomodoroBaseRemSec_ = 1500.0;
     int64_t lastSchedulePollQpc_ = 0;

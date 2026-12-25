@@ -187,6 +187,22 @@ void MediaTracker::CopyNowPlaying(MediaNowPlaying* out) const noexcept {
     ReleaseSRWLockShared(&lock_);
 }
 
+void MediaTracker::SendMediaCommand(MediaCommand cmd) noexcept {
+    WORD vk = VK_MEDIA_PLAY_PAUSE;
+    if (cmd == MediaCommand::Next) {
+        vk = VK_MEDIA_NEXT_TRACK;
+    } else if (cmd == MediaCommand::Previous) {
+        vk = VK_MEDIA_PREV_TRACK;
+    }
+    INPUT inputs[2]{};
+    inputs[0].type = INPUT_KEYBOARD;
+    inputs[0].ki.wVk = vk;
+    inputs[1].type = INPUT_KEYBOARD;
+    inputs[1].ki.wVk = vk;
+    inputs[1].ki.dwFlags = KEYEVENTF_KEYUP;
+    SendInput(2, inputs, sizeof(INPUT));
+}
+
 DWORD WINAPI MediaTracker::ThreadEntry(LPVOID param) noexcept {
     if (auto* self = static_cast<MediaTracker*>(param)) {
         self->PollLoop();

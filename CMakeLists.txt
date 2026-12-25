@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(Rime VERSION 1.3.0 LANGUAGES CXX RC)
+project(Rime VERSION 1.4.0 LANGUAGES CXX RC)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -19,6 +19,8 @@ add_executable(Rime WIN32
     src/ambient_sound.cpp
     src/live_weather.cpp
     src/media_tracker.cpp
+    src/wallpaper_palette.cpp
+    src/scene_codec.cpp
     resources/rime.rc
 )
 
@@ -81,3 +83,32 @@ set_target_properties(Rime PROPERTIES
     OUTPUT_NAME "Rime"
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
 )
+
+option(RIME_BUILD_TESTS "Build Rime automated headless C++ unit tests" ON)
+if(RIME_BUILD_TESTS)
+    enable_testing()
+    add_executable(RimeTests
+        tests/rime_tests.cpp
+        src/scene_codec.cpp
+        src/config.cpp
+        src/ambient_sound.cpp
+    )
+    target_include_directories(RimeTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_definitions(RimeTests PRIVATE
+        UNICODE
+        _UNICODE
+        WIN32_LEAN_AND_MEAN
+        NOMINMAX
+        WINVER=0x0A00
+        _WIN32_WINNT=0x0A00
+    )
+    if(MSVC)
+        target_compile_options(RimeTests PRIVATE /W4 /permissive- /utf-8)
+    else()
+        target_compile_options(RimeTests PRIVATE -Wall -Wextra -Wpedantic -Wno-missing-field-initializers)
+        target_link_options(RimeTests PRIVATE -static -static-libgcc -static-libstdc++)
+    endif()
+    target_link_libraries(RimeTests PRIVATE advapi32 shell32 user32 ole32)
+    set_target_properties(RimeTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+    add_test(NAME RimeCoreTests COMMAND RimeTests)
+endif()

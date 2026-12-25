@@ -26,6 +26,10 @@ public:
     bool SaveImmediate(const AppSettings& settings) noexcept;
     void FlushImmediate() noexcept;
 
+    // Direct file-path load/save helpers (also used by automated unit tests without touching user AppData).
+    bool LoadFromFile(const wchar_t* filePath, AppSettings& inOutSettings) noexcept;
+    bool SaveToFile(const wchar_t* filePath, const AppSettings& settings) noexcept;
+
     const wchar_t* GetIniPath() const noexcept { return iniPath_; }
 
     // Safe HKCU\Software\Microsoft\Windows\CurrentVersion\Run helpers.
@@ -35,7 +39,6 @@ public:
 private:
     void ResolvePaths() noexcept;
     bool EnsureConfigDirectory() const noexcept;
-    bool LoadFromFile(const wchar_t* filePath, AppSettings& inOutSettings) noexcept;
 
     wchar_t iniDir_[MAX_PATH]{};
     wchar_t iniPath_[MAX_PATH]{};

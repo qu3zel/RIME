@@ -6,6 +6,12 @@
 
 namespace rime {
 
+enum class MediaCommand : uint8_t {
+    PlayPause = 0,
+    Next = 1,
+    Previous = 2
+};
+
 // Zero-dependency Windows System Media Transport Controls (SMTC) reader.
 // Uses dynamically loaded combase.dll WinRT ABI (zero extra DLLs, zero C++/WinRT headers).
 // Spawns a tiny background thread ONLY when enabled; 0% CPU and 0 threads when off or paused.
@@ -23,6 +29,9 @@ public:
 
     // Copies the latest Now Playing metadata safely (lock-free read via SRWLOCK, zero heap alloc).
     void CopyNowPlaying(MediaNowPlaying* out) const noexcept;
+
+    // Dispatches a universal OS media transport key (works across Spotify, YouTube, browsers, VLC, etc.).
+    static void SendMediaCommand(MediaCommand cmd) noexcept;
 
 private:
     static DWORD WINAPI ThreadEntry(LPVOID param) noexcept;

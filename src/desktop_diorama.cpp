@@ -2311,7 +2311,7 @@ void DesktopDiorama::Render(
 
     const float dstW = dstRect.right - dstRect.left;
     const float dstH = dstRect.bottom - dstRect.top;
-    const float opa = std::clamp(masterOpacity, 0.30f, 1.0f);
+    const float opa = std::clamp(masterOpacity, 0.0f, 1.0f);
     (void)dayNightTint;
 
     ctx->SetTransform(D2D1::Matrix3x2F::Identity());
