@@ -347,12 +347,20 @@ bool DecodeSceneCode(const wchar_t* codeText, AppSettings& inOutSettings) noexce
     size_t outLen = 0u;
     uint32_t accum = 0u;
     int bits = 0;
+    bool seenPad = false;
 
     while (*p != L'\0') {
         const wchar_t ch = *p++;
         if (ch == L' ' || ch == L'\t' || ch == L'\r' || ch == L'\n' ||
-            ch == L'=' || ch == L'`' || ch == L'"' || ch == L'\'') {
+            ch == L'`' || ch == L'"' || ch == L'\'') {
             continue;
+        }
+        if (ch == L'=') {
+            seenPad = true;
+            continue;
+        }
+        if (seenPad) {
+            return false;  // Data characters after '=' padding are malformed
         }
         const int val = DecodeB64UrlChar(ch);
         if (val < 0) {
@@ -370,6 +378,10 @@ bool DecodeSceneCode(const wchar_t* codeText, AppSettings& inOutSettings) noexce
     }
 
     if (outLen != kPayloadBytes) {
+        return false;
+    }
+    // 28 bytes = 224 bits -> exactly 38 Base64 chars (4 trailing zero pad bits).
+    if (bits != 4 || (accum & 0x0Fu) != 0u) {
         return false;
     }
     if (buf[0] != kPayloadVersion) {

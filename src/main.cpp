@@ -871,9 +871,9 @@ public:
             lastAutoCycleQpc_ = now.QuadPart;
         }
         if (immediateSave) {
-            config_.SaveImmediate(settings_);
+            config_.SaveImmediate(BuildPersistableSettings());
         } else {
-            config_.ScheduleSave(settings_, now.QuadPart);
+            config_.ScheduleSave(BuildPersistableSettings(), now.QuadPart);
         }
     }
 
@@ -909,7 +909,7 @@ public:
     void OnSaveUserPreset(int slotIndex) noexcept override {
         SaveCurrentToUserPreset(settings_, slotIndex);
         ApplyEffectiveEngineSettings();
-        config_.SaveImmediate(settings_);
+        config_.SaveImmediate(BuildPersistableSettings());
         trayUi_.RequestFlyoutRedraw();
     }
 
@@ -963,8 +963,15 @@ public:
         wchar_t clipBuf[256]{};
         bool gotText = false;
         if (HANDLE hData = GetClipboardData(CF_UNICODETEXT)) {
+            const size_t maxChars = GlobalSize(hData) / sizeof(wchar_t);
             if (const auto* src = static_cast<const wchar_t*>(GlobalLock(hData))) {
-                wcsncpy_s(clipBuf, src, _TRUNCATE);
+                const size_t copyCap = std::min<size_t>(maxChars, std::size(clipBuf) - 1u);
+                size_t n = 0;
+                while (n < copyCap && src[n] != L'\0') {
+                    clipBuf[n] = src[n];
+                    ++n;
+                }
+                clipBuf[n] = L'\0';
                 gotText = true;
                 GlobalUnlock(hData);
             }
@@ -997,7 +1004,7 @@ public:
         settings_.perAppRules = true;
         UpdateForegroundAppRule();
         ApplyEffectiveEngineSettings();
-        config_.SaveImmediate(settings_);
+        config_.SaveImmediate(BuildPersistableSettings());
     }
 
     void OnClearAppRules() noexcept override {
@@ -1005,7 +1012,7 @@ public:
         settings_.appGentleExes[0] = L'\0';
         activeAppRule_ = AppRuleAction::None;
         ApplyEffectiveEngineSettings();
-        config_.SaveImmediate(settings_);
+        config_.SaveImmediate(BuildPersistableSettings());
     }
 
     void OnTypingKeyActivity() noexcept override {
@@ -1161,6 +1168,26 @@ private:
         pomodoroBaseRemSec_ = dur.focusSec;
     }
 
+    AppSettings BuildPersistableSettings() const noexcept {
+        if (!breakAtmosphereApplied_) {
+            return settings_;
+        }
+        AppSettings persist = settings_;
+        persist.kind = preBreakSettings_.kind;
+        persist.preset = preBreakSettings_.preset;
+        persist.particleCount = preBreakSettings_.particleCount;
+        persist.fallSpeed = preBreakSettings_.fallSpeed;
+        persist.windDirection = preBreakSettings_.windDirection;
+        persist.gustiness = preBreakSettings_.gustiness;
+        persist.particleSize = preBreakSettings_.particleSize;
+        persist.particleOpacity = preBreakSettings_.particleOpacity;
+        persist.accumSpeed = preBreakSettings_.accumSpeed;
+        persist.maxPileScale = preBreakSettings_.maxPileScale;
+        persist.stormLightning = preBreakSettings_.stormLightning;
+        persist.ClampRanges();
+        return persist;
+    }
+
     void ApplyBreakAtmosphereIfEnabled() noexcept {
         if (!settings_.pomoBreakAtmosphere || settings_.liveWeather || breakAtmosphereApplied_) {
             return;
@@ -1214,7 +1241,7 @@ private:
             if (playEffects) {
                 const uint32_t focusedMin = static_cast<uint32_t>(std::max(1, pomodoro_.totalSec / 60));
                 RecordCompletedFocusSession(settings_, focusedMin, QueryTodayYmd());
-                config_.SaveImmediate(settings_);
+                config_.SaveImmediate(BuildPersistableSettings());
             }
             if ((pomodoro_.completedSessions % 4) == 0) {
                 pomodoro_.phase = PomodoroPhase::LongBreak;

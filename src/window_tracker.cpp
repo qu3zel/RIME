@@ -525,8 +525,9 @@ BOOL CALLBACK WindowTracker::StaticEnumWindowsProc(HWND hwnd, LPARAM lParam) noe
                                          r.bottom <= self->cachedScreenBounds_.top || r.top >= self->cachedScreenBounds_.Bottom()));
                 if (inScreen && !self->IsNearlyFullMonitor(r)) {
                     self->pendingShellOccluders_[self->pendingShellOccluderCount_++] = r;
-                    // Track the LOWEST-Z topmost external shell flyout so PlaceBelow places overlay beneath ALL open popups!
-                    if ((exStyle & WS_EX_TOPMOST) != 0 || self->pendingTopShellFlyoutHwnd_ == nullptr) {
+                    // Track the LOWEST-Z topmost external shell flyout so PlaceBelow places overlay beneath ALL open popups
+                    // without ever demoting our overlay out of the WS_EX_TOPMOST Z-band!
+                    if ((exStyle & WS_EX_TOPMOST) != 0) {
                         self->pendingTopShellFlyoutHwnd_ = hwnd;
                     }
                     return TRUE;
@@ -580,7 +581,7 @@ BOOL CALLBACK WindowTracker::StaticEnumShellOccludersProc(HWND hwnd, LPARAM lPar
         self->pendingShellOccluders_[self->pendingShellOccluderCount_++] = shellBounds;
         if (isExternalFlyout) {
             const LONG_PTR exStyle = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            if ((exStyle & WS_EX_TOPMOST) != 0 || self->pendingTopShellFlyoutHwnd_ == nullptr) {
+            if ((exStyle & WS_EX_TOPMOST) != 0) {
                 self->pendingTopShellFlyoutHwnd_ = hwnd;
             }
         }

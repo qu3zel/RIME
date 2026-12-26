@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <cwchar>
+#include <new>
 
 namespace rime {
 
@@ -144,6 +145,45 @@ bool ExtractJsonDouble(const char* json, const char* key, double* outVal) noexce
     return true;
 }
 
+bool ParseHex4(const char* p, uint32_t* outVal) noexcept {
+    uint32_t v = 0;
+    for (int i = 0; i < 4; ++i) {
+        const char c = p[i];
+        v <<= 4;
+        if (c >= '0' && c <= '9') v |= static_cast<uint32_t>(c - '0');
+        else if (c >= 'a' && c <= 'f') v |= static_cast<uint32_t>(c - 'a' + 10);
+        else if (c >= 'A' && c <= 'F') v |= static_cast<uint32_t>(c - 'A' + 10);
+        else return false;
+    }
+    *outVal = v;
+    return true;
+}
+
+void AppendUtf8Codepoint(uint32_t cp, char* outStr, size_t outSize, size_t* ioIdx) noexcept {
+    if (!outStr || !ioIdx) return;
+    if (cp <= 0x7Fu) {
+        if (*ioIdx + 1 < outSize) outStr[(*ioIdx)++] = static_cast<char>(cp);
+    } else if (cp <= 0x7FFu) {
+        if (*ioIdx + 2 < outSize) {
+            outStr[(*ioIdx)++] = static_cast<char>(0xC0u | (cp >> 6));
+            outStr[(*ioIdx)++] = static_cast<char>(0x80u | (cp & 0x3Fu));
+        }
+    } else if (cp <= 0xFFFFu) {
+        if (*ioIdx + 3 < outSize) {
+            outStr[(*ioIdx)++] = static_cast<char>(0xE0u | (cp >> 12));
+            outStr[(*ioIdx)++] = static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu));
+            outStr[(*ioIdx)++] = static_cast<char>(0x80u | (cp & 0x3Fu));
+        }
+    } else if (cp <= 0x10FFFFu) {
+        if (*ioIdx + 4 < outSize) {
+            outStr[(*ioIdx)++] = static_cast<char>(0xF0u | (cp >> 18));
+            outStr[(*ioIdx)++] = static_cast<char>(0x80u | ((cp >> 12) & 0x3Fu));
+            outStr[(*ioIdx)++] = static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu));
+            outStr[(*ioIdx)++] = static_cast<char>(0x80u | (cp & 0x3Fu));
+        }
+    }
+}
+
 bool ExtractJsonString(const char* json, const char* key, char* outStr, size_t outSize) noexcept {
     const char* p = FindJsonValueStart(json, key);
     if (!p || *p != '"' || !outStr || outSize < 2) {
@@ -154,6 +194,23 @@ bool ExtractJsonString(const char* json, const char* key, char* outStr, size_t o
     while (*p != '\0' && *p != '"' && i + 1 < outSize) {
         if (*p == '\\' && *(p + 1) != '\0') {
             ++p;
+            if (*p == 'u') {
+                uint32_t cp = 0;
+                if (ParseHex4(p + 1, &cp)) {
+                    p += 5;
+                    if (cp >= 0xD800u && cp <= 0xDBFFu && p[0] == '\\' && p[1] == 'u') {
+                        uint32_t low = 0;
+                        if (ParseHex4(p + 2, &low) && low >= 0xDC00u && low <= 0xDFFFu) {
+                            cp = 0x10000u + (((cp - 0xD800u) << 10) | (low - 0xDC00u));
+                            p += 6;
+                        }
+                    }
+                    AppendUtf8Codepoint(cp, outStr, outSize, &i);
+                    continue;
+                }
+            }
+            outStr[i++] = *p++;
+            continue;
         }
         outStr[i++] = *p++;
     }
@@ -204,117 +261,129 @@ void LiveWeatherClient::SetEnabled(bool enabled, const wchar_t* optionalCity) no
         if (enabled_) {
             Shutdown();
         }
-        AcquireSRWLockExclusive(&lock_);
-        wcsncpy_s(configuredCity_, newCity, _TRUNCATE);
-        ReleaseSRWLockExclusive(&lock_);
+        if (shared_) {
+            AcquireSRWLockExclusive(&shared_->lock);
+            wcsncpy_s(shared_->configuredCity, newCity, _TRUNCATE);
+            ReleaseSRWLockExclusive(&shared_->lock);
+        }
         return;
     }
 
     // If the worker is already running and the user cycled cities in the UI,
     // update the city atomically and wake the worker with ZERO UI thread blocking!
-    if (enabled_ && threadHandle_ && wakeupEvent_) {
+    if (enabled_ && shared_ && threadHandle_ && shared_->wakeupEvent) {
         bool changed = false;
-        AcquireSRWLockExclusive(&lock_);
-        if (std::wcscmp(newCity, configuredCity_) != 0) {
-            wcsncpy_s(configuredCity_, newCity, _TRUNCATE);
-            ++cityGeneration_;
-            hasPendingUpdate_ = false;
-            wcsncpy_s(statusText_, L"Live: Syncing weather...", _TRUNCATE);
+        AcquireSRWLockExclusive(&shared_->lock);
+        if (std::wcscmp(newCity, shared_->configuredCity) != 0) {
+            wcsncpy_s(shared_->configuredCity, newCity, _TRUNCATE);
+            ++shared_->cityGeneration;
+            shared_->hasPendingUpdate = false;
+            wcsncpy_s(shared_->statusText, L"Live: Syncing weather...", _TRUNCATE);
             changed = true;
         }
-        ReleaseSRWLockExclusive(&lock_);
+        ReleaseSRWLockExclusive(&shared_->lock);
 
         if (changed) {
-            SetEvent(wakeupEvent_.Get());
+            SetEvent(shared_->wakeupEvent.Get());
         }
         return;
     }
 
     Shutdown();
-    AcquireSRWLockExclusive(&lock_);
-    wcsncpy_s(configuredCity_, newCity, _TRUNCATE);
-    ++cityGeneration_;
-    wcsncpy_s(statusText_, L"Live: Syncing weather...", _TRUNCATE);
-    ReleaseSRWLockExclusive(&lock_);
-
-    stopEvent_.Reset(CreateEventW(nullptr, TRUE, FALSE, nullptr));
-    wakeupEvent_.Reset(CreateEventW(nullptr, FALSE, FALSE, nullptr));
-    if (!stopEvent_ || !wakeupEvent_) {
-        stopEvent_.Reset();
-        wakeupEvent_.Reset();
-        SetStatusText(L"");
+    auto st = std::make_shared<SharedState>();
+    wcsncpy_s(st->configuredCity, newCity, _TRUNCATE);
+    st->cityGeneration = 1;
+    wcsncpy_s(st->statusText, L"Live: Syncing weather...", _TRUNCATE);
+    st->stopEvent.Reset(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+    st->wakeupEvent.Reset(CreateEventW(nullptr, FALSE, FALSE, nullptr));
+    if (!st->stopEvent || !st->wakeupEvent) {
         return;
     }
 
-    HANDLE hThread = CreateThread(nullptr, 0, &LiveWeatherClient::ThreadProc, this, 0, nullptr);
+    auto* holder = new (std::nothrow) std::shared_ptr<SharedState>(st);
+    if (!holder) {
+        return;
+    }
+    HANDLE hThread = CreateThread(nullptr, 0, &LiveWeatherClient::ThreadProc, holder, 0, nullptr);
     if (!hThread) {
-        stopEvent_.Reset();
-        wakeupEvent_.Reset();
-        SetStatusText(L"");
+        delete holder;
         return;
     }
 
     SetThreadPriority(hThread, THREAD_PRIORITY_BELOW_NORMAL);
+    shared_ = std::move(st);
     threadHandle_.Reset(hThread);
     enabled_ = true;
 }
 
 void LiveWeatherClient::Shutdown() noexcept {
-    if (stopEvent_) {
-        SetEvent(stopEvent_.Get());
+    if (shared_) {
+        if (shared_->stopEvent) {
+            SetEvent(shared_->stopEvent.Get());
+        }
+        AcquireSRWLockExclusive(&shared_->lock);
+        shared_->hasPendingUpdate = false;
+        shared_->statusText[0] = L'\0';
+        ReleaseSRWLockExclusive(&shared_->lock);
     }
     if (threadHandle_) {
-        WaitForSingleObject(threadHandle_.Get(), 6000);
+        WaitForSingleObject(threadHandle_.Get(), 5000);
         threadHandle_.Reset();
     }
-    stopEvent_.Reset();
-    wakeupEvent_.Reset();
+    // Release our reference; if a slow OS DNS/WinHTTP call is still unwinding,
+    // the worker owns its own shared_ptr copy so it never dereferences destroyed memory.
+    shared_.reset();
     enabled_ = false;
-
-    AcquireSRWLockExclusive(&lock_);
-    hasPendingUpdate_ = false;
-    statusText_[0] = L'\0';
-    ReleaseSRWLockExclusive(&lock_);
 }
 
 void LiveWeatherClient::SetStatusText(const wchar_t* text) noexcept {
-    AcquireSRWLockExclusive(&lock_);
-    wcsncpy_s(statusText_, text ? text : L"", _TRUNCATE);
-    ReleaseSRWLockExclusive(&lock_);
+    if (!shared_) return;
+    AcquireSRWLockExclusive(&shared_->lock);
+    wcsncpy_s(shared_->statusText, text ? text : L"", _TRUNCATE);
+    ReleaseSRWLockExclusive(&shared_->lock);
 }
 
 void LiveWeatherClient::CopyStatusText(wchar_t* dst, size_t dstCount) const noexcept {
     if (!dst || dstCount == 0) {
         return;
     }
-    AcquireSRWLockShared(&lock_);
-    wcsncpy_s(dst, dstCount, statusText_, _TRUNCATE);
-    ReleaseSRWLockShared(&lock_);
+    if (!shared_) {
+        dst[0] = L'\0';
+        return;
+    }
+    AcquireSRWLockShared(&shared_->lock);
+    wcsncpy_s(dst, dstCount, shared_->statusText, _TRUNCATE);
+    ReleaseSRWLockShared(&shared_->lock);
 }
 
 bool LiveWeatherClient::ConsumePendingSnapshot(LiveWeatherSnapshot* outSnap) noexcept {
-    if (!outSnap) {
+    if (!outSnap || !shared_) {
         return false;
     }
     bool ready = false;
-    AcquireSRWLockExclusive(&lock_);
-    if (hasPendingUpdate_) {
-        *outSnap = latestSnap_;
-        hasPendingUpdate_ = false;
+    AcquireSRWLockExclusive(&shared_->lock);
+    if (shared_->hasPendingUpdate) {
+        *outSnap = shared_->latestSnap;
+        shared_->hasPendingUpdate = false;
         ready = true;
     }
-    ReleaseSRWLockExclusive(&lock_);
+    ReleaseSRWLockExclusive(&shared_->lock);
     return ready;
 }
 
 DWORD WINAPI LiveWeatherClient::ThreadProc(LPVOID param) noexcept {
-    if (auto* self = static_cast<LiveWeatherClient*>(param)) {
-        self->WorkerLoop();
+    std::unique_ptr<std::shared_ptr<SharedState>> holder(
+        static_cast<std::shared_ptr<SharedState>*>(param));
+    if (holder && *holder) {
+        WorkerLoop(*holder);
     }
     return 0;
 }
 
-bool LiveWeatherClient::FetchAndBuildSnapshot(uint32_t expectedGen, LiveWeatherSnapshot& outSnap) noexcept {
+bool LiveWeatherClient::FetchAndBuildSnapshot(
+    const std::shared_ptr<SharedState>& st,
+    uint32_t expectedGen,
+    LiveWeatherSnapshot& outSnap) noexcept {
     double lat = 0.0;
     double lon = 0.0;
     char cityUtf8[64]{};
@@ -323,17 +392,17 @@ bool LiveWeatherClient::FetchAndBuildSnapshot(uint32_t expectedGen, LiveWeatherS
     bool haveCoords = false;
 
     auto isStale = [&]() noexcept -> bool {
-        if (stopEvent_ && WaitForSingleObject(stopEvent_.Get(), 0) == WAIT_OBJECT_0) return true;
-        AcquireSRWLockShared(&lock_);
-        const bool stale = (cityGeneration_ != expectedGen);
-        ReleaseSRWLockShared(&lock_);
+        if (st->stopEvent && WaitForSingleObject(st->stopEvent.Get(), 0) == WAIT_OBJECT_0) return true;
+        AcquireSRWLockShared(&st->lock);
+        const bool stale = (st->cityGeneration != expectedGen);
+        ReleaseSRWLockShared(&st->lock);
         return stale;
     };
 
     wchar_t cityQuery[64]{};
-    AcquireSRWLockShared(&lock_);
-    wcsncpy_s(cityQuery, configuredCity_, _TRUNCATE);
-    ReleaseSRWLockShared(&lock_);
+    AcquireSRWLockShared(&st->lock);
+    wcsncpy_s(cityQuery, st->configuredCity, _TRUNCATE);
+    ReleaseSRWLockShared(&st->lock);
 
     // 1. Optional custom city geocoding via Open-Meteo Geocoding API
     if (cityQuery[0] != L'\0') {
@@ -341,7 +410,7 @@ bool LiveWeatherClient::FetchAndBuildSnapshot(uint32_t expectedGen, LiveWeatherS
         UrlEncodeAsciiQuery(cityQuery, encodedCity, std::size(encodedCity));
         wchar_t geoPath[320]{};
         _snwprintf_s(geoPath, std::size(geoPath), _TRUNCATE, L"/v1/search?name=%s&count=1&format=json", encodedCity);
-        if (HttpGetUtf8(L"geocoding-api.open-meteo.com", geoPath, buf, sizeof(buf), stopEvent_.Get())) {
+        if (HttpGetUtf8(L"geocoding-api.open-meteo.com", geoPath, buf, sizeof(buf), st->stopEvent.Get())) {
             if (ExtractJsonDouble(buf, "latitude", &lat) && ExtractJsonDouble(buf, "longitude", &lon)) {
                 ExtractJsonString(buf, "name", cityUtf8, sizeof(cityUtf8));
                 haveCoords = true;
@@ -352,7 +421,7 @@ bool LiveWeatherClient::FetchAndBuildSnapshot(uint32_t expectedGen, LiveWeatherS
 
     // 2. Automatic IP geolocation fallback (HTTPS, no API key)
     if (!haveCoords) {
-        if (HttpGetUtf8(L"get.geojs.io", L"/v1/ip/geo.json", buf, sizeof(buf), stopEvent_.Get())) {
+        if (HttpGetUtf8(L"get.geojs.io", L"/v1/ip/geo.json", buf, sizeof(buf), st->stopEvent.Get())) {
             if (ExtractJsonDouble(buf, "latitude", &lat) && ExtractJsonDouble(buf, "longitude", &lon)) {
                 ExtractJsonString(buf, "city", cityUtf8, sizeof(cityUtf8));
                 haveCoords = true;
@@ -380,7 +449,7 @@ bool LiveWeatherClient::FetchAndBuildSnapshot(uint32_t expectedGen, LiveWeatherS
         lat,
         lon);
 
-    if (!HttpGetUtf8(L"api.open-meteo.com", wxPath, buf, sizeof(buf), stopEvent_.Get()) || isStale()) {
+    if (!HttpGetUtf8(L"api.open-meteo.com", wxPath, buf, sizeof(buf), st->stopEvent.Get()) || isStale()) {
         return false;
     }
 
@@ -488,39 +557,39 @@ bool LiveWeatherClient::FetchAndBuildSnapshot(uint32_t expectedGen, LiveWeatherS
     return true;
 }
 
-void LiveWeatherClient::WorkerLoop() noexcept {
-    HANDLE waitHandles[2] = {stopEvent_.Get(), wakeupEvent_.Get()};
-    while (stopEvent_ && WaitForSingleObject(stopEvent_.Get(), 0) != WAIT_OBJECT_0) {
-        AcquireSRWLockShared(&lock_);
-        const uint32_t startGen = cityGeneration_;
-        ReleaseSRWLockShared(&lock_);
+void LiveWeatherClient::WorkerLoop(const std::shared_ptr<SharedState>& st) noexcept {
+    HANDLE waitHandles[2] = {st->stopEvent.Get(), st->wakeupEvent.Get()};
+    while (st->stopEvent && WaitForSingleObject(st->stopEvent.Get(), 0) != WAIT_OBJECT_0) {
+        AcquireSRWLockShared(&st->lock);
+        const uint32_t startGen = st->cityGeneration;
+        ReleaseSRWLockShared(&st->lock);
 
         LiveWeatherSnapshot snap{};
         DWORD waitMs = 15u * 60u * 1000u;  // 15-minute refresh on success
 
-        const bool ok = FetchAndBuildSnapshot(startGen, snap);
+        const bool ok = FetchAndBuildSnapshot(st, startGen, snap);
 
         bool cityChangedMidFlight = false;
-        AcquireSRWLockExclusive(&lock_);
-        cityChangedMidFlight = (cityGeneration_ != startGen);
+        AcquireSRWLockExclusive(&st->lock);
+        cityChangedMidFlight = (st->cityGeneration != startGen);
         if (!cityChangedMidFlight) {
             if (ok) {
-                latestSnap_ = snap;
-                hasPendingUpdate_ = true;
-                wcsncpy_s(statusText_, snap.statusText, _TRUNCATE);
+                st->latestSnap = snap;
+                st->hasPendingUpdate = true;
+                wcsncpy_s(st->statusText, snap.statusText, _TRUNCATE);
             } else {
-                wcsncpy_s(statusText_, L"Live: Offline (retrying)", _TRUNCATE);
+                wcsncpy_s(st->statusText, L"Live: Offline (retrying)", _TRUNCATE);
                 waitMs = 60u * 1000u;  // Retry after 60 seconds if offline
             }
         }
-        ReleaseSRWLockExclusive(&lock_);
+        ReleaseSRWLockExclusive(&st->lock);
 
         if (cityChangedMidFlight) {
-            if (wakeupEvent_) ResetEvent(wakeupEvent_.Get());
+            if (st->wakeupEvent) ResetEvent(st->wakeupEvent.Get());
             continue;
         }
 
-        if (!stopEvent_ || !wakeupEvent_) {
+        if (!st->stopEvent || !st->wakeupEvent) {
             break;
         }
         const DWORD waitRes = WaitForMultipleObjects(2, waitHandles, FALSE, waitMs);

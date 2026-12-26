@@ -382,7 +382,9 @@ void WeatherEngine::RenderDesktopWidget(
                              D2D1::ColorF(0.97f, 0.965f, 0.95f, 0.95f * masterOpa));
             fxBrush_->SetColor(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.14f * masterOpa));
             ctx->DrawLine(D2D1::Point2F(drawX + 162.0f, drawY + 16.0f), D2D1::Point2F(drawX + 162.0f, drawY + kWidgetH - 16.0f), fxBrush_.Get(), 1.0f);
-            drawShadowedText(metaBuf, fmtWidgetMeta_.Get(), D2D1::RectF(drawX + 174.0f, drawY + (showMediaLine ? 16.0f : 28.0f), drawX + kWidgetW - 12.0f, drawY + 40.0f),
+            drawShadowedText(metaBuf, fmtWidgetMeta_.Get(),
+                             D2D1::RectF(drawX + 174.0f, drawY + (showMediaLine ? 16.0f : 26.0f),
+                                         drawX + kWidgetW - 12.0f, drawY + (showMediaLine ? 40.0f : 52.0f)),
                              D2D1::ColorF(0.90f, 0.90f, 0.88f, 0.78f * masterOpa));
             if (showMediaLine) {
                 const float a = std::clamp(mediaFadeAlpha_ * masterOpa, 0.0f, 1.0f);
@@ -612,8 +614,8 @@ void WeatherEngine::RenderZenPomodoroHud(
         ctx->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(barL, barY, barL + barW * progress, barY + 2.0f), 1.0f, 1.0f), fxBrush_.Get());
     }
 
-    // 4. Delicate 4-session cycle dots
-    const int doneDots = pomodoroState_.completedSessions % 4;
+    // 4. Delicate 4-session cycle dots (keep all 4 lit during Long Break!)
+    const int doneDots = (pomodoroState_.phase == PomodoroPhase::LongBreak) ? 4 : (pomodoroState_.completedSessions % 4);
     for (int d = 0; d < 4; ++d) {
         const float dx = cx + (static_cast<float>(d) - 1.5f) * 16.0f;
         const float dy = barY + 22.0f;
@@ -661,11 +663,11 @@ void WeatherEngine::RenderZenPomodoroHud(
         ctx->SetTransform(D2D1::Matrix3x2F::Scale(uiScale, uiScale, D2D1::Point2F(cx, mon.bottom)));
 
         if (mediaNowPlaying_.hasSession) {
-            const float barW = 138.0f;
-            const float barH = 30.0f;
-            const float barL = cx - 0.5f * barW;
-            const float barT = mon.bottom - 114.0f;
-            const D2D1_RECT_F barR = D2D1::RectF(barL, barT, barL + barW, barT + barH);
+            const float mediaBarW = 138.0f;
+            const float mediaBarH = 30.0f;
+            const float mediaBarL = cx - 0.5f * mediaBarW;
+            const float mediaBarT = mon.bottom - 114.0f;
+            const D2D1_RECT_F barR = D2D1::RectF(mediaBarL, mediaBarT, mediaBarL + mediaBarW, mediaBarT + mediaBarH);
             fxBrush_->SetColor(D2D1::ColorF(0.08f, 0.085f, 0.10f, 0.74f * zenDockAlpha_));
             ctx->FillRoundedRectangle(D2D1::RoundedRect(barR, 10.0f, 10.0f), fxBrush_.Get());
             fxBrush_->SetColor(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.12f * zenDockAlpha_));
@@ -674,10 +676,10 @@ void WeatherEngine::RenderZenPomodoroHud(
             const wchar_t* mLabels[3] = {L"⏮", mediaNowPlaying_.playing ? L"⏸" : L"▶", L"⏭"};
             constexpr float mPad = 3.0f;
             constexpr float mGap = 3.0f;
-            const float mBtnW = (barW - mPad * 2.0f - mGap * 2.0f) / 3.0f;
+            const float mBtnW = (mediaBarW - mPad * 2.0f - mGap * 2.0f) / 3.0f;
             for (int i = 0; i < 3; ++i) {
-                const float x0 = barL + mPad + static_cast<float>(i) * (mBtnW + mGap);
-                const D2D1_RECT_F brLocal = D2D1::RectF(x0, barT + mPad, x0 + mBtnW, barT + barH - mPad);
+                const float x0 = mediaBarL + mPad + static_cast<float>(i) * (mBtnW + mGap);
+                const D2D1_RECT_F brLocal = D2D1::RectF(x0, mediaBarT + mPad, x0 + mBtnW, mediaBarT + mediaBarH - mPad);
                 const D2D1_RECT_F brHit = ComputeZenMediaButtonRect(i, screenBounds);
                 const bool hov = (zenDockAlpha_ > 0.08f) &&
                                  PtInF(static_cast<float>(zenCursorX_), static_cast<float>(zenCursorY_), brHit);

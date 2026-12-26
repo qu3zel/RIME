@@ -1,6 +1,6 @@
 <div align="center">
 
-# Rime `v1.4.1`
+# Rime `v1.4.2`
 
 **Ultra-lightweight, native Windows desktop weather, focus & atmosphere sanctuary**  
 Pure **C++17 · Win32 · Direct3D 11 · Direct2D · DirectWrite · DirectComposition · WASAPI**
@@ -9,7 +9,7 @@ Pure **C++17 · Win32 · Direct3D 11 · Direct2D · DirectWrite · DirectComposi
 
 <br />
 
-<img src="assets/preview.png" alt="Rime v1.4.1 — Native Desktop Weather & Focus Atmosphere Preview" width="100%" />
+<img src="assets/preview.png" alt="Rime v1.4.2 — Native Desktop Weather & Focus Atmosphere Preview" width="100%" />
 
 </div>
 

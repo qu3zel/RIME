@@ -184,9 +184,12 @@ void WeatherEngine::ApplySettings(const AppSettings& settings) noexcept {
         50u,
         static_cast<uint32_t>(kMaxParticles));
 
-    // Smoothly melt existing snow piles when switching away from Snow!
+    // Smoothly melt existing snow piles when switching away from Snow;
+    // cancel any pending melt when returning to Snow so fresh snowfall accumulates right away.
     if (prevKind == WeatherKind::Snow && settings_.kind != WeatherKind::Snow) {
         meltAllActive_ = true;
+    } else if (prevKind != WeatherKind::Snow && settings_.kind == WeatherKind::Snow) {
+        meltAllActive_ = false;
     }
 
     // Smoothly melt bottom-edge snow if the user turns off Bottom-Edge Snow.
@@ -1665,8 +1668,21 @@ void WeatherEngine::SyncSurfaces(
 
     activeSlotCount_ = 0;
 
+    // Reserve slots for desktop/taskbar floors first so having 32+ open windows never evicts taskbar floors.
+    uint32_t floorCount = 0;
+    for (uint32_t i = 0; i < surfaceCount; ++i) {
+        if (surfaces[i].isDesktopFloor) {
+            ++floorCount;
+        }
+    }
+    const uint32_t maxWindowSlots = (floorCount < kMaxSurfaceSlots) ? (kMaxSurfaceSlots - floorCount) : 0u;
+    uint32_t admittedWindows = 0;
+
     for (uint32_t i = 0; i < surfaceCount; ++i) {
         const TrackedSurface& surf = surfaces[i];
+        if (!surf.isDesktopFloor && admittedWindows >= maxWindowSlots) {
+            continue;
+        }
         SurfaceSnowState* slot = FindSurfaceSlot(surf.hwnd);
         if (!slot) {
             slot = AllocateSurfaceSlot(surf);
@@ -1678,6 +1694,9 @@ void WeatherEngine::SyncSurfaces(
 
         if (activeSlotCount_ < kMaxSurfaceSlots) {
             activeSlotIndices_[activeSlotCount_++] = static_cast<uint8_t>(slot - surfaceSlots_.data());
+            if (!surf.isDesktopFloor) {
+                ++admittedWindows;
+            }
         }
 
         slot->seenInSync = true;
@@ -3132,6 +3151,7 @@ void WeatherEngine::Update(float dt, const VirtualScreenBounds& screenBounds) no
                         rp.y = cy;
                         rp.age = 0.0f;
                         rp.maxLife = 0.95f;
+                        rp.maxRadius = 115.0f;
                         ++activeRippleCount_;
                         break;
                     }
@@ -3887,6 +3907,15 @@ void WeatherEngine::UpdateThunderstorm(float dt, const VirtualScreenBounds& scre
         lightningFlash_ = settings_.audioReactive
                               ? std::clamp(audioPulseBloom_ * 0.34f + audioFrame_.subBass * 0.12f * settings_.audioSensitivity, 0.0f, 0.38f)
                               : 0.0f;
+        if (lightningSegCount_ == 0 && lightningFlash_ > 0.0f) {
+            // Center pre-strike audio sky glow over the active monitor instead of world (0,0).
+            const float dL = hasMonitorClip_ ? static_cast<float>(monitorClipRect_.left) : static_cast<float>(screenBounds.left);
+            const float dT = hasMonitorClip_ ? static_cast<float>(monitorClipRect_.top) : static_cast<float>(screenBounds.top);
+            const float dW = hasMonitorClip_ ? static_cast<float>(monitorClipRect_.right - monitorClipRect_.left)
+                                             : static_cast<float>(screenBounds.width);
+            lightningOriginX_ = dL + dW * 0.5f;
+            lightningOriginY_ = dT;
+        }
         lightningCooldown_ -= dt;
         if (lightningCooldown_ <= 0.0f) {
             TriggerLightningStrike(screenBounds);

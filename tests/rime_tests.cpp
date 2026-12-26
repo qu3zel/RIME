@@ -78,6 +78,30 @@ void TestMoodScenesAndCodec() {
     Check(!DecodeSceneCode(L"RIME2:AAAAAAAAAAAA", tmp), "Reject unknown version prefix");
     Check(!DecodeSceneCode(L"RIME1:short", tmp), "Reject truncated payload");
     Check(!DecodeSceneCode(L"RIME1:!!!@@@###$$$", tmp), "Reject illegal characters");
+
+    // Canonical Base64 strictness: reject mid-string padding, trailing garbage, and non-zero pad bits
+    {
+        AppSettings ref{};
+        ApplyMoodScene(MoodSceneId::TokyoRain, ref);
+        wchar_t validCode[96]{};
+        Check(EncodeSceneCode(ref, validCode, std::size(validCode)), "Encode TokyoRain for canonical checks");
+
+        wchar_t withMidPad[104]{};
+        wcsncpy_s(withMidPad, validCode, _TRUNCATE);
+        withMidPad[10] = L'=';
+        Check(!DecodeSceneCode(withMidPad, tmp), "Reject mid-string '=' padding");
+
+        wchar_t withExtra[104]{};
+        swprintf_s(withExtra, L"%sA", validCode);
+        Check(!DecodeSceneCode(withExtra, tmp), "Reject trailing extra Base64 char");
+
+        // Mutate last Base64 char to set a trailing pad bit (low 4 bits non-zero)
+        wchar_t badPadBits[104]{};
+        wcsncpy_s(badPadBits, validCode, _TRUNCATE);
+        const size_t n = std::wcslen(badPadBits);
+        badPadBits[n - 1] = (badPadBits[n - 1] == L'A') ? L'B' : L'A';
+        Check(!DecodeSceneCode(badPadBits, tmp), "Reject non-zero trailing Base64 pad bits");
+    }
 }
 
 void TestClampAndThemeAndPresets() {
@@ -146,19 +170,60 @@ void TestClampAndThemeAndPresets() {
     sfxDef.sfxFrostWipe = true;
     Check(sfxDef.AnyInteractiveSfxEnabled(), "AnyInteractiveSfxEnabled true when sfxFrostWipe enabled");
 
-    // SemVer parser hardening
+    // Empty user preset slot must NOT overwrite active s.preset
+    AppSettings emptySlot{};
+    ApplyPresetToSettings(PresetId::Sakura, emptySlot);
+    emptySlot.userPresets[0].valid = false;
+    ApplyPresetToSettings(PresetId::UserSlot1, emptySlot);
+    Check(emptySlot.preset == PresetId::Sakura && emptySlot.kind == WeatherKind::Sakura,
+          "Empty UserSlot1 leaves active preset untouched");
+
+    // SemVer parser hardening & constant consistency with kCurrentVersion
     int maj = 0, min = 0, pat = 0;
-    Check(UpdateChecker::ParseSemVer("v1.4.1", &maj, &min, &pat) && maj == 1 && min == 4 && pat == 1, "ParseSemVer valid v1.4.1");
+    Check(UpdateChecker::ParseSemVer("v1.4.2", &maj, &min, &pat) && maj == 1 && min == 4 && pat == 2, "ParseSemVer valid v1.4.2");
     Check(!UpdateChecker::ParseSemVer("-1.2.3", &maj, &min, &pat), "ParseSemVer rejects negative major");
+    char curVerAscii[32]{};
+    WideCharToMultiByte(CP_UTF8, 0, UpdateChecker::kCurrentVersion, -1, curVerAscii, static_cast<int>(sizeof(curVerAscii)), nullptr, nullptr);
+    Check(UpdateChecker::ParseSemVer(curVerAscii, &maj, &min, &pat) &&
+          maj == UpdateChecker::kCurMajor && min == UpdateChecker::kCurMinor && pat == UpdateChecker::kCurPatch,
+          "UpdateChecker kCurrentVersion matches kCurMajor/kCurMinor/kCurPatch");
+
+    // Self-updater cmd.exe /c command line must use single %i (never batch %%i)
+    wchar_t cmdLine[1024]{};
+    Check(UpdateChecker::BuildSelfUpdateCmdLine(
+              L"C:\\Windows\\System32\\cmd.exe",
+              L"C:\\My App\\Rime.exe.new.exe",
+              L"C:\\My App\\Rime.exe",
+              cmdLine,
+              std::size(cmdLine)),
+          "BuildSelfUpdateCmdLine succeeds");
+    Check(std::wcsstr(cmdLine, L"for /L %i in") != nullptr && std::wcsstr(cmdLine, L"%%i") == nullptr,
+          "Self-update cmdLine uses single %i for cmd.exe /c");
+
+    // PE validator sanity checks
+    std::vector<uint8_t> badPe(64, 0);
+    Check(!UpdateChecker::ValidatePeExecutable(badPe.data(), badPe.size()), "ValidatePeExecutable rejects tiny buffer");
+    std::vector<uint8_t> goodPe(128u * 1024u, 0);
+    goodPe[0] = 'M';
+    goodPe[1] = 'Z';
+    const uint32_t peOff = 0x80u;
+    std::memcpy(goodPe.data() + 0x3C, &peOff, sizeof(peOff));
+    goodPe[peOff] = 'P';
+    goodPe[peOff + 1] = 'E';
+    Check(UpdateChecker::ValidatePeExecutable(goodPe.data(), goodPe.size()), "ValidatePeExecutable accepts minimal MZ+PE");
+    goodPe[peOff + 1] = 'X';
+    Check(!UpdateChecker::ValidatePeExecutable(goodPe.data(), goodPe.size()), "ValidatePeExecutable rejects corrupted PE signature");
 }
 
 void TestFocusStreaksAndDateRollover() {
     using namespace rime;
 
-    // Civil date serial day continuity across leap-year & year boundary
+    // Civil date serial day continuity across leap-year & year boundary + invalid calendar date rejection
     Check(CivilDaysFromYmd(20240229u) - CivilDaysFromYmd(20240228u) == 1LL, "Leap day Feb 28 -> Feb 29");
     Check(CivilDaysFromYmd(20240301u) - CivilDaysFromYmd(20240229u) == 1LL, "Leap day Feb 29 -> Mar 1");
     Check(CivilDaysFromYmd(20270101u) - CivilDaysFromYmd(20261231u) == 1LL, "Year boundary Dec 31 -> Jan 1");
+    Check(CivilDaysFromYmd(20260229u) == -1LL && CivilDaysFromYmd(20260230u) == -1LL && CivilDaysFromYmd(20260431u) == -1LL,
+          "CivilDaysFromYmd rejects impossible calendar dates");
 
     AppSettings s{};
     RecordCompletedFocusSession(s, 25u, 20261231u);
@@ -359,7 +424,7 @@ int main() {
     TestSpanListAndMultiMonitorGeometry();
 
     if (gFailures == 0) {
-        std::printf("[PASS] Rime v1.4.1 test suite: %d/%d checks passed!\n", gChecks, gChecks);
+        std::printf("[PASS] Rime v1.4.2 test suite: %d/%d checks passed!\n", gChecks, gChecks);
         return 0;
     }
     std::printf("[FAIL] %d of %d checks failed.\n", gFailures, gChecks);

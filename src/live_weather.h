@@ -1,6 +1,7 @@
 #pragma once
 
 #include "types.h"
+#include <memory>
 
 namespace rime {
 
@@ -40,23 +41,25 @@ public:
     bool ConsumePendingSnapshot(LiveWeatherSnapshot* outSnap) noexcept;
 
 private:
+    struct SharedState {
+        mutable SRWLOCK lock = SRWLOCK_INIT;
+        wchar_t configuredCity[64]{};
+        uint32_t cityGeneration = 0;
+        UniqueHandle stopEvent;
+        UniqueHandle wakeupEvent;
+        LiveWeatherSnapshot latestSnap{};
+        bool hasPendingUpdate = false;
+        wchar_t statusText[128]{};
+    };
+
     static DWORD WINAPI ThreadProc(LPVOID param) noexcept;
-    void WorkerLoop() noexcept;
-    bool FetchAndBuildSnapshot(uint32_t expectedGen, LiveWeatherSnapshot& outSnap) noexcept;
+    static void WorkerLoop(const std::shared_ptr<SharedState>& st) noexcept;
+    static bool FetchAndBuildSnapshot(const std::shared_ptr<SharedState>& st, uint32_t expectedGen, LiveWeatherSnapshot& outSnap) noexcept;
     void SetStatusText(const wchar_t* text) noexcept;
 
     bool enabled_ = false;
-    wchar_t configuredCity_[64]{};
-    uint32_t cityGeneration_ = 0;
-
-    UniqueHandle stopEvent_;
-    UniqueHandle wakeupEvent_;
+    std::shared_ptr<SharedState> shared_;
     UniqueHandle threadHandle_;
-
-    mutable SRWLOCK lock_ = SRWLOCK_INIT;
-    LiveWeatherSnapshot latestSnap_{};
-    bool hasPendingUpdate_ = false;
-    wchar_t statusText_[128]{};
 };
 
 }  // namespace rime

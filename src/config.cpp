@@ -612,7 +612,7 @@ bool ConfigManager::LoadFromFile(const wchar_t* filePath, AppSettings& inOutSett
         return false;
     }
 
-    char buffer[8192]{};
+    char buffer[16384]{};
     DWORD bytesRead = 0;
     if (!ReadFile(file.Get(), buffer, static_cast<DWORD>(sizeof(buffer) - 1), &bytesRead, nullptr) || bytesRead == 0) {
         return false;
@@ -933,7 +933,7 @@ bool ConfigManager::SaveToFile(const wchar_t* filePath, const AppSettings& setti
     FormatUserPreset(clean.userPresets[0], userPreset1Str, sizeof(userPreset1Str));
     FormatUserPreset(clean.userPresets[1], userPreset2Str, sizeof(userPreset2Str));
 
-    char out[8192]{};
+    char out[16384]{};
     const int written = std::snprintf(
         out,
         sizeof(out),

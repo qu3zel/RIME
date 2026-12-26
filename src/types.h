@@ -331,7 +331,13 @@ inline int64_t CivilDaysFromYmd(uint32_t ymd) noexcept {
     const int y0 = static_cast<int>(ymd / 10000u);
     const int m0 = static_cast<int>((ymd / 100u) % 100u);
     const int d0 = static_cast<int>(ymd % 100u);
-    if (y0 < 2000 || y0 > 2199 || m0 < 1 || m0 > 12 || d0 < 1 || d0 > 31) {
+    if (y0 < 2000 || y0 > 2199 || m0 < 1 || m0 > 12 || d0 < 1) {
+        return -1;
+    }
+    static constexpr int kDaysInMonth[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    const bool isLeap = ((y0 % 4 == 0) && (y0 % 100 != 0)) || (y0 % 400 == 0);
+    const int maxDay = (m0 == 2 && isLeap) ? 29 : kDaysInMonth[m0 - 1];
+    if (d0 > maxDay) {
         return -1;
     }
     const int y = y0 - (m0 <= 2 ? 1 : 0);
@@ -805,6 +811,7 @@ inline void SaveCurrentToUserPreset(AppSettings& s, int slotIndex) noexcept {
 
 // Applies one of the 5 built-in presets while preserving non-weather system preferences (FPS, fullscreen pause, etc.).
 inline void ApplyPresetToSettings(PresetId preset, AppSettings& s) noexcept {
+    const PresetId prevPreset = s.preset;
     s.preset = preset;
     switch (preset) {
         case PresetId::GentleSnow:
@@ -960,32 +967,35 @@ inline void ApplyPresetToSettings(PresetId preset, AppSettings& s) noexcept {
         case PresetId::UserSlot2: {
             const size_t idx = (preset == PresetId::UserSlot1) ? 0u : 1u;
             const UserPresetSlot& up = s.userPresets[idx];
-            if (up.valid) {
-                s.kind = up.kind;
-                s.particleCount = up.particleCount;
-                s.fallSpeed = up.fallSpeed;
-                s.windDirection = up.windDirection;
-                s.gustiness = up.gustiness;
-                s.particleSize = up.particleSize;
-                s.particleOpacity = up.particleOpacity;
-                s.accumSpeed = up.accumSpeed;
-                s.maxPileScale = up.maxPileScale;
-                s.stormLightning = up.stormLightning;
-                s.rimeFrost = up.rimeFrost;
-                s.icicles = up.icicles;
-                s.windowDroplets = up.windowDroplets;
-                if (up.hasFullScene) {
-                    s.dayNightTint = up.dayNightTint;
-                    s.themePalette = up.themePalette;
-                    s.dioramaScene = up.dioramaScene;
-                    s.ambientSoundMode = up.ambientMode;
-                    s.ambientMixRain = up.mixRain;
-                    s.ambientMixFire = up.mixFire;
-                    s.ambientMixWind = up.mixWind;
-                    s.ambientMixCrickets = up.mixCrickets;
-                    s.ambientMixOcean = up.mixOcean;
-                    s.ambientMixFocus = up.mixFocus;
-                }
+            if (!up.valid) {
+                s.preset = prevPreset;
+                return;
+            }
+            s.preset = preset;
+            s.kind = up.kind;
+            s.particleCount = up.particleCount;
+            s.fallSpeed = up.fallSpeed;
+            s.windDirection = up.windDirection;
+            s.gustiness = up.gustiness;
+            s.particleSize = up.particleSize;
+            s.particleOpacity = up.particleOpacity;
+            s.accumSpeed = up.accumSpeed;
+            s.maxPileScale = up.maxPileScale;
+            s.stormLightning = up.stormLightning;
+            s.rimeFrost = up.rimeFrost;
+            s.icicles = up.icicles;
+            s.windowDroplets = up.windowDroplets;
+            if (up.hasFullScene) {
+                s.dayNightTint = up.dayNightTint;
+                s.themePalette = up.themePalette;
+                s.dioramaScene = up.dioramaScene;
+                s.ambientSoundMode = up.ambientMode;
+                s.ambientMixRain = up.mixRain;
+                s.ambientMixFire = up.mixFire;
+                s.ambientMixWind = up.mixWind;
+                s.ambientMixCrickets = up.mixCrickets;
+                s.ambientMixOcean = up.mixOcean;
+                s.ambientMixFocus = up.mixFocus;
             }
             break;
         }

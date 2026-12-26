@@ -978,8 +978,11 @@ void WeatherEngine::UpdateClickRipplesAndTyping(float dt, const VirtualScreenBou
         const uint32_t pulses = pendingTypingPulses_;
         pendingTypingPulses_ = 0;
         if (settings_.typingBreeze && !pomodoroState_.zenFullscreen && settings_.targetMode != TargetMode::DesktopOnly && activeSlotCount_ > 0) {
-            const SurfaceSnowState& fg = surfaceSlots_[activeSlotIndices_[0]];
-            if (!fg.isDesktopFloor) {
+            const SurfaceSnowState* fgPtr = (settings_.targetMode == TargetMode::SingleWindow && settings_.targetWindow != nullptr)
+                                                ? FindSurfaceSlotConst(settings_.targetWindow)
+                                                : &surfaceSlots_[activeSlotIndices_[0]];
+            if (fgPtr && !fgPtr->isDesktopFloor) {
+                const SurfaceSnowState& fg = *fgPtr;
                 const float cx = 0.5f * static_cast<float>(fg.bounds.left + fg.bounds.right);
                 const float cy = 0.5f * static_cast<float>(fg.bounds.top + fg.bounds.bottom);
                 const float strength = std::min(1.0f, static_cast<float>(pulses) * 0.45f);

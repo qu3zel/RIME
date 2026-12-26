@@ -2356,7 +2356,7 @@ void TrayUI::RenderFlyoutTo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) noe
         if (prog > 0.004f) {
             fillRR(D2D1::RectF(84.0f, 244.0f, 84.0f + 220.0f * prog, 246.5f), 1.2f, accentCol);
         }
-        const int doneDots = ps.completedSessions % 4;
+        const int doneDots = (ps.phase == PomodoroPhase::LongBreak) ? 4 : (ps.completedSessions % 4);
         for (int d = 0; d < 4; ++d) {
             const float dx = 194.0f + (static_cast<float>(d) - 1.5f) * 14.0f;
             const bool activeDot = (d < doneDots) || (d == doneDots && ps.active && ps.phase == PomodoroPhase::Focus);
@@ -2576,7 +2576,7 @@ void TrayUI::RenderFlyoutTo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) noe
         if (updState == UpdateCheckState::Checking) {
             wcsncpy_s(updLbl, Tr(tr, L"Checking...", L"Kontrol..."), _TRUNCATE);
         } else if (updState == UpdateCheckState::UpToDate) {
-            wcsncpy_s(updLbl, Tr(tr, L"v1.4.1 ✓", L"v1.4.1 Güncel"), _TRUNCATE);
+            swprintf_s(updLbl, Tr(tr, L"v%s \x2713", L"v%s Güncel"), UpdateChecker::kCurrentVersion);
         } else if (updState == UpdateCheckState::UpdateAvailable) {
             const wchar_t* tag = host_->GetUpdateLatestTag();
             swprintf_s(updLbl, Tr(tr, L"Install %s", L"Yükle %s"), (tag && tag[0]) ? tag : L"New");
@@ -3691,9 +3691,10 @@ LRESULT TrayUI::HandleFlyoutMessage(UINT msg, WPARAM wParam, LPARAM lParam) noex
                     if (OpenClipboard(flyoutHwnd_)) {
                         HANDLE hData = GetClipboardData(CF_UNICODETEXT);
                         if (hData) {
+                            const size_t maxChars = GlobalSize(hData) / sizeof(wchar_t);
                             if (const auto* txt = static_cast<const wchar_t*>(GlobalLock(hData))) {
                                 size_t len = std::wcslen(cityEditBuf_);
-                                for (size_t i = 0; txt[i] != L'\0' && len + 1 < std::size(cityEditBuf_); ++i) {
+                                for (size_t i = 0; i < maxChars && txt[i] != L'\0' && len + 1 < std::size(cityEditBuf_); ++i) {
                                     if (txt[i] >= 0x20 && txt[i] != 0x7F) {
                                         cityEditBuf_[len++] = txt[i];
                                     }
