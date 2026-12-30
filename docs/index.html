@@ -158,297 +158,349 @@
             </div>
           </div>
 
-          <!-- Authentic 5-Tab Fluent 2 Tray Flyout -->
-          <aside class="flyout" aria-label="Rime control flyout">
-            <div class="flyout-top">
-              <div class="flyout-title-row">
-                <span class="flyout-title">Rime</span>
-                <span class="flyout-badge mono" id="flyoutActiveMode">Snow</span>
+          <!-- Authentic Rime v1.4.2 Fluent 2 Acrylic Tray Flyout (1:1 with src/tray_ui.cpp) -->
+          <aside class="flyout" id="rimeFlyout" aria-label="Rime control flyout">
+            <!-- 1. Living Hero Atmosphere Card -->
+            <div class="flyout-header">
+              <div class="flyout-hero" id="flyoutHeroCard">
+                <canvas class="flyout-hero-canvas" id="flyoutHeroCanvas" aria-hidden="true"></canvas>
+                <div class="flyout-hero-content">
+                  <div class="flyout-hero-icon" id="flyoutHeroIcon" aria-hidden="true"></div>
+                  <div class="flyout-hero-text">
+                    <div class="flyout-hero-title" id="flyoutActiveMode">Heavy Snow</div>
+                    <div class="flyout-hero-sub mono" id="flyoutHeroSub">820 particles · 60 Hz native</div>
+                  </div>
+                  <div class="flyout-hero-btns">
+                    <button type="button" class="hero-icon-btn" id="btnHeroFocus" title="Focus Studio" aria-label="Focus Studio">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="7"/><path d="M10 3h4"/><path d="M12 13V9.5"/><path d="M12 13l2.5 1.5"/></svg>
+                    </button>
+                    <button type="button" class="hero-icon-btn" id="btnHeroPause" title="Pause / Resume" aria-label="Pause or resume">
+                      <svg id="icoHeroPause" viewBox="0 0 24 24" fill="currentColor"><rect x="6.5" y="5.5" width="3.5" height="13" rx="1"/><rect x="14" y="5.5" width="3.5" height="13" rx="1"/></svg>
+                    </button>
+                    <button type="button" class="hero-icon-btn" id="btnHeroMelt" title="Melt &amp; Clear" aria-label="Melt snow">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2l5.2 5.2a7.3 7.3 0 1 1-10.4 0z"/></svg>
+                    </button>
+                    <button type="button" class="hero-icon-btn" id="btnHeroTheme" title="Dark / Light Flyout" aria-label="Toggle flyout theme">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+                    </button>
+                  </div>
+                </div>
               </div>
 
-              <div class="mood-bar" id="moodScenesGrid" role="group" aria-label="Mood scenes"></div>
-
-              <div class="flyout-tabs" role="tablist">
-                <button type="button" class="tab-btn is-active" role="tab" aria-selected="true" data-tab="weather" data-i18n="tabWeather">Weather</button>
-                <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="effects" data-i18n="tabEffects">Effects</button>
-                <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="audio" data-i18n="tabAudio">Audio</button>
-                <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="scene" data-i18n="tabScene">Scene</button>
-                <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="focus" data-i18n="tabFocus">Focus</button>
+              <!-- 2. 5-Tab Liquid Spring Segmented Rail (Weather | Effects | Scene | Focus | System) -->
+              <div class="flyout-tabs" role="tablist" style="--tab-idx: 0">
+                <span class="tab-indicator" aria-hidden="true"></span>
+                <button type="button" class="tab-btn is-active" role="tab" aria-selected="true" data-tab="weather" data-tab-idx="0" data-i18n="tabWeather">Weather</button>
+                <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="effects" data-tab-idx="1" data-i18n="tabEffects">Effects</button>
+                <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="scene" data-tab-idx="2" data-i18n="tabScene">Scene</button>
+                <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="focus" data-tab-idx="3" data-i18n="tabFocus">Focus</button>
+                <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="system" data-tab-idx="4" data-i18n="tabSystem">System</button>
               </div>
             </div>
 
             <div class="flyout-body">
-              <!-- Tab 1: Weather -->
+              <!-- Tab 1: Weather (13 Presets + Inline Physics Card) -->
               <div class="tab-panel is-active" data-panel="weather">
-                <div class="control-group">
-                  <div class="control-label" data-i18n="lblTargetMode">Target mode</div>
-                  <div class="seg-switch" role="group" id="targetModeSwitch">
-                    <button type="button" class="seg-btn is-active" data-target-mode="0" data-i18n="modeDesktopWide">All windows</button>
-                    <button type="button" class="seg-btn" data-target-mode="1" data-i18n="modeSingleWin">Active only</button>
-                    <button type="button" class="seg-btn" data-target-mode="2" data-i18n="modeDesktopOnly">Behind</button>
+                <div class="section-row">
+                  <span class="f-sec-lbl" data-i18n="lblEngine">Atmosphere</span>
+                  <div class="section-row-actions">
+                    <button type="button" class="f-pill-sm" id="btnAutoCycle" data-i18n="lblAutoCycle">Auto-Cycle</button>
+                    <button type="button" class="f-pill-sm" id="btnResetPhys" data-i18n="lblResetPhys">Reset</button>
                   </div>
                 </div>
 
-                <div class="control-group">
-                  <div class="control-label" data-i18n="lblEngine">Atmosphere</div>
-                  <div class="chip-grid" id="weatherKindGrid"></div>
-                </div>
+                <div class="preset-grid" id="weatherPresetGrid"></div>
 
-                <div class="control-group">
-                  <label class="slider-row">
-                    <span class="slider-head">
-                      <span data-i18n="lblDensity">Particle density</span>
-                      <span class="mono val" id="valDensity">820</span>
-                    </span>
-                    <input type="range" id="rngDensity" min="100" max="1500" step="10" value="820" />
+                <div class="f-card">
+                  <label class="f-slider-row">
+                    <span class="f-slider-lbl" data-i18n="lblDensity">Density</span>
+                    <input type="range" class="f-range" id="rngDensity" min="100" max="1500" step="10" value="820" />
+                    <span class="f-slider-val mono" id="valDensity">820</span>
                   </label>
-
-                  <label class="slider-row">
-                    <span class="slider-head">
-                      <span data-i18n="lblWind">Wind direction</span>
-                      <span class="mono val" id="valWind">+0.14</span>
-                    </span>
-                    <input type="range" id="rngWind" min="-1" max="1" step="0.02" value="0.14" />
+                  <label class="f-slider-row">
+                    <span class="f-slider-lbl" data-i18n="lblSpeed">Fall speed</span>
+                    <input type="range" class="f-range" id="rngSpeed" min="0.35" max="2.20" step="0.05" value="0.92" />
+                    <span class="f-slider-val mono" id="valSpeed">0.92×</span>
                   </label>
-
-                  <label class="slider-row">
-                    <span class="slider-head">
-                      <span data-i18n="lblGust">Gustiness</span>
-                      <span class="mono val" id="valGust">26%</span>
-                    </span>
-                    <input type="range" id="rngGust" min="0" max="1" step="0.02" value="0.26" />
+                  <label class="f-slider-row">
+                    <span class="f-slider-lbl" data-i18n="lblWind">Wind</span>
+                    <input type="range" class="f-range" id="rngWind" min="-1" max="1" step="0.02" value="0.14" />
+                    <span class="f-slider-val mono" id="valWind">+0.14</span>
                   </label>
-
-                  <label class="slider-row">
-                    <span class="slider-head">
-                      <span data-i18n="lblSpeed">Fall speed</span>
-                      <span class="mono val" id="valSpeed">0.92x</span>
-                    </span>
-                    <input type="range" id="rngSpeed" min="0.35" max="2.20" step="0.05" value="0.92" />
+                  <label class="f-slider-row">
+                    <span class="f-slider-lbl" data-i18n="lblGust">Turbulence</span>
+                    <input type="range" class="f-range" id="rngGust" min="0" max="1" step="0.02" value="0.26" />
+                    <span class="f-slider-val mono" id="valGust">26%</span>
                   </label>
-
-                  <label class="slider-row">
-                    <span class="slider-head">
-                      <span data-i18n="lblAccum">Snow accumulation</span>
-                      <span class="mono val" id="valAccum">1.15x</span>
-                    </span>
-                    <input type="range" id="rngAccum" min="0.25" max="2.40" step="0.05" value="1.15" />
+                  <label class="f-slider-row">
+                    <span class="f-slider-lbl" data-i18n="lblSize">Size</span>
+                    <input type="range" class="f-range" id="rngSize" min="0.55" max="1.75" step="0.05" value="1.00" />
+                    <span class="f-slider-val mono" id="valSize">1.00×</span>
                   </label>
-                </div>
-              </div>
-
-              <!-- Tab 2: Effects -->
-              <div class="tab-panel" data-panel="effects">
-                <div class="toggle-list">
-                  <label class="toggle-row">
-                    <span data-i18n="lblFrost">Corner rime frost</span>
-                    <input type="checkbox" class="switch" id="chkFrost" checked />
+                  <label class="f-slider-row">
+                    <span class="f-slider-lbl" data-i18n="lblOpacity">Opacity</span>
+                    <input type="range" class="f-range" id="rngOpacity" min="0.30" max="1.00" step="0.02" value="0.92" />
+                    <span class="f-slider-val mono" id="valOpacity">92%</span>
                   </label>
-                  <label class="toggle-row">
+                  <label class="f-slider-row">
+                    <span class="f-slider-lbl" data-i18n="lblAccum">Accumulation</span>
+                    <input type="range" class="f-range" id="rngAccum" min="0.25" max="2.40" step="0.05" value="1.15" />
+                    <span class="f-slider-val mono" id="valAccum">1.15×</span>
+                  </label>
+                  <div class="f-hairline"></div>
+                  <label class="f-toggle-row">
                     <span data-i18n="lblBottomSnow">Bottom-edge snow</span>
-                    <input type="checkbox" class="switch" id="chkBottomSnow" checked />
+                    <input type="checkbox" class="f-switch" id="chkBottomSnow" checked />
                   </label>
-                  <label class="toggle-row">
-                    <span data-i18n="lblIcicles">Hanging icicles</span>
-                    <input type="checkbox" class="switch" id="chkIcicles" checked />
-                  </label>
-                  <label class="toggle-row">
-                    <span data-i18n="lblDroplets">Window droplets</span>
-                    <input type="checkbox" class="switch" id="chkDroplets" />
-                  </label>
-                  <label class="toggle-row">
-                    <span data-i18n="lblLightning">Storm lightning</span>
-                    <input type="checkbox" class="switch" id="chkLightning" />
-                  </label>
-                  <label class="toggle-row">
-                    <span data-i18n="lblCursorWind">Cursor wind &amp; brush</span>
-                    <input type="checkbox" class="switch" id="chkCursorWind" checked />
-                  </label>
-                  <label class="toggle-row">
-                    <span data-i18n="lblClickRipple">Click ripples</span>
-                    <input type="checkbox" class="switch" id="chkClickRipple" checked />
-                  </label>
-                  <label class="toggle-row">
-                    <span data-i18n="lblTypingBreeze">Typing breeze</span>
-                    <input type="checkbox" class="switch" id="chkTypingBreeze" checked />
-                  </label>
-                  <label class="toggle-row">
+                </div>
+              </div>
+
+              <!-- Tab 2: Effects (Color Mood 7 Swatches + Effects Card + Audio Sync + Ambient DSP Card) -->
+              <div class="tab-panel" data-panel="effects">
+                <div class="f-sec-lbl" data-i18n="lblColorMood">Color mood</div>
+                <div class="swatch-row" id="paletteGrid"></div>
+
+                <div class="f-card f-card-toggles">
+                  <label class="f-toggle-row">
                     <span data-i18n="lblDayNight">Circadian day / night tint</span>
-                    <input type="checkbox" class="switch" id="chkDayNight" />
+                    <input type="checkbox" class="f-switch" id="chkDayNight" />
                   </label>
-                  <label class="toggle-row">
-                    <span data-i18n="lblAudioReact">Audio sync visualizer</span>
-                    <input type="checkbox" class="switch" id="chkAudioReact" />
+                  <label class="f-toggle-row">
+                    <span data-i18n="lblFrost">Corner rime frost</span>
+                    <input type="checkbox" class="f-switch" id="chkFrost" checked />
+                  </label>
+                  <label class="f-toggle-row">
+                    <span data-i18n="lblIcicles">Hanging icicles</span>
+                    <input type="checkbox" class="f-switch" id="chkIcicles" checked />
+                  </label>
+                  <label class="f-toggle-row">
+                    <span data-i18n="lblDroplets">Window droplets</span>
+                    <input type="checkbox" class="f-switch" id="chkDroplets" />
+                  </label>
+                  <label class="f-toggle-row">
+                    <span data-i18n="lblCursorWind">Cursor wind &amp; brush</span>
+                    <input type="checkbox" class="f-switch" id="chkCursorWind" checked />
+                  </label>
+                  <label class="f-toggle-row">
+                    <span data-i18n="lblClickRipple">Click ripples</span>
+                    <input type="checkbox" class="f-switch" id="chkClickRipple" checked />
+                  </label>
+                  <label class="f-toggle-row">
+                    <span data-i18n="lblTypingBreeze">Typing breeze</span>
+                    <input type="checkbox" class="f-switch" id="chkTypingBreeze" checked />
+                  </label>
+                  <label class="f-toggle-row">
+                    <span data-i18n="lblLightning">Storm lightning</span>
+                    <input type="checkbox" class="f-switch" id="chkLightning" />
                   </label>
                 </div>
 
-                <div class="control-group" id="vizStyleGroup">
-                  <div class="control-label" data-i18n="lblVizStyle">Visualizer style</div>
-                  <div class="seg-switch" role="group" id="vizStyleSwitch">
-                    <button type="button" class="seg-btn is-active" data-viz-style="0" data-i18n="vizBars">Bars</button>
-                    <button type="button" class="seg-btn" data-viz-style="1" data-i18n="vizWave">Wave</button>
-                    <button type="button" class="seg-btn" data-viz-style="2" data-i18n="vizGlow">Edge glow</button>
+                <div class="f-card">
+                  <div class="f-toggle-with-meter">
+                    <label class="f-toggle-row" style="flex:1">
+                      <span data-i18n="lblAudioReact">Audio sync visualizer</span>
+                      <span class="mini-vu" id="miniVuMeter" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+                      <input type="checkbox" class="f-switch" id="chkAudioReact" />
+                    </label>
+                  </div>
+                  <div class="f-seg-row" id="vizStyleSwitch">
+                    <button type="button" class="f-pill is-active" data-viz-style="0" data-i18n="vizBars">Bars</button>
+                    <button type="button" class="f-pill" data-viz-style="1" data-i18n="vizWave">Wave</button>
+                    <button type="button" class="f-pill" data-viz-style="2" data-i18n="vizGlow">Edge glow</button>
                   </div>
                 </div>
-              </div>
 
-              <!-- Tab 3: Audio -->
-              <div class="tab-panel" data-panel="audio">
-                <div class="control-group">
-                  <label class="toggle-row toggle-row-boxed">
-                    <span data-i18n="demoHintAudio">6-ch Web Audio DSP</span>
-                    <input type="checkbox" class="switch" id="chkSoundMaster" />
-                  </label>
-                </div>
+                <div class="f-card">
+                  <div class="f-ambient-head">
+                    <label class="f-toggle-row" style="flex:1">
+                      <span data-i18n="lblAmbientCard">Ambient soundscape</span>
+                      <input type="checkbox" class="f-switch" id="chkSoundMaster" />
+                    </label>
+                    <button type="button" class="f-pill-sm" id="btnSfxPopover" data-i18n="lblTouchSfxShort">Touch SFX</button>
+                  </div>
 
-                <div class="control-group">
-                  <label class="slider-row">
-                    <span class="slider-head">
-                      <span data-i18n="lblMasterVol">Master volume</span>
-                      <span class="mono val" id="valVol">52%</span>
-                    </span>
-                    <input type="range" id="rngVol" min="0.05" max="1" step="0.01" value="0.52" />
-                  </label>
-
-                  <label class="slider-row">
-                    <span class="slider-head">
-                      <span data-i18n="lblMixRain">Rain</span>
-                      <span class="mono val" id="valMixRain">0%</span>
-                    </span>
-                    <input type="range" id="rngMixRain" min="0" max="1" step="0.02" value="0" />
-                  </label>
-
-                  <label class="slider-row">
-                    <span class="slider-head">
-                      <span data-i18n="lblMixFire">Fireplace</span>
-                      <span class="mono val" id="valMixFire">72%</span>
-                    </span>
-                    <input type="range" id="rngMixFire" min="0" max="1" step="0.02" value="0.72" />
-                  </label>
-
-                  <label class="slider-row">
-                    <span class="slider-head">
-                      <span data-i18n="lblMixWind">Wind</span>
-                      <span class="mono val" id="valMixWind">36%</span>
-                    </span>
-                    <input type="range" id="rngMixWind" min="0" max="1" step="0.02" value="0.36" />
-                  </label>
-
-                  <label class="slider-row">
-                    <span class="slider-head">
-                      <span data-i18n="lblMixNight">Night crickets</span>
-                      <span class="mono val" id="valMixCrickets">0%</span>
-                    </span>
-                    <input type="range" id="rngMixCrickets" min="0" max="1" step="0.02" value="0" />
-                  </label>
-
-                  <label class="slider-row">
-                    <span class="slider-head">
-                      <span data-i18n="lblMixOcean">Coastal ocean</span>
-                      <span class="mono val" id="valMixOcean">0%</span>
-                    </span>
-                    <input type="range" id="rngMixOcean" min="0" max="1" step="0.02" value="0" />
-                  </label>
-
-                  <label class="slider-row">
-                    <span class="slider-head">
-                      <span data-i18n="lblMixFocus">Lo-Fi focus bed</span>
-                      <span class="mono val" id="valMixFocus">28%</span>
-                    </span>
-                    <input type="range" id="rngMixFocus" min="0" max="1" step="0.02" value="0.28" />
-                  </label>
-                </div>
-
-                <div class="control-group">
-                  <div class="control-label" data-i18n="lblTouchSfx">Interactive touch SFX</div>
-                  <div class="toggle-list">
-                    <label class="toggle-row toggle-row-compact">
+                  <div class="sfx-drawer" id="sfxDrawer" hidden>
+                    <label class="f-toggle-row f-toggle-dense">
                       <span data-i18n="sfxFrost">Corner frost brush</span>
-                      <input type="checkbox" class="switch" id="chkSfxFrost" checked />
+                      <input type="checkbox" class="f-switch" id="chkSfxFrost" checked />
                     </label>
-                    <label class="toggle-row toggle-row-compact">
+                    <label class="f-toggle-row f-toggle-dense">
                       <span data-i18n="sfxIcicle">Icicle snap</span>
-                      <input type="checkbox" class="switch" id="chkSfxIcicle" checked />
+                      <input type="checkbox" class="f-switch" id="chkSfxIcicle" checked />
                     </label>
-                    <label class="toggle-row toggle-row-compact">
+                    <label class="f-toggle-row f-toggle-dense">
                       <span data-i18n="sfxRipple">Click ripple chime</span>
-                      <input type="checkbox" class="switch" id="chkSfxRipple" checked />
+                      <input type="checkbox" class="f-switch" id="chkSfxRipple" checked />
                     </label>
-                    <label class="toggle-row toggle-row-compact">
+                    <label class="f-toggle-row f-toggle-dense">
                       <span data-i18n="sfxDiorama">Diorama clicks</span>
-                      <input type="checkbox" class="switch" id="chkSfxDiorama" checked />
+                      <input type="checkbox" class="f-switch" id="chkSfxDiorama" checked />
                     </label>
                   </div>
-                </div>
 
-                <p class="flyout-note" data-i18n="lblAudioNote">Synthesized live in your browser with Web Audio API — zero audio files, matching Rime.exe.</p>
+                  <div class="mixer-grid">
+                    <label class="mini-fader">
+                      <span data-i18n="lblMixRainShort">Rain</span>
+                      <input type="range" class="f-range" id="rngMixRain" min="0" max="1" step="0.02" value="0" />
+                      <span class="mono" id="valMixRain">0%</span>
+                    </label>
+                    <label class="mini-fader">
+                      <span data-i18n="lblMixFireShort">Fire</span>
+                      <input type="range" class="f-range" id="rngMixFire" min="0" max="1" step="0.02" value="0.72" />
+                      <span class="mono" id="valMixFire">72%</span>
+                    </label>
+                    <label class="mini-fader">
+                      <span data-i18n="lblMixWindShort">Wind</span>
+                      <input type="range" class="f-range" id="rngMixWind" min="0" max="1" step="0.02" value="0.36" />
+                      <span class="mono" id="valMixWind">36%</span>
+                    </label>
+                    <label class="mini-fader">
+                      <span data-i18n="lblMixNightShort">Ngt</span>
+                      <input type="range" class="f-range" id="rngMixCrickets" min="0" max="1" step="0.02" value="0" />
+                      <span class="mono" id="valMixCrickets">0%</span>
+                    </label>
+                    <label class="mini-fader">
+                      <span data-i18n="lblMixOceanShort">Sea</span>
+                      <input type="range" class="f-range" id="rngMixOcean" min="0" max="1" step="0.02" value="0" />
+                      <span class="mono" id="valMixOcean">0%</span>
+                    </label>
+                    <label class="mini-fader">
+                      <span data-i18n="lblMixFocusShort">LoFi</span>
+                      <input type="range" class="f-range" id="rngMixFocus" min="0" max="1" step="0.02" value="0.28" />
+                      <span class="mono" id="valMixFocus">28%</span>
+                    </label>
+                  </div>
+
+                  <label class="f-slider-row">
+                    <span class="f-slider-lbl" data-i18n="lblMasterVol">Volume</span>
+                    <input type="range" class="f-range" id="rngVol" min="0.05" max="1" step="0.01" value="0.52" />
+                    <span class="f-slider-val mono" id="valVol">52%</span>
+                  </label>
+                </div>
               </div>
 
-              <!-- Tab 4: Scene -->
+              <!-- Tab 3: Scene (Signature Scenes + Copy/Paste + 2-Col Diorama Cards + Placement + Widget) -->
               <div class="tab-panel" data-panel="scene">
-                <div class="control-group">
-                  <div class="control-label" data-i18n="lblDiorama">Taskbar diorama</div>
-                  <div class="chip-grid" id="dioramaGrid"></div>
+                <div class="f-card">
+                  <div class="section-row">
+                    <span class="f-sec-lbl" id="flyoutSceneHdr" data-i18n="lblSigScenes">Signature scenes</span>
+                    <div class="section-row-actions">
+                      <button type="button" class="f-pill-sm" id="btnFlyoutCopy" data-i18n="lblCopyShort">Copy</button>
+                      <button type="button" class="f-pill-sm" id="btnFlyoutPaste" data-i18n="lblPasteShort">Paste</button>
+                    </div>
+                  </div>
+                  <div class="mood-bar" id="moodScenesGrid" role="group" aria-label="Signature scenes"></div>
                 </div>
 
-                <div class="control-group">
-                  <div class="control-label" data-i18n="lblDioramaPos">Diorama position</div>
-                  <div class="seg-switch" role="group" id="dioramaPosSwitch">
-                    <button type="button" class="seg-btn is-active" data-dio-pos="0" data-i18n="posLeft">Left</button>
-                    <button type="button" class="seg-btn" data-dio-pos="1" data-i18n="posCenter">Center</button>
-                    <button type="button" class="seg-btn" data-dio-pos="2" data-i18n="posRight">Right</button>
+                <div class="diorama-cards" id="dioramaGrid"></div>
+
+                <div class="f-card">
+                  <div class="f-seg-row" id="dioramaPosSwitch">
+                    <button type="button" class="f-pill is-active" data-dio-pos="0" data-i18n="posLeft">Bottom Left</button>
+                    <button type="button" class="f-pill" data-dio-pos="1" data-i18n="posCenter">Center</button>
+                    <button type="button" class="f-pill" data-dio-pos="2" data-i18n="posRight">Bottom Right</button>
                   </div>
                 </div>
 
-                <div class="control-group">
-                  <label class="toggle-row toggle-row-boxed">
+                <div class="f-card">
+                  <label class="f-toggle-row">
                     <span data-i18n="lblWidget">Desktop clock widget</span>
-                    <input type="checkbox" class="switch" id="chkWidget" checked />
+                    <input type="checkbox" class="f-switch" id="chkWidget" checked />
                   </label>
-                  <div class="seg-switch" role="group" id="widgetStyleSwitch">
-                    <button type="button" class="seg-btn is-active" data-widget-style="0" data-i18n="styleEditorial">Editorial</button>
-                    <button type="button" class="seg-btn" data-widget-style="1" data-i18n="styleCompact">Compact</button>
-                    <button type="button" class="seg-btn" data-widget-style="2" data-i18n="styleMinimal">Minimal</button>
+                  <div class="f-seg-row" id="widgetStyleSwitch">
+                    <button type="button" class="f-pill is-active" data-widget-style="0" data-i18n="styleEditorial">Editorial</button>
+                    <button type="button" class="f-pill" data-widget-style="1" data-i18n="styleCompact">Compact</button>
+                    <button type="button" class="f-pill" data-widget-style="2" data-i18n="styleMinimal">Minimal</button>
                   </div>
-                </div>
-
-                <div class="control-group">
-                  <div class="control-label" data-i18n="lblPalette">Accent palette</div>
-                  <div class="palette-grid" id="paletteGrid"></div>
                 </div>
               </div>
 
-              <!-- Tab 5: Focus -->
+              <!-- Tab 4: Focus (Editorial Pomodoro Hero + Zen Mode Card + Session Rhythm Card) -->
               <div class="tab-panel" data-panel="focus">
-                <div class="focus-card">
-                  <div class="seg-switch" role="group" id="pomoPresetSwitch">
-                    <button type="button" class="seg-btn is-active" data-pomo-preset="classic">25/5</button>
-                    <button type="button" class="seg-btn" data-pomo-preset="deep">50/10</button>
-                    <button type="button" class="seg-btn" data-pomo-preset="sprint">15/3</button>
-                  </div>
+                <div class="f-card f-focus-hero">
+                  <div class="f-focus-kicker mono" id="flyoutFocusKicker">DEEP FOCUS · SESSION 1 / 4</div>
                   <div class="focus-timer mono" id="pomoDisplay">25:00</div>
-                  <div class="focus-actions">
-                    <button type="button" class="btn btn-primary btn-sm" id="btnPomoStart" data-i18n="lblStartTimer">Start focus</button>
-                    <button type="button" class="btn btn-secondary btn-sm" id="btnPomoReset" data-i18n="lblResetTimer">Reset</button>
-                  </div>
-                  <div class="phase-switch" role="group">
-                    <button type="button" class="phase-btn is-active" data-phase="focus" data-i18n="phaseFocus">Focus</button>
-                    <button type="button" class="phase-btn" data-phase="break" data-i18n="phaseBreak">Break</button>
+                  <div class="f-focus-prog"><span id="pomoProgFill" style="width:0%"></span></div>
+                  <div class="f-focus-dots" id="pomoDots" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+                  <div class="f-focus-btns">
+                    <button type="button" class="f-pill f-pill-accent" id="btnPomoStart" data-i18n="lblStartTimer">Start focus</button>
+                    <button type="button" class="f-pill" id="btnPomoReset" data-i18n="lblResetTimer">Reset</button>
+                    <button type="button" class="f-pill" id="btnPomoSkip" data-i18n="lblSkipShort">Skip</button>
                   </div>
                 </div>
 
-                <div class="toggle-list">
-                  <label class="toggle-row toggle-row-boxed">
-                    <span data-i18n="lblZenMode">Fullscreen Zen mode</span>
-                    <input type="checkbox" class="switch" id="chkZenMode" />
+                <div class="f-card">
+                  <button type="button" class="f-pill f-pill-accent f-pill-full" id="btnFlyoutZen" data-i18n="lblEnterZen">Enter Fullscreen Zen Mode</button>
+                  <div class="f-hairline"></div>
+                  <label class="f-toggle-row">
+                    <span data-i18n="lblZenDim">Dim wallpaper for calm contrast</span>
+                    <input type="checkbox" class="f-switch" id="chkZenDim" checked />
                   </label>
-                  <label class="toggle-row toggle-row-boxed">
+                  <label class="f-toggle-row">
+                    <span data-i18n="lblZenShowDio">Show diorama in Fullscreen Zen</span>
+                    <input type="checkbox" class="f-switch" id="chkZenDio" checked />
+                  </label>
+                  <label class="f-toggle-row">
+                    <span data-i18n="lblZenBreath">Breathing pacer halo in Break</span>
+                    <input type="checkbox" class="f-switch" id="chkZenBreath" checked />
+                  </label>
+                </div>
+
+                <div class="f-card">
+                  <div class="f-sec-lbl" data-i18n="lblSessionRhythm">Session rhythm</div>
+                  <div class="f-seg-row" id="pomoPresetSwitch">
+                    <button type="button" class="f-pill is-active" data-pomo-preset="classic">25 / 5</button>
+                    <button type="button" class="f-pill" data-pomo-preset="deep">50 / 10</button>
+                    <button type="button" class="f-pill" data-pomo-preset="sprint">15 / 3</button>
+                  </div>
+                  <div class="f-seg-row f-seg-2" id="pomoPhaseSwitch">
+                    <button type="button" class="f-pill is-active" data-phase="focus" data-i18n="phaseFocus">Focus</button>
+                    <button type="button" class="f-pill" data-phase="break" data-i18n="phaseBreak">Break</button>
+                  </div>
+                  <div class="f-hairline"></div>
+                  <label class="f-toggle-row">
                     <span data-i18n="lblBreakAtmo">Break atmosphere shift</span>
-                    <input type="checkbox" class="switch" id="chkBreakAtmo" checked />
+                    <input type="checkbox" class="f-switch" id="chkBreakAtmo" checked />
                   </label>
                 </div>
+              </div>
 
-                <p class="flyout-note" data-i18n="lblZenDesc">Clean wallpaper, live atmosphere, Pomodoro timer, and 4-4-4-4 box breathing pacer.</p>
+              <!-- Tab 5: System (Target Mode + Appearance + Language + Telemetry) -->
+              <div class="tab-panel" data-panel="system">
+                <div class="f-card">
+                  <div class="f-sec-lbl" data-i18n="lblDisplayMode">Display mode</div>
+                  <div class="f-seg-row" id="targetModeSwitch">
+                    <button type="button" class="f-pill is-active" data-target-mode="0" data-i18n="modeDesktopWide">All windows</button>
+                    <button type="button" class="f-pill" data-target-mode="2" data-i18n="modeDesktopOnly">Behind</button>
+                    <button type="button" class="f-pill" data-target-mode="1" data-i18n="modeSingleWin">Active only</button>
+                  </div>
+                </div>
+
+                <div class="f-card">
+                  <div class="f-sec-lbl" data-i18n="lblFlyoutTheme">Flyout appearance</div>
+                  <div class="f-seg-row f-seg-2" id="flyoutThemeSwitch">
+                    <button type="button" class="f-pill is-active" data-fly-theme="dark" data-i18n="themeDark">Obsidian Dark</button>
+                    <button type="button" class="f-pill" data-fly-theme="light" data-i18n="themeLight">Alabaster Light</button>
+                  </div>
+                </div>
+
+                <div class="f-card">
+                  <div class="f-sec-lbl" data-i18n="lblUiLang">Interface language</div>
+                  <div class="f-seg-row f-seg-2" id="flyoutLangSwitch">
+                    <button type="button" class="f-pill is-active" data-fly-lang="en">English</button>
+                    <button type="button" class="f-pill" data-fly-lang="tr">Türkçe</button>
+                  </div>
+                </div>
+
+                <div class="f-card">
+                  <div class="f-sec-lbl" data-i18n="lblBuildInfo">Runtime telemetry</div>
+                  <div class="f-meta-list mono">
+                    <div><span>Version</span><span>v1.4.2</span></div>
+                    <div><span>Binary</span><span>1.05 MB · 0 DLLs</span></div>
+                    <div><span>Compositor</span><span>D3D11 + DirectComp</span></div>
+                    <div><span>Audio</span><span>WASAPI 6-ch DSP</span></div>
+                  </div>
+                </div>
               </div>
             </div>
           </aside>

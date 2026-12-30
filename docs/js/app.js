@@ -1,5 +1,6 @@
 import {
   WEATHER_KINDS,
+  PRESETS,
   DIORAMA_SCENES,
   THEME_PALETTES,
   MOOD_SCENES,
@@ -14,21 +15,28 @@ const $ = (id) => document.getElementById(id);
 
 let currentLang = (navigator.language && navigator.language.toLowerCase().startsWith('tr')) ? 'tr' : 'en';
 let activeMoodId = 'alpine';
+let activePresetId = 'heavy_snow';
+let flyoutTheme = 'dark';
+let autoCycleTimer = null;
+let paused = false;
+
 let state = {
   ...MOOD_SCENES[0].state,
   targetMode: 0,
   typingBreeze: true,
   widgetStyle: 0,
   pomoBreakAtmosphere: true,
+  zenDimWallpaper: true,
+  zenShowDiorama: true,
+  zenBreathingPacer: true,
   sfxFrostWipe: true,
   sfxIcicleSnap: true,
   sfxClickRipple: true,
   sfxDiorama: true
 };
 
-// Saved pre-break weather fields for Phase-Linked Break Atmosphere (matches src/main.cpp)
 let preBreakSnapshot = null;
-let pomoPreset = 'classic'; // classic 25/5 | deep 50/10 | sprint 15/3
+let pomoPreset = 'classic';
 let pomoTimer = null;
 
 const dsp = new WebAmbientDsp();
@@ -40,13 +48,175 @@ const sim = new RimeDesktopSim($('rimeCanvas'), dsp, {
   onSkipPhase: () => advancePomodoroPhase(true),
   onExitZen: () => syncZenUi(false),
   onTrayClick: () => {
-    const fly = document.querySelector('.flyout');
+    const fly = $('rimeFlyout');
     if (fly) {
       fly.classList.add('is-highlighted');
       window.setTimeout(() => fly.classList.remove('is-highlighted'), 700);
     }
   }
 });
+
+// ============================================================================
+// Living Hero Card Mini-Particle Canvas (mirrors headerParticles_ in tray_ui.cpp)
+// ============================================================================
+const heroCanvas = $('flyoutHeroCanvas');
+const heroCtx = heroCanvas.getContext('2d');
+const heroParticles = Array.from({ length: 28 }, (_, i) => ({
+  x: (i * 19) % 340,
+  y: (i * 13) % 82,
+  vx: (Math.random() - 0.5) * 14,
+  vy: 14 + Math.random() * 20,
+  size: 1.2 + Math.random() * 1.8,
+  alpha: 0.35 + Math.random() * 0.55,
+  phase: Math.random() * 6.28
+}));
+
+function getHeroIconSvg(kind, lightning) {
+  if (kind === 1) {
+    return lightning
+      ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16.3A4.5 4.5 0 0 1 7.5 8a5.5 5.5 0 0 1 10.6 1.5A3.5 3.5 0 0 1 17.5 16"/><path d="M13 12l-2.5 5H14l-2 4.5"/></svg>'
+      : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15.5A4.5 4.5 0 0 1 7.5 7a5.5 5.5 0 0 1 10.6 1.5A3.5 3.5 0 0 1 17.5 15.5"/><path d="M8 18v3"/><path d="M12 18v3"/><path d="M16 18v3"/></svg>';
+  }
+  if (kind === 2) {
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M11 20A7 7 0 0 1 4 13c0-5 7-9 15-9 0 8-4 16-8 16z"/><path d="M4 20l9-9"/></svg>';
+  }
+  if (kind === 3) {
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2.2"/><circle cx="12" cy="6.8" r="2.6"/><circle cx="17" cy="10.4" r="2.6"/><circle cx="15.1" cy="16.2" r="2.6"/><circle cx="8.9" cy="16.2" r="2.6"/><circle cx="7" cy="10.4" r="2.6"/></svg>';
+  }
+  if (kind === 4) {
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3q1 4 4 6.5t3 5.5a7 7 0 1 1-14 0c0-2 1-3.5 2.5-5 0 1.5 1 2.5 2 2.5.5-2.5 1.5-5.5 2.5-9.5z"/></svg>';
+  }
+  if (kind === 6) {
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 15c3-4 6-4 9 0s6 4 9 0"/><path d="M3 10c3-4 6-4 9 0s6 4 9 0"/></svg>';
+  }
+  if (kind === 7 || kind === 9) {
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="9.5" cy="10.5" r="4.5"/><circle cx="16.5" cy="15.5" r="3"/></svg>';
+  }
+  if (kind === 5) {
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M12 3v18"/><path d="M3 12h18"/><circle cx="12" cy="12" r="2.5"/></svg>';
+  }
+  // Snow / Dandelion crystal
+  return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><line x1="12" y1="3.5" x2="12" y2="20.5"/><line x1="4.6" y1="7.75" x2="19.4" y2="16.25"/><line x1="19.4" y1="7.75" x2="4.6" y2="16.25"/><circle cx="12" cy="12" r="2"/></svg>';
+}
+
+function updateHeroGradient(kind) {
+  const darkMap = {
+    0: 'linear-gradient(145deg, rgba(32, 62, 96, 0.88) 0%, rgba(20, 23, 30, 0.90) 100%)',
+    1: 'linear-gradient(145deg, rgba(24, 52, 86, 0.90) 0%, rgba(18, 22, 32, 0.92) 100%)',
+    2: 'linear-gradient(145deg, rgba(84, 42, 22, 0.86) 0%, rgba(24, 21, 22, 0.90) 100%)',
+    3: 'linear-gradient(145deg, rgba(86, 36, 62, 0.86) 0%, rgba(24, 20, 28, 0.90) 100%)',
+    4: 'linear-gradient(145deg, rgba(92, 38, 16, 0.88) 0%, rgba(24, 19, 18, 0.92) 100%)',
+    5: 'linear-gradient(145deg, rgba(38, 44, 88, 0.88) 0%, rgba(18, 20, 30, 0.92) 100%)',
+    6: 'linear-gradient(145deg, rgba(16, 78, 66, 0.88) 0%, rgba(18, 24, 30, 0.92) 100%)',
+    7: 'linear-gradient(145deg, rgba(46, 68, 28, 0.86) 0%, rgba(20, 23, 22, 0.92) 100%)',
+    8: 'linear-gradient(145deg, rgba(48, 62, 74, 0.86) 0%, rgba(22, 24, 28, 0.92) 100%)',
+    9: 'linear-gradient(145deg, rgba(78, 52, 26, 0.86) 0%, rgba(24, 20, 18, 0.92) 100%)'
+  };
+  const lightMap = {
+    0: 'linear-gradient(145deg, rgba(196, 224, 248, 0.94) 0%, rgba(248, 250, 252, 0.92) 100%)',
+    1: 'linear-gradient(145deg, rgba(186, 212, 242, 0.94) 0%, rgba(245, 248, 252, 0.92) 100%)',
+    2: 'linear-gradient(145deg, rgba(248, 216, 188, 0.94) 0%, rgba(252, 248, 244, 0.92) 100%)',
+    3: 'linear-gradient(145deg, rgba(248, 206, 228, 0.94) 0%, rgba(252, 247, 250, 0.92) 100%)',
+    4: 'linear-gradient(145deg, rgba(250, 212, 184, 0.94) 0%, rgba(252, 247, 244, 0.92) 100%)',
+    5: 'linear-gradient(145deg, rgba(208, 214, 248, 0.94) 0%, rgba(247, 248, 252, 0.92) 100%)',
+    6: 'linear-gradient(145deg, rgba(184, 236, 222, 0.94) 0%, rgba(245, 252, 250, 0.92) 100%)',
+    7: 'linear-gradient(145deg, rgba(220, 238, 192, 0.94) 0%, rgba(248, 252, 244, 0.92) 100%)',
+    8: 'linear-gradient(145deg, rgba(214, 226, 236, 0.94) 0%, rgba(248, 250, 252, 0.92) 100%)',
+    9: 'linear-gradient(145deg, rgba(248, 226, 194, 0.94) 0%, rgba(252, 249, 244, 0.92) 100%)'
+  };
+  const card = $('flyoutHeroCard');
+  if (card) {
+    card.style.background = (flyoutTheme === 'light' ? lightMap : darkMap)[kind] || darkMap[0];
+  }
+}
+
+function tickHeroAndVu() {
+  // 1. Animate mini particles inside Living Hero Card
+  const rect = heroCanvas.getBoundingClientRect();
+  if (rect.width > 10 && rect.height > 10) {
+    const w = Math.round(rect.width);
+    const h = Math.round(rect.height);
+    if (heroCanvas.width !== w || heroCanvas.height !== h) {
+      heroCanvas.width = w;
+      heroCanvas.height = h;
+    }
+    heroCtx.clearRect(0, 0, w, h);
+    const k = state.kind;
+    const isLight = flyoutTheme === 'light';
+    const dt = paused ? 0 : 0.016;
+
+    for (const p of heroParticles) {
+      if (k === 4) {
+        p.y -= p.vy * dt * 0.9;
+        p.x += (state.windDirection * 18 + Math.sin(sim.time * 2 + p.phase) * 8) * dt;
+        if (p.y < -4) { p.y = h + 4; p.x = Math.random() * w; }
+      } else if (k === 7 || k === 9) {
+        p.x += Math.sin(sim.time + p.phase) * 10 * dt;
+        p.y += Math.cos(sim.time * 0.8 + p.phase) * 8 * dt;
+        if (p.x < -8) p.x = w + 8; if (p.x > w + 8) p.x = -8;
+        if (p.y < -8) p.y = h + 8; if (p.y > h + 8) p.y = -8;
+      } else {
+        p.x += (state.windDirection * 32 + Math.sin(sim.time * 1.5 + p.phase) * 9) * dt;
+        p.y += (k === 1 ? p.vy * 4.2 : p.vy * 0.95) * dt;
+        if (p.y > h + 6) { p.y = -6; p.x = Math.random() * w; }
+        if (p.x > w + 8) p.x = -6; if (p.x < -8) p.x = w + 6;
+      }
+
+      const opa = (paused ? 0.25 : 0.68) * p.alpha;
+      if (k === 1) {
+        heroCtx.strokeStyle = isLight ? `rgba(38, 108, 198, ${opa})` : `rgba(186, 230, 253, ${opa})`;
+        heroCtx.lineWidth = 1;
+        heroCtx.beginPath();
+        heroCtx.moveTo(p.x, p.y);
+        heroCtx.lineTo(p.x - state.windDirection * 4, p.y - 8);
+        heroCtx.stroke();
+      } else if (k === 3) {
+        heroCtx.fillStyle = `rgba(244, 114, 182, ${opa})`;
+        heroCtx.beginPath(); heroCtx.ellipse(p.x, p.y, p.size * 1.3, p.size * 0.75, p.phase, 0, Math.PI * 2); heroCtx.fill();
+      } else if (k === 2) {
+        heroCtx.fillStyle = `rgba(234, 88, 12, ${opa})`;
+        heroCtx.beginPath(); heroCtx.ellipse(p.x, p.y, p.size * 1.4, p.size * 0.8, p.phase, 0, Math.PI * 2); heroCtx.fill();
+      } else if (k === 4) {
+        heroCtx.fillStyle = `rgba(249, 115, 22, ${opa})`;
+        heroCtx.beginPath(); heroCtx.arc(p.x, p.y, p.size, 0, Math.PI * 2); heroCtx.fill();
+      } else if (k === 6) {
+        heroCtx.fillStyle = `rgba(52, 211, 153, ${opa * 0.7})`;
+        heroCtx.beginPath(); heroCtx.ellipse(p.x, p.y, p.size * 2.2, p.size, 0, 0, Math.PI * 2); heroCtx.fill();
+      } else if (k === 7) {
+        const fl = 0.35 + 0.65 * Math.abs(Math.sin(sim.time * 2 + p.phase));
+        heroCtx.fillStyle = `rgba(190, 242, 100, ${opa * fl})`;
+        heroCtx.beginPath(); heroCtx.arc(p.x, p.y, p.size * 1.3, 0, Math.PI * 2); heroCtx.fill();
+      } else if (k === 9) {
+        heroCtx.fillStyle = `rgba(253, 186, 116, ${opa * 0.42})`;
+        heroCtx.beginPath(); heroCtx.arc(p.x, p.y, p.size * 2.8, 0, Math.PI * 2); heroCtx.fill();
+      } else {
+        heroCtx.fillStyle = isLight ? `rgba(56, 128, 206, ${opa * 0.8})` : `rgba(240, 248, 255, ${opa})`;
+        heroCtx.beginPath(); heroCtx.arc(p.x, p.y, p.size, 0, Math.PI * 2); heroCtx.fill();
+      }
+    }
+  }
+
+  // 2. Live 8-bar mini VU meter inside Effects -> Audio card
+  const vuBars = $('miniVuMeter') ? $('miniVuMeter').children : [];
+  if (vuBars.length === 8) {
+    for (let i = 0; i < 8; i++) {
+      const lvl = state.audioReactive ? (sim.audioBands[i * 3] || 0.12) : 0.12;
+      vuBars[i].style.height = `${Math.round(2 + lvl * 11)}px`;
+      vuBars[i].style.opacity = state.audioReactive ? String(0.55 + lvl * 0.45) : '0.25';
+    }
+  }
+
+  requestAnimationFrame(tickHeroAndVu);
+}
+
+function updateRangeFill(input) {
+  if (!input) return;
+  const min = Number(input.min || 0);
+  const max = Number(input.max || 100);
+  const val = Number(input.value || 0);
+  const pct = max > min ? ((val - min) / (max - min)) * 100 : 0;
+  input.style.setProperty('--pct', `${Math.max(0, Math.min(100, pct)).toFixed(1)}%`);
+}
 
 function applyAccentColor(paletteId) {
   const pal = THEME_PALETTES.find((p) => p.id === paletteId) || THEME_PALETTES[0];
@@ -55,73 +225,94 @@ function applyAccentColor(paletteId) {
 
 function updateLiveReadout() {
   const kindObj = WEATHER_KINDS.find((w) => w.id === state.kind) || WEATHER_KINDS[0];
+  const presetObj = PRESETS.find((p) => p.id === activePresetId);
   const moodObj = MOOD_SCENES.find((m) => m.id === activeMoodId);
   const kindLabel = currentLang === 'tr' ? kindObj.tr : kindObj.en;
-  const moodLabel = moodObj ? (currentLang === 'tr' ? moodObj.tr : moodObj.en) : (currentLang === 'tr' ? 'Özel' : 'Custom');
+  const heroLabel = presetObj
+    ? (currentLang === 'tr' ? presetObj.tr : presetObj.en)
+    : (moodObj ? (currentLang === 'tr' ? moodObj.tr : moodObj.en) : kindLabel);
+  const moodLabel = moodObj ? (currentLang === 'tr' ? moodObj.tr : moodObj.en) : heroLabel;
   const modeSuffix = state.targetMode === 2
     ? ` · ${t('modeDesktopOnly')}`
     : (state.targetMode === 1 ? ` · ${t('modeSingleWin')}` : '');
   const fps = Math.max(30, Math.min(240, Math.round(sim.fpsSmoothed)));
+
   $('monitorReadout').textContent = `${moodLabel} · ${kindLabel}${modeSuffix} · ${fps} Hz`;
-  $('flyoutActiveMode').textContent = kindLabel;
+  $('flyoutActiveMode').textContent = heroLabel;
+  $('flyoutHeroIcon').innerHTML = getHeroIconSvg(state.kind, state.stormLightning);
+
+  if (paused) {
+    $('flyoutHeroSub').textContent = currentLang === 'tr' ? 'Duraklatıldı · %0 GPU' : 'Paused · 0% GPU';
+  } else if (state.targetMode === 2) {
+    $('flyoutHeroSub').textContent = currentLang === 'tr'
+      ? `${Math.round(state.particleCount)} parçacık · Arkada · ${fps} Hz`
+      : `${Math.round(state.particleCount)} particles · Desktop only · ${fps} Hz`;
+  } else {
+    $('flyoutHeroSub').textContent = currentLang === 'tr'
+      ? `${Math.round(state.particleCount)} parçacık · ${fps} Hz doğal`
+      : `${Math.round(state.particleCount)} particles · ${fps} Hz native`;
+  }
+  updateHeroGradient(state.kind);
   $('btnStrikeLightning').hidden = !state.stormLightning;
 }
 
 function syncControlsFromState() {
-  // Mood buttons
-  document.querySelectorAll('.mood-btn[data-mood]').forEach((btn) => {
+  document.querySelectorAll('#weatherPresetGrid .f-pill').forEach((btn) => {
+    btn.classList.toggle('is-active', btn.dataset.preset === activePresetId);
+  });
+  document.querySelectorAll('#moodScenesGrid .f-pill').forEach((btn) => {
     btn.classList.toggle('is-active', btn.dataset.mood === activeMoodId);
   });
-
-  // Target Mode
-  document.querySelectorAll('#targetModeSwitch .seg-btn').forEach((btn) => {
+  document.querySelectorAll('#targetModeSwitch .f-pill').forEach((btn) => {
     btn.classList.toggle('is-active', Number(btn.dataset.targetMode) === (state.targetMode ?? 0));
   });
-
-  // Weather kinds
-  document.querySelectorAll('#weatherKindGrid .chip-btn').forEach((btn) => {
-    btn.classList.toggle('is-active', Number(btn.dataset.kind) === state.kind);
-  });
-
-  // Dioramas & Position
-  document.querySelectorAll('#dioramaGrid .chip-btn').forEach((btn) => {
+  document.querySelectorAll('#dioramaGrid .dio-card').forEach((btn) => {
     btn.classList.toggle('is-active', Number(btn.dataset.diorama) === state.dioramaScene);
   });
-  document.querySelectorAll('#dioramaPosSwitch .seg-btn').forEach((btn) => {
+  document.querySelectorAll('#dioramaPosSwitch .f-pill').forEach((btn) => {
     btn.classList.toggle('is-active', Number(btn.dataset.dioPos) === (state.dioramaPos ?? 0));
   });
-
-  // Widget Style & Viz Style
-  document.querySelectorAll('#widgetStyleSwitch .seg-btn').forEach((btn) => {
+  document.querySelectorAll('#widgetStyleSwitch .f-pill').forEach((btn) => {
     btn.classList.toggle('is-active', Number(btn.dataset.widgetStyle) === (state.widgetStyle ?? 0));
   });
-  document.querySelectorAll('#vizStyleSwitch .seg-btn').forEach((btn) => {
+  document.querySelectorAll('#vizStyleSwitch .f-pill').forEach((btn) => {
     btn.classList.toggle('is-active', Number(btn.dataset.vizStyle) === (state.audioVizStyle ?? 0));
   });
-  $('vizStyleGroup').hidden = !state.audioReactive;
-
-  // Palettes
-  document.querySelectorAll('#paletteGrid .mood-btn').forEach((btn) => {
+  document.querySelectorAll('#paletteGrid .swatch-btn').forEach((btn) => {
     btn.classList.toggle('is-active', Number(btn.dataset.palette) === state.themePalette);
   });
+  document.querySelectorAll('#flyoutThemeSwitch .f-pill').forEach((btn) => {
+    btn.classList.toggle('is-active', btn.dataset.flyTheme === flyoutTheme);
+  });
+  document.querySelectorAll('#flyoutLangSwitch .f-pill').forEach((btn) => {
+    btn.classList.toggle('is-active', btn.dataset.flyLang === currentLang);
+  });
 
-  // Sliders
-  $('rngDensity').value = state.particleCount;
-  $('valDensity').textContent = String(Math.round(state.particleCount));
+  // Sliders + filled accent tracks
+  const setSlider = (id, val, labelId, text) => {
+    const el = $(id);
+    if (!el) return;
+    el.value = val;
+    updateRangeFill(el);
+    if (labelId && $(labelId)) $(labelId).textContent = text;
+  };
+  setSlider('rngDensity', state.particleCount, 'valDensity', String(Math.round(state.particleCount)));
+  setSlider('rngSpeed', state.fallSpeed.toFixed(2), 'valSpeed', `${state.fallSpeed.toFixed(2)}×`);
+  setSlider('rngWind', state.windDirection.toFixed(2), 'valWind', `${state.windDirection >= 0 ? '+' : ''}${state.windDirection.toFixed(2)}`);
+  setSlider('rngGust', (state.gustiness ?? 0.26).toFixed(2), 'valGust', `${Math.round((state.gustiness ?? 0.26) * 100)}%`);
+  setSlider('rngSize', (state.particleSize ?? 1.0).toFixed(2), 'valSize', `${(state.particleSize ?? 1.0).toFixed(2)}×`);
+  setSlider('rngOpacity', (state.particleOpacity ?? 0.92).toFixed(2), 'valOpacity', `${Math.round((state.particleOpacity ?? 0.92) * 100)}%`);
+  setSlider('rngAccum', (state.accumSpeed ?? 1.15).toFixed(2), 'valAccum', `${(state.accumSpeed ?? 1.15).toFixed(2)}×`);
 
-  $('rngWind').value = state.windDirection.toFixed(2);
-  $('valWind').textContent = `${state.windDirection >= 0 ? '+' : ''}${state.windDirection.toFixed(2)}`;
+  setSlider('rngVol', state.ambientSoundVolume.toFixed(2), 'valVol', `${Math.round(state.ambientSoundVolume * 100)}%`);
+  setSlider('rngMixRain', state.ambientMixRain.toFixed(2), 'valMixRain', `${Math.round(state.ambientMixRain * 100)}%`);
+  setSlider('rngMixFire', state.ambientMixFire.toFixed(2), 'valMixFire', `${Math.round(state.ambientMixFire * 100)}%`);
+  setSlider('rngMixWind', state.ambientMixWind.toFixed(2), 'valMixWind', `${Math.round(state.ambientMixWind * 100)}%`);
+  setSlider('rngMixCrickets', state.ambientMixCrickets.toFixed(2), 'valMixCrickets', `${Math.round(state.ambientMixCrickets * 100)}%`);
+  setSlider('rngMixOcean', state.ambientMixOcean.toFixed(2), 'valMixOcean', `${Math.round(state.ambientMixOcean * 100)}%`);
+  setSlider('rngMixFocus', state.ambientMixFocus.toFixed(2), 'valMixFocus', `${Math.round(state.ambientMixFocus * 100)}%`);
 
-  $('rngGust').value = (state.gustiness ?? 0.26).toFixed(2);
-  $('valGust').textContent = `${Math.round((state.gustiness ?? 0.26) * 100)}%`;
-
-  $('rngSpeed').value = state.fallSpeed.toFixed(2);
-  $('valSpeed').textContent = `${state.fallSpeed.toFixed(2)}x`;
-
-  $('rngAccum').value = (state.accumSpeed ?? 1.0).toFixed(2);
-  $('valAccum').textContent = `${(state.accumSpeed ?? 1.0).toFixed(2)}x`;
-
-  // Effect toggles
+  // Switches
   $('chkFrost').checked = !!state.rimeFrost;
   $('chkBottomSnow').checked = !!state.bottomEdgeSnow;
   $('chkIcicles').checked = !!state.icicles;
@@ -134,36 +325,15 @@ function syncControlsFromState() {
   $('chkAudioReact').checked = !!state.audioReactive;
   $('chkWidget').checked = !!state.desktopWidget;
   $('chkBreakAtmo').checked = !!state.pomoBreakAtmosphere;
+  $('chkZenDim').checked = !!state.zenDimWallpaper;
+  $('chkZenDio').checked = !!state.zenShowDiorama;
+  $('chkZenBreath').checked = !!state.zenBreathingPacer;
 
-  // Granular touch SFX
   $('chkSfxFrost').checked = !!state.sfxFrostWipe;
   $('chkSfxIcicle').checked = !!state.sfxIcicleSnap;
   $('chkSfxRipple').checked = !!state.sfxClickRipple;
   $('chkSfxDiorama').checked = !!state.sfxDiorama;
 
-  // Audio sliders
-  $('rngVol').value = state.ambientSoundVolume.toFixed(2);
-  $('valVol').textContent = `${Math.round(state.ambientSoundVolume * 100)}%`;
-
-  $('rngMixRain').value = state.ambientMixRain.toFixed(2);
-  $('valMixRain').textContent = `${Math.round(state.ambientMixRain * 100)}%`;
-
-  $('rngMixFire').value = state.ambientMixFire.toFixed(2);
-  $('valMixFire').textContent = `${Math.round(state.ambientMixFire * 100)}%`;
-
-  $('rngMixWind').value = state.ambientMixWind.toFixed(2);
-  $('valMixWind').textContent = `${Math.round(state.ambientMixWind * 100)}%`;
-
-  $('rngMixCrickets').value = state.ambientMixCrickets.toFixed(2);
-  $('valMixCrickets').textContent = `${Math.round(state.ambientMixCrickets * 100)}%`;
-
-  $('rngMixOcean').value = state.ambientMixOcean.toFixed(2);
-  $('valMixOcean').textContent = `${Math.round(state.ambientMixOcean * 100)}%`;
-
-  $('rngMixFocus').value = state.ambientMixFocus.toFixed(2);
-  $('valMixFocus').textContent = `${Math.round(state.ambientMixFocus * 100)}%`;
-
-  // Push to sim, DSP, accent & RIME1 code
   applyAccentColor(state.themePalette);
   sim.setState(state);
   dsp.applyState({
@@ -184,16 +354,53 @@ function syncControlsFromState() {
 }
 
 function buildDynamicGrids() {
+  // 13 real Rime Presets in Weather tab
+  const pGrid = $('weatherPresetGrid');
+  pGrid.innerHTML = '';
+  for (const pr of PRESETS) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'f-pill f-pill-left';
+    btn.dataset.preset = pr.id;
+    btn.innerHTML = `<span class="mood-dot" style="background:${pr.dot}"></span><span>${currentLang === 'tr' ? pr.tr : pr.en}</span>`;
+    btn.addEventListener('click', () => {
+      activePresetId = pr.id;
+      activeMoodId = '';
+      preBreakSnapshot = null;
+      state = { ...state, ...pr.patch };
+      syncControlsFromState();
+    });
+    pGrid.appendChild(btn);
+  }
+
+  // 7 Color Mood Swatches in Effects tab
+  const palGrid = $('paletteGrid');
+  palGrid.innerHTML = '';
+  for (const p of THEME_PALETTES) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'swatch-btn';
+    btn.dataset.palette = String(p.id);
+    btn.innerHTML = `<span class="swatch-dot" style="background:${p.accent}"></span><span>${currentLang === 'tr' ? p.shortTr : p.shortEn}</span>`;
+    btn.addEventListener('click', () => {
+      state.themePalette = p.id;
+      syncControlsFromState();
+    });
+    palGrid.appendChild(btn);
+  }
+
+  // 6 Signature Mood Scenes in Scene tab
   const moodGrid = $('moodScenesGrid');
   moodGrid.innerHTML = '';
   for (const m of MOOD_SCENES) {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'mood-btn';
+    btn.className = 'f-pill f-pill-left';
     btn.dataset.mood = m.id;
     btn.innerHTML = `<span class="mood-dot" style="background:${m.dot}"></span><span>${currentLang === 'tr' ? m.tr : m.en}</span>`;
     btn.addEventListener('click', () => {
       activeMoodId = m.id;
+      activePresetId = '';
       preBreakSnapshot = null;
       state = {
         ...state,
@@ -209,32 +416,19 @@ function buildDynamicGrids() {
     moodGrid.appendChild(btn);
   }
 
-  const wxGrid = $('weatherKindGrid');
-  wxGrid.innerHTML = '';
-  for (const w of WEATHER_KINDS) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'chip-btn';
-    btn.dataset.kind = String(w.id);
-    btn.textContent = currentLang === 'tr' ? w.tr : w.en;
-    btn.addEventListener('click', () => {
-      activeMoodId = '';
-      preBreakSnapshot = null;
-      state.kind = w.id;
-      if (w.id === 1 && !state.windowDroplets) state.windowDroplets = true;
-      syncControlsFromState();
-    });
-    wxGrid.appendChild(btn);
-  }
-
+  // 2-Col Rich Taskbar Diorama Cards in Scene tab
   const dioGrid = $('dioramaGrid');
   dioGrid.innerHTML = '';
   for (const d of DIORAMA_SCENES) {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'chip-btn';
+    btn.className = 'dio-card';
     btn.dataset.diorama = String(d.id);
-    btn.textContent = currentLang === 'tr' ? d.tr : d.en;
+    btn.style.setProperty('--dio-dot', d.dot);
+    btn.innerHTML = `
+      <span class="dio-card-top"><span class="mood-dot" style="background:${d.dot}"></span><span>${currentLang === 'tr' ? d.tr : d.en}</span></span>
+      <span class="dio-card-desc">${currentLang === 'tr' ? d.descTr : d.descEn}</span>
+    `;
     btn.addEventListener('click', () => {
       activeMoodId = '';
       state.dioramaScene = d.id;
@@ -242,22 +436,29 @@ function buildDynamicGrids() {
     });
     dioGrid.appendChild(btn);
   }
+}
 
-  const palGrid = $('paletteGrid');
-  palGrid.innerHTML = '';
-  for (const p of THEME_PALETTES) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'mood-btn';
-    btn.dataset.palette = String(p.id);
-    btn.innerHTML = `<span class="mood-dot" style="background:${p.accent}"></span><span>${currentLang === 'tr' ? p.tr : p.en}</span>`;
-    btn.addEventListener('click', () => {
-      activeMoodId = '';
-      state.themePalette = p.id;
-      syncControlsFromState();
-    });
-    palGrid.appendChild(btn);
-  }
+function switchTab(targetName) {
+  const rail = document.querySelector('.flyout-tabs');
+  document.querySelectorAll('.tab-btn').forEach((b) => {
+    const active = b.dataset.tab === targetName;
+    b.classList.toggle('is-active', active);
+    b.setAttribute('aria-selected', String(active));
+    if (active && rail) {
+      rail.style.setProperty('--tab-idx', b.dataset.tabIdx || '0');
+    }
+  });
+  document.querySelectorAll('.tab-panel').forEach((p) => {
+    p.classList.toggle('is-active', p.dataset.panel === targetName);
+  });
+}
+
+function setFlyoutTheme(mode) {
+  flyoutTheme = mode;
+  $('rimeFlyout').classList.toggle('is-light', mode === 'light');
+  $('btnHeroTheme').classList.toggle('is-active', mode === 'light');
+  updateHeroGradient(state.kind);
+  syncControlsFromState();
 }
 
 function applyLanguage(lang) {
@@ -268,7 +469,6 @@ function applyLanguage(lang) {
   document.querySelectorAll('.lang-btn').forEach((btn) => {
     btn.classList.toggle('is-active', btn.dataset.lang === lang);
   });
-
   document.querySelectorAll('[data-i18n]').forEach((el) => {
     const key = el.getAttribute('data-i18n');
     if (key) el.textContent = t(key);
@@ -277,9 +477,11 @@ function applyLanguage(lang) {
   $('inpSceneCode').placeholder = t('sharePlaceholder');
   $('lblSoundBtn').textContent = dsp.running ? t('demoSoundOn') : t('demoSoundOff');
   $('lblZenBtn').textContent = sim.zenMode ? t('demoExitZen') : t('demoZenBtn');
+  $('btnFlyoutZen').textContent = sim.zenMode ? t('lblExitZenFull') : t('lblEnterZen');
   $('btnPomoStart').textContent = sim.pomodoro.running ? t('lblPauseTimer') : t('lblStartTimer');
 
   buildDynamicGrids();
+  updatePomoDisplay();
   syncControlsFromState();
 }
 
@@ -299,9 +501,9 @@ async function toggleSound(forceState) {
 
 function syncZenUi(enabled) {
   sim.setZenMode(enabled);
-  $('chkZenMode').checked = enabled;
   $('btnToggleZen').classList.toggle('is-active', enabled);
   $('lblZenBtn').textContent = enabled ? t('demoExitZen') : t('demoZenBtn');
+  $('btnFlyoutZen').textContent = enabled ? t('lblExitZenFull') : t('lblEnterZen');
 }
 
 function getPomoDurations() {
@@ -315,6 +517,18 @@ function updatePomoDisplay() {
   const mm = String(Math.floor(rem / 60)).padStart(2, '0');
   const ss = String(rem % 60).padStart(2, '0');
   $('pomoDisplay').textContent = `${mm}:${ss}`;
+
+  const prog = 1 - rem / Math.max(1, sim.pomodoro.totalSec);
+  $('pomoProgFill').style.width = `${Math.round(Math.max(0, Math.min(1, prog)) * 100)}%`;
+
+  const dots = $('pomoDots').children;
+  for (let i = 0; i < dots.length; i++) {
+    dots[i].classList.toggle('is-lit', i < sim.pomodoro.completed);
+  }
+  const sess = Math.min(4, (sim.pomodoro.completed % 4) + 1);
+  $('flyoutFocusKicker').textContent = sim.pomodoro.phase === 'break'
+    ? (currentLang === 'tr' ? 'KISA MOLA · DİNLEN' : 'SHORT BREAK · REST')
+    : (currentLang === 'tr' ? `DERİN ODAK · OTURUM ${sess} / 4` : `DEEP FOCUS · SESSION ${sess} / 4`);
 }
 
 function applyBreakAtmosphereIfEnabled() {
@@ -326,17 +540,19 @@ function applyBreakAtmosphereIfEnabled() {
     windDirection: state.windDirection,
     gustiness: state.gustiness,
     stormLightning: state.stormLightning,
-    activeMoodId
+    activeMoodId,
+    activePresetId
   };
   const hr = new Date().getHours();
   const isDay = hr >= 7 && hr < 19;
-  state.kind = isDay ? 3 : 7; // Sakura by day, Fireflies at night (matches Rime.exe!)
+  state.kind = isDay ? 3 : 7;
   state.particleCount = isDay ? 220 : 140;
   state.fallSpeed = isDay ? 0.68 : 0.62;
   state.windDirection = isDay ? 0.24 : 0.08;
   state.gustiness = isDay ? 0.36 : 0.24;
   state.stormLightning = false;
   activeMoodId = '';
+  activePresetId = isDay ? 'sakura' : 'fireflies';
   syncControlsFromState();
 }
 
@@ -349,6 +565,7 @@ function restorePreBreakAtmosphere() {
   state.gustiness = preBreakSnapshot.gustiness;
   state.stormLightning = preBreakSnapshot.stormLightning;
   activeMoodId = preBreakSnapshot.activeMoodId;
+  activePresetId = preBreakSnapshot.activePresetId;
   preBreakSnapshot = null;
   syncControlsFromState();
 }
@@ -358,14 +575,11 @@ function setPomoPhase(phase, playBurst = false) {
   sim.pomodoro.phase = phase;
   sim.pomodoro.totalSec = phase === 'break' ? dur.breakSec : dur.focus;
   sim.pomodoro.remainingSec = sim.pomodoro.totalSec;
-  document.querySelectorAll('.phase-btn').forEach((b) => {
+  document.querySelectorAll('#pomoPhaseSwitch .f-pill').forEach((b) => {
     b.classList.toggle('is-active', b.dataset.phase === phase);
   });
-  if (phase === 'break') {
-    applyBreakAtmosphereIfEnabled();
-  } else {
-    restorePreBreakAtmosphere();
-  }
+  if (phase === 'break') applyBreakAtmosphereIfEnabled();
+  else restorePreBreakAtmosphere();
   if (playBurst) sim.triggerCelebrationBurst();
   updatePomoDisplay();
 }
@@ -403,38 +617,75 @@ function bindUi() {
   document.querySelectorAll('.lang-btn').forEach((btn) => {
     btn.addEventListener('click', () => applyLanguage(btn.dataset.lang));
   });
-
-  // 5-Tab navigation
-  document.querySelectorAll('.tab-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const target = btn.dataset.tab;
-      document.querySelectorAll('.tab-btn').forEach((b) => {
-        const active = b.dataset.tab === target;
-        b.classList.toggle('is-active', active);
-        b.setAttribute('aria-selected', String(active));
-      });
-      document.querySelectorAll('.tab-panel').forEach((p) => {
-        p.classList.toggle('is-active', p.dataset.panel === target);
-      });
-    });
+  document.querySelectorAll('#flyoutLangSwitch .f-pill').forEach((btn) => {
+    btn.addEventListener('click', () => applyLanguage(btn.dataset.flyLang));
   });
 
-  // Target Mode
-  document.querySelectorAll('#targetModeSwitch .seg-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.targetMode = Number(btn.dataset.targetMode);
+  // Hero 4 icon buttons
+  $('btnHeroFocus').addEventListener('click', () => switchTab('focus'));
+  $('btnHeroPause').addEventListener('click', () => {
+    paused = !paused;
+    sim.setPaused(paused);
+    $('btnHeroPause').classList.toggle('is-active', paused);
+    $('icoHeroPause').innerHTML = paused
+      ? '<polygon points="7,5 19,12 7,19"/>'
+      : '<rect x="6.5" y="5.5" width="3.5" height="13" rx="1"/><rect x="14" y="5.5" width="3.5" height="13" rx="1"/>';
+    updateLiveReadout();
+  });
+  $('btnHeroMelt').addEventListener('click', () => sim.meltSnow());
+  $('btnHeroTheme').addEventListener('click', () => setFlyoutTheme(flyoutTheme === 'dark' ? 'light' : 'dark'));
+
+  document.querySelectorAll('#flyoutThemeSwitch .f-pill').forEach((btn) => {
+    btn.addEventListener('click', () => setFlyoutTheme(btn.dataset.flyTheme));
+  });
+
+  // 5-Tab spring navigation
+  document.querySelectorAll('.tab-btn').forEach((btn) => {
+    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+  });
+
+  // Weather tab actions: Auto-Cycle & Reset
+  $('btnAutoCycle').addEventListener('click', () => {
+    if (autoCycleTimer) {
+      window.clearInterval(autoCycleTimer);
+      autoCycleTimer = null;
+      $('btnAutoCycle').classList.remove('is-active');
+    } else {
+      $('btnAutoCycle').classList.add('is-active');
+      autoCycleTimer = window.setInterval(() => {
+        const idx = PRESETS.findIndex((p) => p.id === activePresetId);
+        const next = PRESETS[(idx + 1) % PRESETS.length];
+        activePresetId = next.id;
+        activeMoodId = '';
+        state = { ...state, ...next.patch };
+        syncControlsFromState();
+      }, 4500);
+    }
+  });
+  $('btnResetPhys').addEventListener('click', () => {
+    activeMoodId = 'alpine';
+    activePresetId = 'heavy_snow';
+    state = { ...state, ...MOOD_SCENES[0].state, ambientSound: dsp.running };
+    syncControlsFromState();
+  });
+
+  // Physics inline sliders
+  const bindNum = (id, field) => {
+    $(id).addEventListener('input', (e) => {
+      activeMoodId = '';
+      state[field] = Number(e.target.value);
       syncControlsFromState();
     });
-  });
+  };
+  bindNum('rngDensity', 'particleCount');
+  bindNum('rngSpeed', 'fallSpeed');
+  bindNum('rngWind', 'windDirection');
+  bindNum('rngGust', 'gustiness');
+  bindNum('rngSize', 'particleSize');
+  bindNum('rngOpacity', 'particleOpacity');
+  bindNum('rngAccum', 'accumSpeed');
 
-  // Weather sliders
-  $('rngDensity').addEventListener('input', (e) => { activeMoodId = ''; state.particleCount = Number(e.target.value); syncControlsFromState(); });
-  $('rngWind').addEventListener('input', (e) => { activeMoodId = ''; state.windDirection = Number(e.target.value); syncControlsFromState(); });
-  $('rngGust').addEventListener('input', (e) => { activeMoodId = ''; state.gustiness = Number(e.target.value); syncControlsFromState(); });
-  $('rngSpeed').addEventListener('input', (e) => { activeMoodId = ''; state.fallSpeed = Number(e.target.value); syncControlsFromState(); });
-  $('rngAccum').addEventListener('input', (e) => { activeMoodId = ''; state.accumSpeed = Number(e.target.value); syncControlsFromState(); });
-
-  // Effect toggles
+  // Effect switches
   $('chkFrost').addEventListener('change', (e) => { state.rimeFrost = e.target.checked; syncControlsFromState(); });
   $('chkBottomSnow').addEventListener('change', (e) => { state.bottomEdgeSnow = e.target.checked; syncControlsFromState(); });
   $('chkIcicles').addEventListener('change', (e) => { state.icicles = e.target.checked; syncControlsFromState(); });
@@ -450,55 +701,83 @@ function bindUi() {
   $('chkDayNight').addEventListener('change', (e) => { state.dayNightTint = e.target.checked; syncControlsFromState(); });
   $('chkAudioReact').addEventListener('change', (e) => { state.audioReactive = e.target.checked; syncControlsFromState(); });
 
-  document.querySelectorAll('#vizStyleSwitch .seg-btn').forEach((btn) => {
+  document.querySelectorAll('#vizStyleSwitch .f-pill').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.audioVizStyle = Number(btn.dataset.vizStyle);
+      state.audioReactive = true;
       syncControlsFromState();
     });
   });
 
-  // Scene controls
-  document.querySelectorAll('#dioramaPosSwitch .seg-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.dioramaPos = Number(btn.dataset.dioPos);
-      syncControlsFromState();
-    });
-  });
-  $('chkWidget').addEventListener('change', (e) => { state.desktopWidget = e.target.checked; syncControlsFromState(); });
-  document.querySelectorAll('#widgetStyleSwitch .seg-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.widgetStyle = Number(btn.dataset.widgetStyle);
-      syncControlsFromState();
-    });
-  });
-
-  // Audio controls
+  // Ambient DSP & Touch SFX expandable drawer
   $('btnToggleSound').addEventListener('click', () => toggleSound());
   $('chkSoundMaster').addEventListener('change', (e) => toggleSound(e.target.checked));
+  $('btnSfxPopover').addEventListener('click', () => {
+    const dr = $('sfxDrawer');
+    dr.hidden = !dr.hidden;
+    $('btnSfxPopover').classList.toggle('is-active', !dr.hidden);
+  });
 
-  const bindAudioSlider = (id, field) => {
-    $(id).addEventListener('input', (e) => {
-      state[field] = Number(e.target.value);
-      syncControlsFromState();
-    });
-  };
-  bindAudioSlider('rngVol', 'ambientSoundVolume');
-  bindAudioSlider('rngMixRain', 'ambientMixRain');
-  bindAudioSlider('rngMixFire', 'ambientMixFire');
-  bindAudioSlider('rngMixWind', 'ambientMixWind');
-  bindAudioSlider('rngMixCrickets', 'ambientMixCrickets');
-  bindAudioSlider('rngMixOcean', 'ambientMixOcean');
-  bindAudioSlider('rngMixFocus', 'ambientMixFocus');
+  bindNum('rngVol', 'ambientSoundVolume');
+  bindNum('rngMixRain', 'ambientMixRain');
+  bindNum('rngMixFire', 'ambientMixFire');
+  bindNum('rngMixWind', 'ambientMixWind');
+  bindNum('rngMixCrickets', 'ambientMixCrickets');
+  bindNum('rngMixOcean', 'ambientMixOcean');
+  bindNum('rngMixFocus', 'ambientMixFocus');
 
-  // Granular interactive SFX toggles
   $('chkSfxFrost').addEventListener('change', (e) => { state.sfxFrostWipe = e.target.checked; syncControlsFromState(); });
   $('chkSfxIcicle').addEventListener('change', (e) => { state.sfxIcicleSnap = e.target.checked; syncControlsFromState(); });
   $('chkSfxRipple').addEventListener('change', (e) => { state.sfxClickRipple = e.target.checked; syncControlsFromState(); });
   $('chkSfxDiorama').addEventListener('change', (e) => { state.sfxDiorama = e.target.checked; syncControlsFromState(); });
 
+  // Scene tab controls + inline Copy/Paste RIME1 buttons
+  $('btnFlyoutCopy').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(encodeSceneCode(state));
+      $('flyoutSceneHdr').textContent = currentLang === 'tr' ? 'Kod kopyalandı' : 'Scene code copied';
+      window.setTimeout(() => { $('flyoutSceneHdr').textContent = t('lblSigScenes'); }, 1800);
+    } catch { /* ignore */ }
+  });
+  $('btnFlyoutPaste').addEventListener('click', async () => {
+    try {
+      const txt = await navigator.clipboard.readText();
+      const dec = decodeSceneCode(txt);
+      if (dec) {
+        activeMoodId = '';
+        activePresetId = '';
+        state = { ...state, ...dec, ambientSound: dsp.running };
+        syncControlsFromState();
+        $('flyoutSceneHdr').textContent = currentLang === 'tr' ? 'Sahne uygulandı' : 'Scene applied';
+      } else {
+        $('flyoutSceneHdr').textContent = currentLang === 'tr' ? 'Geçersiz RIME1 kodu' : 'Invalid RIME1 code';
+      }
+      window.setTimeout(() => { $('flyoutSceneHdr').textContent = t('lblSigScenes'); }, 1800);
+    } catch {
+      document.getElementById('share')?.scrollIntoView({ behavior: 'smooth' });
+      $('inpSceneCode')?.focus();
+    }
+  });
+
+  document.querySelectorAll('#dioramaPosSwitch .f-pill').forEach((btn) => {
+    btn.addEventListener('click', () => { state.dioramaPos = Number(btn.dataset.dioPos); syncControlsFromState(); });
+  });
+  $('chkWidget').addEventListener('change', (e) => { state.desktopWidget = e.target.checked; syncControlsFromState(); });
+  document.querySelectorAll('#widgetStyleSwitch .f-pill').forEach((btn) => {
+    btn.addEventListener('click', () => { state.widgetStyle = Number(btn.dataset.widgetStyle); syncControlsFromState(); });
+  });
+
+  // System tab: Target Mode
+  document.querySelectorAll('#targetModeSwitch .f-pill').forEach((btn) => {
+    btn.addEventListener('click', () => { state.targetMode = Number(btn.dataset.targetMode); syncControlsFromState(); });
+  });
+
   // Toolbar & Zen controls
   $('btnToggleZen').addEventListener('click', () => syncZenUi(!sim.zenMode));
-  $('chkZenMode').addEventListener('change', (e) => syncZenUi(e.target.checked));
+  $('btnFlyoutZen').addEventListener('click', () => syncZenUi(!sim.zenMode));
+  $('chkZenDim').addEventListener('change', (e) => { state.zenDimWallpaper = e.target.checked; syncControlsFromState(); });
+  $('chkZenDio').addEventListener('change', (e) => { state.zenShowDiorama = e.target.checked; syncControlsFromState(); });
+  $('chkZenBreath').addEventListener('change', (e) => { state.zenBreathingPacer = e.target.checked; syncControlsFromState(); });
   $('chkBreakAtmo').addEventListener('change', (e) => {
     state.pomoBreakAtmosphere = e.target.checked;
     if (!e.target.checked) restorePreBreakAtmosphere();
@@ -507,10 +786,10 @@ function bindUi() {
   $('btnStrikeLightning').addEventListener('click', () => sim.triggerLightning());
 
   // Pomodoro controls
-  document.querySelectorAll('#pomoPresetSwitch .seg-btn').forEach((btn) => {
+  document.querySelectorAll('#pomoPresetSwitch .f-pill').forEach((btn) => {
     btn.addEventListener('click', () => {
       pomoPreset = btn.dataset.pomoPreset;
-      document.querySelectorAll('#pomoPresetSwitch .seg-btn').forEach((b) => {
+      document.querySelectorAll('#pomoPresetSwitch .f-pill').forEach((b) => {
         b.classList.toggle('is-active', b.dataset.pomoPreset === pomoPreset);
       });
       setPomoPhase(sim.pomodoro.phase, false);
@@ -521,71 +800,55 @@ function bindUi() {
     if (sim.pomodoro.running) togglePomoRunning();
     setPomoPhase(sim.pomodoro.phase, false);
   });
-  document.querySelectorAll('.phase-btn').forEach((btn) => {
+  $('btnPomoSkip').addEventListener('click', () => advancePomodoroPhase(true));
+  document.querySelectorAll('#pomoPhaseSwitch .f-pill').forEach((btn) => {
     btn.addEventListener('click', () => setPomoPhase(btn.dataset.phase, false));
   });
 
-  // Real Rime keyboard shortcuts + Typing Breeze!
+  // Keyboard shortcuts + Typing Breeze
   window.addEventListener('keydown', (e) => {
     if (document.activeElement && document.activeElement.tagName === 'INPUT') return;
-
-    if (e.key === 'Escape' && sim.zenMode) {
-      syncZenUi(false);
-      return;
-    }
-    if (e.code === 'Space' && sim.zenMode) {
-      e.preventDefault();
-      togglePomoRunning();
-      return;
-    }
-    // Optional live Typing Breeze when typing printable keys / Backspace while not in an input!
+    if (e.key === 'Escape' && sim.zenMode) { syncZenUi(false); return; }
+    if (e.code === 'Space' && sim.zenMode) { e.preventDefault(); togglePomoRunning(); return; }
     if (!e.ctrlKey && !e.altKey && !e.metaKey && (e.key.length === 1 || e.key === 'Backspace')) {
       sim.triggerTypingBreeze(e.key);
     }
   });
 
-  // RIME1 Share Code Copy & Import
+  // Share section Copy & Import
   $('btnCopySceneCode').addEventListener('click', async () => {
-    const code = $('liveSceneCode').textContent;
     try {
-      await navigator.clipboard.writeText(code);
+      await navigator.clipboard.writeText($('liveSceneCode').textContent);
       $('btnCopySceneCode').textContent = t('shareCopied');
       window.setTimeout(() => { $('btnCopySceneCode').textContent = t('shareCopy'); }, 1600);
-    } catch {
-      // Fallback
-    }
+    } catch { /* ignore */ }
   });
 
   const handleLoadCode = () => {
-    const raw = $('inpSceneCode').value;
-    const decoded = decodeSceneCode(raw);
+    const dec = decodeSceneCode($('inpSceneCode').value);
     const status = $('shareStatus');
-    if (!decoded) {
+    if (!dec) {
       status.textContent = t('shareInvalid');
       status.className = 'share-status mono is-err';
       return;
     }
     activeMoodId = '';
+    activePresetId = '';
     preBreakSnapshot = null;
-    state = { ...state, ...decoded, ambientSound: dsp.running };
+    state = { ...state, ...dec, ambientSound: dsp.running };
     syncControlsFromState();
     status.textContent = t('shareLoaded');
     status.className = 'share-status mono is-ok';
   };
   $('btnLoadSceneCode').addEventListener('click', handleLoadCode);
-  $('inpSceneCode').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') handleLoadCode();
-  });
+  $('inpSceneCode').addEventListener('keydown', (e) => { if (e.key === 'Enter') handleLoadCode(); });
 
-  // Copy build command
   $('btnCopyBuild').addEventListener('click', async () => {
     try {
       await navigator.clipboard.writeText($('buildCmdPre').textContent);
       $('btnCopyBuild').textContent = t('footerCopied');
       window.setTimeout(() => { $('btnCopyBuild').textContent = t('footerCopyCmd'); }, 1600);
-    } catch {
-      // Ignore
-    }
+    } catch { /* ignore */ }
   });
 
   const ro = new ResizeObserver(() => sim.resize());
@@ -610,19 +873,17 @@ async function hydrateGitHubRelease() {
         $('heroDownloadLink').href = exe.browser_download_url;
         $('footerDownloadLink').href = exe.browser_download_url;
         if (exe.size > 0) {
-          const mb = (exe.size / (1024 * 1024)).toFixed(2);
-          $('statBinarySize').textContent = `${mb} MB`;
+          $('statBinarySize').textContent = `${(exe.size / (1024 * 1024)).toFixed(2)} MB`;
         }
       }
     }
-  } catch {
-    // Fallback stays on v1.4.2
-  }
+  } catch { /* offline fallback */ }
 }
 
 bindUi();
 applyLanguage(currentLang);
 updatePomoDisplay();
 sim.start();
+requestAnimationFrame(tickHeroAndVu);
 window.setInterval(updateLiveReadout, 1200);
 hydrateGitHubRelease();

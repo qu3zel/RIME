@@ -14,25 +14,42 @@ export const WEATHER_KINDS = [
   { id: 9, key: 'bokeh', en: 'Lo-Fi Bokeh', tr: 'Lo-Fi Bokeh' }
 ];
 
+export const PRESETS = [
+  { id: 'gentle_snow',  kind: 0, dot: '#bae6fd', en: 'Gentle Snow', tr: 'Hafif Kar',    patch: { kind: 0, particleCount: 420,  fallSpeed: 0.72, windDirection: 0.08, gustiness: 0.22, particleSize: 0.95, particleOpacity: 0.88, stormLightning: false, rimeFrost: true,  icicles: true,  windowDroplets: false } },
+  { id: 'heavy_snow',   kind: 0, dot: '#e0f2fe', en: 'Heavy Snow',  tr: 'Yoğun Kar',    patch: { kind: 0, particleCount: 850,  fallSpeed: 0.96, windDirection: 0.16, gustiness: 0.30, particleSize: 1.04, particleOpacity: 0.92, stormLightning: false, rimeFrost: true,  icicles: true,  windowDroplets: false } },
+  { id: 'blizzard',     kind: 0, dot: '#7dd3fc', en: 'Blizzard',    tr: 'Tipi',         patch: { kind: 0, particleCount: 1380, fallSpeed: 1.52, windDirection: 0.68, gustiness: 0.84, particleSize: 1.08, particleOpacity: 0.95, stormLightning: true,  rimeFrost: true,  icicles: true,  windowDroplets: false } },
+  { id: 'light_rain',   kind: 1, dot: '#60a5fa', en: 'Light Rain',  tr: 'Hafif Yağmur', patch: { kind: 1, particleCount: 620,  fallSpeed: 1.24, windDirection: 0.22, gustiness: 0.28, particleSize: 1.00, particleOpacity: 0.78, stormLightning: false, rimeFrost: true,  icicles: false, windowDroplets: true  } },
+  { id: 'heavy_storm',  kind: 1, dot: '#38bdf8', en: 'Heavy Storm', tr: 'Fırtına',      patch: { kind: 1, particleCount: 1280, fallSpeed: 1.88, windDirection: 0.62, gustiness: 0.86, particleSize: 1.05, particleOpacity: 0.88, stormLightning: true,  rimeFrost: true,  icicles: false, windowDroplets: true  } },
+  { id: 'autumn',       kind: 2, dot: '#fb923c', en: 'Autumn',      tr: 'Sonbahar',     patch: { kind: 2, particleCount: 185,  fallSpeed: 0.85, windDirection: 0.34, gustiness: 0.56, particleSize: 1.05, particleOpacity: 0.92, stormLightning: false, rimeFrost: false, icicles: false, windowDroplets: false } },
+  { id: 'sakura',       kind: 3, dot: '#f472b6', en: 'Sakura',      tr: 'Sakura',       patch: { kind: 3, particleCount: 240,  fallSpeed: 0.72, windDirection: 0.28, gustiness: 0.44, particleSize: 1.00, particleOpacity: 0.90, stormLightning: false, rimeFrost: false, icicles: false, windowDroplets: false } },
+  { id: 'embers',       kind: 4, dot: '#f97316', en: 'Embers',      tr: 'Közler',       patch: { kind: 4, particleCount: 240,  fallSpeed: 0.85, windDirection: 0.14, gustiness: 0.48, particleSize: 1.00, particleOpacity: 0.92, stormLightning: false, rimeFrost: false, icicles: false, windowDroplets: false } },
+  { id: 'starfall',     kind: 5, dot: '#a5b4fc', en: 'Starfall',    tr: 'Yıldızlar',    patch: { kind: 5, particleCount: 260,  fallSpeed: 0.95, windDirection: 0.22, gustiness: 0.35, particleSize: 1.00, particleOpacity: 0.92, stormLightning: false, rimeFrost: false, icicles: false, windowDroplets: false } },
+  { id: 'aurora',       kind: 6, dot: '#34d399', en: 'Aurora',      tr: 'Aurora',       patch: { kind: 6, particleCount: 160,  fallSpeed: 0.78, windDirection: 0.25, gustiness: 0.50, particleSize: 1.00, particleOpacity: 0.88, stormLightning: false, rimeFrost: true,  icicles: false, windowDroplets: false } },
+  { id: 'fireflies',    kind: 7, dot: '#bef264', en: 'Fireflies',   tr: 'Ateş Böceği',  patch: { kind: 7, particleCount: 135,  fallSpeed: 0.65, windDirection: 0.08, gustiness: 0.28, particleSize: 1.05, particleOpacity: 0.90, stormLightning: false, rimeFrost: false, icicles: false, windowDroplets: false } },
+  { id: 'dandelion',    kind: 8, dot: '#f1f5f9', en: 'Dandelion',   tr: 'Karahindiba',  patch: { kind: 8, particleCount: 130,  fallSpeed: 0.58, windDirection: 0.26, gustiness: 0.44, particleSize: 1.08, particleOpacity: 0.88, stormLightning: false, rimeFrost: false, icicles: false, windowDroplets: false } },
+  { id: 'bokeh',        kind: 9, dot: '#fdba74', en: 'Lo-Fi Bokeh', tr: 'Lo-Fi Bokeh',  patch: { kind: 9, particleCount: 85,   fallSpeed: 0.52, windDirection: 0.06, gustiness: 0.18, particleSize: 1.15, particleOpacity: 0.70, stormLightning: false, rimeFrost: false, icicles: false, windowDroplets: true  } }
+];
+
 export const DIORAMA_SCENES = [
-  { id: 0, key: 'off', en: 'Off', tr: 'Kapalı' },
-  { id: 2, key: 'campfire', en: 'Campfire', tr: 'Kamp Ateşi' },
-  { id: 3, key: 'cabin', en: 'Winter Cabin', tr: 'Kış Kulübesi' },
-  { id: 4, key: 'lamp', en: 'Rainy Lamp', tr: 'Yağmur Lambası' },
-  { id: 5, key: 'shrine', en: 'Sakura Shrine', tr: 'Sakura Tapınağı' },
-  { id: 6, key: 'stargazer', en: 'Stargazer', tr: 'Yıldız Gözlemcisi' },
-  { id: 7, key: 'ramen', en: 'Ramen Stall', tr: 'Ramen Tezgahı' },
-  { id: 8, key: 'coffee', en: 'Coffee Window', tr: 'Kahve Penceresi' },
-  { id: 9, key: 'lighthouse', en: 'Lighthouse', tr: 'Deniz Feneri' }
+  { id: 0, key: 'off',        dot: '#64748b', en: 'Off',           tr: 'Kapalı',          descEn: 'Disabled · 0% GPU',      descTr: 'Kapalı · %0 GPU' },
+  { id: 2, key: 'campfire',   dot: '#fb923c', en: 'Campfire',      tr: 'Kamp Ateşi',      descEn: 'Tent, embers & mug',     descTr: 'Çadır, ateş & kupa' },
+  { id: 3, key: 'cabin',      dot: '#93c5fd', en: 'Winter Cabin',  tr: 'Kış Kulübesi',    descEn: 'Cabin smoke & pines',    descTr: 'Baca dumanı & çamlar' },
+  { id: 4, key: 'lamp',       dot: '#facc15', en: 'Rainy Lamp',    tr: 'Yağmurlu Lamba',  descEn: 'Warm lamppost & bench',  descTr: 'Sokak lambası & bank' },
+  { id: 5, key: 'shrine',     dot: '#f472b6', en: 'Sakura Shrine', tr: 'Sakura Tapınağı', descEn: 'Torii gate & petals',    descTr: 'Torii kapısı & yaprak' },
+  { id: 6, key: 'stargazer',  dot: '#a5b4fc', en: 'Stargazer',     tr: 'Yıldız Çadırı',   descEn: 'Hilltop & telescope',    descTr: 'Tepe & teleskop' },
+  { id: 7, key: 'ramen',      dot: '#f87171', en: 'Ramen Stall',   tr: 'Ramen Tezgahı',   descEn: 'Midnight cart & steam',  descTr: 'Gece tezgahı & buhar' },
+  { id: 8, key: 'coffee',     dot: '#fdba74', en: 'Coffee Window', tr: 'Kahve Penceresi', descEn: 'Lo-fi mug & pendant',    descTr: 'Lo-fi kahve & lamba' },
+  { id: 9, key: 'lighthouse', dot: '#38bdf8', en: 'Lighthouse',    tr: 'Deniz Feneri',    descEn: 'Sweeping beam & sea',    descTr: 'Dönen ışık & dalga' }
 ];
 
 export const THEME_PALETTES = [
-  { id: 0, key: 'default', accent: '#7dd3fc', en: 'Default', tr: 'Varsayılan' },
-  { id: 2, key: 'glacier', accent: '#67e8f9', en: 'Glacier', tr: 'Buzul' },
-  { id: 3, key: 'cyber', accent: '#e879f9', en: 'Cyber Neon', tr: 'Siber Neon' },
-  { id: 4, key: 'bloodmoon', accent: '#f472b6', en: 'Sakura Dusk', tr: 'Gül Akşamı' },
-  { id: 5, key: 'gold', accent: '#fdba74', en: 'Warm Gold', tr: 'Sıcak Altın' },
-  { id: 6, key: 'wall', accent: '#34d399', en: 'Wallpaper', tr: 'Duvar Kağıdı' }
+  { id: 0, key: 'default',   accent: '#7dd3fc', shortEn: 'Auto', shortTr: 'Oto' },
+  { id: 1, key: 'win',       accent: '#60a5fa', shortEn: 'Win',  shortTr: 'Win' },
+  { id: 6, key: 'wall',      accent: '#34d399', shortEn: 'Wall', shortTr: 'Duvar' },
+  { id: 2, key: 'glacier',   accent: '#67e8f9', shortEn: 'Ice',  shortTr: 'Buz' },
+  { id: 3, key: 'cyber',     accent: '#e879f9', shortEn: 'Neon', shortTr: 'Neon' },
+  { id: 4, key: 'bloodmoon', accent: '#f472b6', shortEn: 'Rose', shortTr: 'Gül' },
+  { id: 5, key: 'gold',      accent: '#fdba74', shortEn: 'Gold', shortTr: 'Altın' }
 ];
 
 export const MOOD_SCENES = [

@@ -1754,38 +1754,56 @@ export class RimeDesktopSim {
       return;
     }
     const cx = this.w * 0.5;
-    const floorY = this.h - TASKBAR_H;
-    const cy = floorY * 0.43;
+    const baseBottom = this.h;
+    const cy = baseBottom * 0.42;
     const p = this.pomodoro;
+    const s = this.state || {};
     const mins = String(Math.floor(p.remainingSec / 60)).padStart(2, '0');
     const secs = String(p.remainingSec % 60).padStart(2, '0');
 
     ctx.save();
-    ctx.fillStyle = 'rgba(7, 9, 14, 0.34)';
-    ctx.fillRect(0, 0, this.w, floorY);
+    // Optional calm contrast dim overlay (matches real Rime zenDimWallpaper toggle!)
+    if (s.zenDimWallpaper !== false) {
+      ctx.fillStyle = 'rgba(7, 9, 14, 0.38)';
+      ctx.fillRect(0, 0, this.w, baseBottom);
+    }
+
+    // Optional diorama strictly tucked to bottom-left (or far-right) with guaranteed clearance from centered dock!
+    if (s.zenShowDiorama !== false && s.dioramaScene > 0 && this.w >= 680) {
+      const scale = 2;
+      const drawW = 96 * scale;
+      const rawPos = s.dioramaPos ?? 0;
+      const dx = (rawPos === 2) ? Math.round(this.w - drawW - 22) : 22;
+      const dy = baseBottom - 64 * scale - 6;
+      this.dioramaBounds = this.diorama.draw(ctx, s.dioramaScene, dx, dy, scale, this.time, this.lightningFlash);
+    } else {
+      this.dioramaBounds = null;
+    }
 
     // 4-4-4-4 Box Breathing Pacer halo during Break
+    const showBreath = (p.phase === 'break' && s.zenBreathingPacer !== false);
     const cycle = this.time % 16;
-    let breathR = 112;
+    let breathR = 110;
     let breathPhaseKey = 'breathInhale';
     if (cycle < 4) {
-      breathR = 94 + (cycle / 4) * 34;
+      breathR = 92 + (cycle / 4) * 34;
       breathPhaseKey = 'breathInhale';
     } else if (cycle < 8) {
-      breathR = 128;
+      breathR = 126;
       breathPhaseKey = 'breathHold';
     } else if (cycle < 12) {
-      breathR = 128 - ((cycle - 8) / 4) * 34;
+      breathR = 126 - ((cycle - 8) / 4) * 34;
       breathPhaseKey = 'breathExhale';
     } else {
-      breathR = 94;
+      breathR = 92;
       breathPhaseKey = 'breathRest';
     }
 
-    ctx.strokeStyle = 'rgba(125, 211, 252, 0.30)';
+    const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#7dd3fc';
+    ctx.strokeStyle = showBreath ? 'rgba(125, 211, 252, 0.36)' : 'rgba(238, 242, 248, 0.14)';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.arc(cx, cy, p.phase === 'break' ? breathR : 110, 0, Math.PI * 2);
+    ctx.arc(cx, cy, showBreath ? breathR : 108, 0, Math.PI * 2);
     ctx.stroke();
 
     ctx.textAlign = 'center';
@@ -1794,7 +1812,7 @@ export class RimeDesktopSim {
     ctx.fillText(`${mins}:${secs}`, cx, cy + 16);
 
     ctx.fillStyle = 'rgba(158, 168, 188, 0.88)';
-    ctx.font = '400 12.5px "JetBrains Mono", monospace';
+    ctx.font = '400 12px "JetBrains Mono", monospace';
     const phaseLabel = p.phase === 'break'
       ? (this.callbacks.t ? `${this.callbacks.t('zenBreakLabel')} · ${this.callbacks.t(breathPhaseKey)}` : 'Break')
       : (this.callbacks.t ? this.callbacks.t('zenFocusLabel') : 'Focus session');
@@ -1803,28 +1821,28 @@ export class RimeDesktopSim {
     const prog = 1 - p.remainingSec / Math.max(1, p.totalSec);
     ctx.fillStyle = 'rgba(238, 242, 248, 0.14)';
     ctx.fillRect(cx - 88, cy + 38, 176, 2);
-    ctx.fillStyle = '#7dd3fc';
+    ctx.fillStyle = accent;
     ctx.fillRect(cx - 88, cy + 38, 176 * clamp(prog, 0, 1), 2);
 
     for (let d = 0; d < 4; d++) {
       const dx = cx + (d - 1.5) * 14;
-      ctx.fillStyle = d < p.completed ? '#7dd3fc' : 'rgba(238, 242, 248, 0.22)';
+      ctx.fillStyle = d < p.completed ? accent : 'rgba(238, 242, 248, 0.22)';
       ctx.beginPath();
       ctx.arc(dx, cy + 56, 3, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Floating SMTC Media Pill + Ghost Control Dock (authentic Rime Zen HUD!)
-    ctx.globalAlpha = clamp(this.zenDockAlpha, 0.18, 1);
+    // Floating SMTC Media Pill + Ghost Control Dock (cleanly centered at bottom, zero overlap!)
+    ctx.globalAlpha = clamp(this.zenDockAlpha, 0.26, 1);
     const track = TRACKS[this.media.trackIdx];
-    ctx.fillStyle = 'rgba(158, 168, 188, 0.88)';
+    ctx.fillStyle = 'rgba(184, 181, 190, 0.88)';
     ctx.font = '400 11.5px "Instrument Sans", sans-serif';
-    ctx.fillText(`${track.title} · ${track.artist}`, cx, floorY - 94);
+    ctx.fillText(`${track.title} · ${track.artist}`, cx, baseBottom - 102);
 
-    // Media transport pill (⏮ ⏯ ⏭)
-    const mbW = 126, mbH = 28;
-    const mbX = cx - mbW * 0.5, mbY = floorY - 84;
-    ctx.fillStyle = 'rgba(15, 19, 29, 0.84)';
+    // Media transport pill
+    const mbW = 128, mbH = 28;
+    const mbX = cx - mbW * 0.5, mbY = baseBottom - 92;
+    ctx.fillStyle = 'rgba(15, 19, 29, 0.88)';
     this._roundRect(ctx, mbX, mbY, mbW, mbH, 9);
     ctx.fill();
     ctx.strokeStyle = 'rgba(238, 242, 248, 0.14)';
@@ -1835,18 +1853,18 @@ export class RimeDesktopSim {
     for (let i = 0; i < 3; i++) {
       const bx = mbX + 4 + i * 40;
       this.zenHitAreas[mKeys[i]] = { x: bx, y: mbY + 3, w: 38, h: mbH - 6 };
-      ctx.fillStyle = 'rgba(238, 242, 248, 0.88)';
+      ctx.fillStyle = 'rgba(238, 242, 248, 0.90)';
       ctx.font = '500 11px "Instrument Sans", sans-serif';
       ctx.fillText(mLabels[i], bx + 19, mbY + 18);
     }
 
     // Ghost Control Dock (Start/Pause · Skip · Exit Zen)
-    const dkW = 248, dkH = 34;
-    const dkX = cx - dkW * 0.5, dkY = floorY - 46;
-    ctx.fillStyle = 'rgba(15, 19, 29, 0.88)';
+    const dkW = 256, dkH = 34;
+    const dkX = cx - dkW * 0.5, dkY = baseBottom - 54;
+    ctx.fillStyle = 'rgba(15, 19, 29, 0.90)';
     this._roundRect(ctx, dkX, dkY, dkW, dkH, 10);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(238, 242, 248, 0.15)';
+    ctx.strokeStyle = 'rgba(238, 242, 248, 0.16)';
     ctx.stroke();
 
     const dBtns = [
@@ -1858,7 +1876,7 @@ export class RimeDesktopSim {
     dBtns.forEach((b, i) => {
       const bx = dkX + 6 + i * bw;
       this.zenHitAreas[b.key] = { x: bx, y: dkY + 4, w: bw, h: dkH - 8 };
-      ctx.fillStyle = i === 0 ? '#7dd3fc' : 'rgba(238, 242, 248, 0.86)';
+      ctx.fillStyle = i === 0 ? accent : 'rgba(238, 242, 248, 0.88)';
       ctx.font = '500 11px "Instrument Sans", sans-serif';
       ctx.fillText(b.label, bx + bw * 0.5, dkY + 21);
     });
@@ -1992,8 +2010,12 @@ export class RimeDesktopSim {
       this._drawLightning(ctx);
     }
 
-    this._drawTaskbar(ctx);
-    this._drawZenHud(ctx);
+    if (!this.zenMode) {
+      this._drawTaskbar(ctx);
+    } else {
+      this.trayIconRect = null;
+      this._drawZenHud(ctx);
+    }
 
     ctx.restore();
   }
