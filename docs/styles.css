@@ -46,10 +46,48 @@ html {
 }
 
 body {
+  position: relative;
   margin: 0;
   background-color: var(--bg);
   color: var(--text-primary);
   overflow-x: hidden;
+}
+
+/* Subtle Rime nocturnal alpine horizon wash & ambient frost crystal drift */
+.page-horizon {
+  position: fixed;
+  top: -120px;
+  left: 50%;
+  width: min(1440px, 120vw);
+  height: 520px;
+  transform: translateX(-50%);
+  background: radial-gradient(ellipse 68% 58% at 50% 0%, color-mix(in srgb, var(--accent) 11%, transparent) 0%, transparent 72%);
+  pointer-events: none;
+  z-index: 0;
+  transition: background 600ms var(--ease);
+}
+
+.page-atmo-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.42;
+}
+
+main,
+.site-footer {
+  position: relative;
+  z-index: 1;
+}
+
+.section-divider {
+  max-width: 1272px;
+  height: 1px;
+  margin: 0 auto;
+  background: linear-gradient(90deg, transparent 0%, var(--border) 18%, var(--border-strong) 50%, var(--border) 82%, transparent 100%);
 }
 
 a {
@@ -96,16 +134,23 @@ input:focus-visible {
   padding: 0 24px;
 }
 
-/* Header */
+/* Header — scroll-aware Windows 11 Acrylic frosting */
 .site-header {
   position: sticky;
   top: 0;
   z-index: 40;
   height: 60px;
-  background-color: rgba(11, 14, 21, 0.86);
+  background-color: rgba(11, 14, 21, 0.56);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid rgba(238, 242, 248, 0.05);
+  transition: background-color 220ms var(--ease), border-color 220ms var(--ease), box-shadow 220ms var(--ease);
+}
+
+.site-header.is-scrolled {
+  background-color: rgba(11, 14, 21, 0.88);
+  border-bottom-color: var(--border);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
 }
 
 .header-inner {
@@ -124,6 +169,11 @@ input:focus-visible {
 
 .brand-mark {
   color: var(--accent);
+  transition: transform 320ms var(--ease), color 260ms var(--ease);
+}
+
+.brand:hover .brand-mark {
+  transform: rotate(30deg);
 }
 
 .brand-name {
@@ -145,14 +195,37 @@ input:focus-visible {
 }
 
 .main-nav a {
+  position: relative;
+  padding: 6px 0;
   font-size: 14px;
   font-weight: 400;
   color: var(--text-secondary);
   transition: color 140ms var(--ease);
 }
 
-.main-nav a:hover {
+.main-nav a::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1.5px;
+  border-radius: 1px;
+  background-color: var(--accent);
+  transform: scaleX(0);
+  transform-origin: center;
+  opacity: 0;
+  transition: transform 200ms var(--ease), opacity 200ms var(--ease);
+}
+
+.main-nav a:hover,
+.main-nav a.is-current {
   color: var(--text-primary);
+}
+
+.main-nav a.is-current::after {
+  transform: scaleX(1);
+  opacity: 0.85;
 }
 
 .header-actions {
@@ -389,6 +462,41 @@ h3 {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+
+/* Windows 11 Fluent 2 Subtle Reveal Highlight Surface */
+.fluent-card {
+  position: relative;
+  overflow: hidden;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045);
+  transition: border-color 180ms var(--ease), background-color 180ms var(--ease);
+}
+
+.fluent-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(320px circle at var(--mx, -400px) var(--my, -400px), rgba(238, 242, 248, 0.048), transparent 64%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 220ms var(--ease);
+}
+
+.fluent-card:hover {
+  border-color: var(--border-strong);
+}
+
+.fluent-card:hover::before {
+  opacity: 1;
+}
+
+/* Studio Showcase Shell wrapping the Interactive Desktop Workbench */
+.workbench-shell {
+  padding: 8px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.032) 0%, rgba(17, 21, 32, 0.55) 100%);
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 24px 64px rgba(0, 0, 0, 0.36);
 }
 
 /* Interactive Desktop Workbench */
@@ -1324,6 +1432,37 @@ h3 {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  transition: color 180ms var(--ease), border-color 180ms var(--ease), background-color 180ms var(--ease);
+}
+
+.sys-card:hover .sys-icon {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 34%, transparent);
+  background-color: color-mix(in srgb, var(--accent) 10%, var(--raised));
+}
+
+.sys-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.sys-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.sys-head h3 {
+  margin: 0;
+}
+
+.sys-tag {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .sys-card p {
@@ -1381,8 +1520,16 @@ h3 {
   border-bottom: 0;
 }
 
+.arch-table tbody tr td {
+  transition: background-color 140ms var(--ease), box-shadow 140ms var(--ease);
+}
+
 .arch-table tbody tr:hover td {
-  background-color: rgba(238, 242, 248, 0.025);
+  background-color: rgba(238, 242, 248, 0.028);
+}
+
+.arch-table tbody tr:hover td:first-child {
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 .keys-card {
@@ -1433,13 +1580,22 @@ kbd {
   border-radius: 5px;
   background-color: var(--bg);
   border: 1px solid var(--border-strong);
-  box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.06);
+  box-shadow: inset 0 -1.5px 0 rgba(255, 255, 255, 0.08), 0 1px 0 rgba(0, 0, 0, 0.35);
   font-family: var(--font-mono);
   font-size: 11.5px;
   color: var(--text-primary);
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  transition: transform 110ms var(--ease), border-color 140ms var(--ease), color 140ms var(--ease), background-color 140ms var(--ease);
+}
+
+.keys-list li:hover kbd,
+kbd.is-pressed {
+  transform: translateY(1.5px);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  color: var(--accent);
+  background-color: color-mix(in srgb, var(--accent) 10%, var(--bg));
 }
 
 /* Install & Footer */
@@ -1518,16 +1674,16 @@ kbd {
   color: var(--text-primary);
 }
 
-/* Single subtle entrance */
+/* Restrained Load Entrance & Scroll-Triggered Reveals */
 .fade-in {
-  animation: rimeEnter 380ms var(--ease) both;
+  animation: rimeEnter 440ms var(--ease) both;
   animation-delay: var(--delay, 0ms);
 }
 
 @keyframes rimeEnter {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translateY(10px);
   }
   to {
     opacity: 1;
@@ -1535,9 +1691,28 @@ kbd {
   }
 }
 
+[data-reveal] {
+  opacity: 0;
+  transform: translateY(14px);
+  transition: opacity 480ms var(--ease) var(--rd, 0ms), transform 480ms var(--ease) var(--rd, 0ms);
+}
+
+[data-reveal].is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .fade-in {
     animation: none;
+  }
+  [data-reveal] {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+  .page-atmo-canvas {
+    display: none;
   }
   html {
     scroll-behavior: auto;

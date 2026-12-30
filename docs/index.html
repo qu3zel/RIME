@@ -21,7 +21,10 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <header class="site-header">
+  <div class="page-horizon" aria-hidden="true"></div>
+  <canvas id="pageAtmoCanvas" class="page-atmo-canvas" aria-hidden="true"></canvas>
+
+  <header class="site-header" id="siteHeader">
     <div class="container header-inner">
       <a href="#top" class="brand" aria-label="Rime home">
         <svg class="brand-mark" width="20" height="20" viewBox="0 0 32 32" fill="none" aria-hidden="true">
@@ -83,24 +86,24 @@
             </div>
           </div>
 
-          <div class="stat-grid fade-in" style="--delay: 60ms">
-            <div class="stat-card">
-              <div class="stat-val mono" id="statBinarySize" data-i18n="statSizeVal">1.05 MB</div>
+          <div class="stat-grid fade-in" style="--delay: 80ms">
+            <div class="stat-card fluent-card">
+              <div class="stat-val mono" id="statBinarySize" data-i18n="statSizeVal" data-count-to="1.05" data-count-suffix=" MB" data-count-dec="2">1.05 MB</div>
               <div class="stat-lbl" data-i18n="statSizeLbl">Single portable executable</div>
               <div class="stat-ref mono" data-i18n="statSizeRef">Zero installer or runtime</div>
             </div>
-            <div class="stat-card">
+            <div class="stat-card fluent-card">
               <div class="stat-val mono" data-i18n="statDllsVal">0 DLLs</div>
               <div class="stat-lbl" data-i18n="statDllsLbl">Third-party dependencies</div>
               <div class="stat-ref mono" data-i18n="statDllsRef">Win32, D3D11, D2D, WASAPI</div>
             </div>
-            <div class="stat-card">
+            <div class="stat-card fluent-card">
               <div class="stat-val mono" data-i18n="statEnginesVal">10 + 8</div>
               <div class="stat-lbl" data-i18n="statEnginesLbl">Weather engines &amp; dioramas</div>
               <div class="stat-ref mono" data-i18n="statEnginesRef">60–360 Hz native pacing</div>
             </div>
-            <div class="stat-card">
-              <div class="stat-val mono" data-i18n="statTestsVal">278 / 278</div>
+            <div class="stat-card fluent-card">
+              <div class="stat-val mono" id="statTestCount" data-i18n="statTestsVal" data-count-to="278" data-count-suffix=" / 278" data-count-dec="0">278 / 278</div>
               <div class="stat-lbl" data-i18n="statTestsLbl">Automated C++17 checks</div>
               <div class="stat-ref mono" data-i18n="statTestsRef">DSP, codec, config, geometry</div>
             </div>
@@ -137,7 +140,8 @@
           </div>
         </div>
 
-        <div class="workbench fade-in" style="--delay: 110ms">
+        <div class="workbench-shell fade-in" style="--delay: 120ms">
+        <div class="workbench">
           <!-- Monitor Stage -->
           <div class="monitor-frame">
             <div class="monitor-chrome">
@@ -505,13 +509,16 @@
             </div>
           </aside>
         </div>
+        </div>
       </div>
     </section>
+
+    <div class="section-divider" aria-hidden="true"></div>
 
     <!-- Live RIME1: Share Code Studio -->
     <section class="section share-section" id="share">
       <div class="container">
-        <div class="share-panel">
+        <div class="share-panel fluent-card" data-reveal>
           <div class="share-copy">
             <h2 data-i18n="shareTitle">Real RIME1: share codes</h2>
             <p class="section-sub" data-i18n="shareSub">Every change in the interactive desktop above generates a CRC16-verified RIME1: code that decodes identically inside Rime.exe on Windows. Copy yours or paste a code from Discord to preview it here.</p>
@@ -534,68 +541,86 @@
     <!-- Core Systems -->
     <section class="section" id="systems">
       <div class="container">
-        <div class="section-head section-head-stack">
+        <div class="section-head section-head-stack" data-reveal>
           <h2 data-i18n="capTitle">Built for hours on your screen, not screenshots</h2>
           <p class="section-sub" data-i18n="capSub">Every subsystem stays dormant when turned off and degrades cleanly across multi-monitor DPI setups, fullscreen games, and sleep/wake cycles.</p>
         </div>
 
         <div class="systems-grid">
-          <article class="sys-card sys-card-wide">
+          <article class="sys-card sys-card-wide fluent-card" data-reveal style="--rd: 0ms">
             <div class="sys-icon" aria-hidden="true">
               <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M3 9h18"/><path d="M8 20h8"/></svg>
             </div>
-            <div>
-              <h3 data-i18n="cap1Title">Window-aware physics</h3>
+            <div class="sys-body">
+              <div class="sys-head">
+                <h3 data-i18n="cap1Title">Window-aware physics</h3>
+                <span class="sys-tag mono">WinEventHook · 2px</span>
+              </div>
               <p data-i18n="cap1Body">SetWinEventHook tracks live extended frame bounds and Z-order occlusion spans. Snow accumulates on 2px heightmaps across visible title bars, slides off when windows move, and stays behind taskbar popups and Quick Settings.</p>
             </div>
           </article>
 
-          <article class="sys-card">
+          <article class="sys-card fluent-card" data-reveal style="--rd: 45ms">
             <div class="sys-icon" aria-hidden="true">
               <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20"/><path d="M17 5l-5 5-5-5"/><path d="M17 19l-5-5-5 5"/><path d="M2 12h20"/><path d="M5 7l5 5-5 5"/><path d="M19 7l-5 5 5 5"/></svg>
             </div>
-            <div>
-              <h3 data-i18n="cap2Title">Interactive frost &amp; touch SFX</h3>
+            <div class="sys-body">
+              <div class="sys-head">
+                <h3 data-i18n="cap2Title">Interactive frost &amp; touch SFX</h3>
+                <span class="sys-tag mono">Dendritic · 5 SFX</span>
+              </div>
               <p data-i18n="cap2Body">Sweep your cursor across frosted screen corners to melt trails that recrystallize along dendritic veins over 10 seconds. Five granular interactive SFX toggles control frost brush, icicle snaps, click ripples, dioramas, and UI feedback.</p>
             </div>
           </article>
 
-          <article class="sys-card">
+          <article class="sys-card fluent-card" data-reveal style="--rd: 90ms">
             <div class="sys-icon" aria-hidden="true">
               <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/></svg>
             </div>
-            <div>
-              <h3 data-i18n="cap3Title">Zero-asset 6-channel WASAPI DSP</h3>
+            <div class="sys-body">
+              <div class="sys-head">
+                <h3 data-i18n="cap3Title">Zero-asset 6-channel WASAPI DSP</h3>
+                <span class="sys-tag mono">WASAPI · 0 files</span>
+              </div>
               <p data-i18n="cap3Body">Rain with lightning-synced thunder, hearth crackle, wind gusts, stereo night crickets, breaking coastal waves, and brown/pink focus noise — all synthesized in pure C++17 with zero threads when off and automatic ducking for Spotify or games.</p>
             </div>
           </article>
 
-          <article class="sys-card sys-card-wide">
+          <article class="sys-card sys-card-wide fluent-card" data-reveal style="--rd: 135ms">
             <div class="sys-icon" aria-hidden="true">
               <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>
             </div>
-            <div>
-              <h3 data-i18n="cap4Title">Focus Studio 2.0 &amp; Zen Mode</h3>
+            <div class="sys-body">
+              <div class="sys-head">
+                <h3 data-i18n="cap4Title">Focus Studio 2.0 &amp; Zen Mode</h3>
+                <span class="sys-tag mono">SMTC · 4-4-4-4</span>
+              </div>
               <p data-i18n="cap4Body">Classic 25/5, Deep 50/10, Sprint 15/3, and Custom rhythms with local daily streak persistence in rime.ini, phase-linked break atmospheres, a 4-4-4-4 breathing pacer, and floating Windows SMTC media transport controls.</p>
             </div>
           </article>
 
-          <article class="sys-card sys-card-wide">
+          <article class="sys-card sys-card-wide fluent-card" data-reveal style="--rd: 180ms">
             <div class="sys-icon" aria-hidden="true">
               <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/><path d="M9 20v-6h6v6"/></svg>
             </div>
-            <div>
-              <h3 data-i18n="cap5Title">8 interactive 96×64 pixel dioramas</h3>
+            <div class="sys-body">
+              <div class="sys-head">
+                <h3 data-i18n="cap5Title">8 interactive 96×64 pixel dioramas</h3>
+                <span class="sys-tag mono">96×64 px · Live</span>
+              </div>
               <p data-i18n="cap5Body">Winter Cabin, Campfire, Rainy Lamp, Sakura Shrine, Stargazer, Ramen Stall, Coffee Window, and Lighthouse perch cleanly above your taskbar and respond to cursor hover, clicks, audio beats, rain, and lightning flashes.</p>
             </div>
           </article>
 
-          <article class="sys-card">
+          <article class="sys-card fluent-card" data-reveal style="--rd: 225ms">
             <div class="sys-icon" aria-hidden="true">
               <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M15 2v2"/><path d="M15 20v2"/><path d="M2 15h2"/><path d="M2 9h2"/><path d="M20 15h2"/><path d="M20 9h2"/><path d="M9 2v2"/><path d="M9 20v2"/></svg>
             </div>
-            <div>
-              <h3 data-i18n="cap6Title">Native Windows craft</h3>
+            <div class="sys-body">
+              <div class="sys-head">
+                <h3 data-i18n="cap6Title">Native Windows craft</h3>
+                <span class="sys-tag mono">DPI V2 · WIC</span>
+              </div>
               <p data-i18n="cap6Body">Per-Monitor V2 DPI, Wallpaper Adaptive accent sampling via WIC with zero retained bitmap RAM, Hide in Screen Share (WDA_EXCLUDEFROMCAPTURE), live Open-Meteo weather mirroring, per-app rules, and PE-verified self-updating.</p>
             </div>
           </article>
@@ -603,11 +628,13 @@
       </div>
     </section>
 
+    <div class="section-divider" aria-hidden="true"></div>
+
     <!-- Architecture & Keyboard Shortcuts -->
     <section class="section" id="architecture">
       <div class="container">
         <div class="arch-layout">
-          <div>
+          <div data-reveal>
             <h2 data-i18n="archTitle">Zero-bloat native architecture</h2>
             <p class="section-sub" data-i18n="archSub">No Chromium shell, no Electron memory tax, no hidden telemetry. Compiled statically against native Windows libraries and stored atomically in %LOCALAPPDATA%\Rime\rime.ini.</p>
 
@@ -666,38 +693,38 @@
             </div>
           </div>
 
-          <aside class="keys-card">
+          <aside class="keys-card fluent-card" data-reveal style="--rd: 80ms">
             <h3 data-i18n="keysTitle">Keyboard controls</h3>
             <p class="keys-sub" data-i18n="keysSub">Optional global shortcuts when enabled, plus direct navigation inside the flyout and Zen mode.</p>
 
             <ul class="keys-list">
               <li>
                 <span data-i18n="keyPause">Pause or resume simulation</span>
-                <span class="kbd-group"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>P</kbd></span>
+                <span class="kbd-group"><kbd data-key="Control">Ctrl</kbd><kbd data-key="Alt">Alt</kbd><kbd data-key="p">P</kbd></span>
               </li>
               <li>
                 <span data-i18n="keyMelt">Melt snow and clear surfaces</span>
-                <span class="kbd-group"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>M</kbd></span>
+                <span class="kbd-group"><kbd data-key="Control">Ctrl</kbd><kbd data-key="Alt">Alt</kbd><kbd data-key="m">M</kbd></span>
               </li>
               <li>
                 <span data-i18n="keyNext">Cycle to next atmosphere</span>
-                <span class="kbd-group"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>N</kbd></span>
+                <span class="kbd-group"><kbd data-key="Control">Ctrl</kbd><kbd data-key="Alt">Alt</kbd><kbd data-key="n">N</kbd></span>
               </li>
               <li>
                 <span data-i18n="keyDesktop">Toggle Desktop Only mode</span>
-                <span class="kbd-group"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>D</kbd></span>
+                <span class="kbd-group"><kbd data-key="Control">Ctrl</kbd><kbd data-key="Alt">Alt</kbd><kbd data-key="d">D</kbd></span>
               </li>
               <li>
                 <span data-i18n="keyTabs">Switch flyout tabs</span>
-                <span class="kbd-group"><kbd>&larr;</kbd><kbd>&rarr;</kbd></span>
+                <span class="kbd-group"><kbd data-key="ArrowLeft">&larr;</kbd><kbd data-key="ArrowRight">&rarr;</kbd></span>
               </li>
               <li>
                 <span data-i18n="keyZenSpace">Pause or resume Zen timer</span>
-                <span class="kbd-group"><kbd>Space</kbd></span>
+                <span class="kbd-group"><kbd data-key=" ">Space</kbd></span>
               </li>
               <li>
                 <span data-i18n="keyZenEsc">Exit Zen mode or close flyout</span>
-                <span class="kbd-group"><kbd>Esc</kbd></span>
+                <span class="kbd-group"><kbd data-key="Escape">Esc</kbd></span>
               </li>
             </ul>
           </aside>
@@ -705,10 +732,12 @@
       </div>
     </section>
 
+    <div class="section-divider" aria-hidden="true"></div>
+
     <!-- Bottom Install & Build Section -->
     <section class="section install-section">
       <div class="container">
-        <div class="install-box">
+        <div class="install-box fluent-card" data-reveal>
           <div class="install-copy">
             <h2 data-i18n="footerInstallTitle">Ready to run in one click</h2>
             <p class="section-sub" data-i18n="footerInstallSub">Download the portable binary, run Rime.exe, and click the snowflake in your Windows system tray. No files are written next to the executable.</p>

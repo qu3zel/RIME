@@ -880,6 +880,147 @@ async function hydrateGitHubRelease() {
   } catch { /* offline fallback */ }
 }
 
+// ============================================================================
+// Page-Level Restrained Atmosphere & Fluent Motion Enhancements
+// ============================================================================
+function initPagePolish() {
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  // 1. Scroll-aware frosted header & active nav section tracking
+  const header = $('siteHeader');
+  const navLinks = Array.from(document.querySelectorAll('.main-nav a'));
+  const sections = navLinks
+    .map((a) => document.querySelector(a.getAttribute('href')))
+    .filter(Boolean);
+
+  const onScroll = () => {
+    if (header) header.classList.toggle('is-scrolled', window.scrollY > 12);
+    let currentId = '';
+    const probe = window.scrollY + 140;
+    for (const sec of sections) {
+      if (sec.offsetTop <= probe) currentId = sec.id;
+    }
+    navLinks.forEach((a) => {
+      a.classList.toggle('is-current', a.getAttribute('href') === `#${currentId}`);
+    });
+  };
+  window.addEventListener('scroll', onScroll, { passive: true });
+  onScroll();
+
+  // 2. Smooth scroll-triggered reveals (trigger once, unobserve cleanly)
+  const revealEls = document.querySelectorAll('[data-reveal]');
+  if (reduced || !('IntersectionObserver' in window)) {
+    revealEls.forEach((el) => el.classList.add('is-visible'));
+  } else {
+    const io = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.isIntersecting) {
+          entry.target.classList.add('is-visible');
+          io.unobserve(entry.target);
+        }
+      }
+    }, { threshold: 0.08, rootMargin: '0px 0px -36px 0px' });
+    revealEls.forEach((el) => io.observe(el));
+  }
+
+  // 3. Windows 11 Fluent 2 pointer reveal spotlight on cards
+  document.querySelectorAll('.fluent-card').forEach((card) => {
+    card.addEventListener('pointermove', (e) => {
+      const r = card.getBoundingClientRect();
+      card.style.setProperty('--mx', `${(e.clientX - r.left).toFixed(1)}px`);
+      card.style.setProperty('--my', `${(e.clientY - r.top).toFixed(1)}px`);
+    });
+  });
+
+  // 4. Tactile live keycap press feedback in Keyboard Controls card
+  const setKbdPressed = (key, down) => {
+    document.querySelectorAll('kbd[data-key]').forEach((el) => {
+      const target = el.getAttribute('data-key');
+      if (target && target.toLowerCase() === key.toLowerCase()) {
+        el.classList.toggle('is-pressed', down);
+      }
+    });
+  };
+  window.addEventListener('keydown', (e) => setKbdPressed(e.key, true));
+  window.addEventListener('keyup', (e) => setKbdPressed(e.key, false));
+
+  // 5. Crisp one-shot stat count-up on initial load
+  if (!reduced) {
+    document.querySelectorAll('[data-count-to]').forEach((el) => {
+      const target = Number(el.dataset.countTo);
+      const suffix = el.dataset.countSuffix || '';
+      const dec = Number(el.dataset.countDec || 0);
+      if (!Number.isFinite(target)) return;
+      const start = performance.now();
+      const dur = 680;
+      const step = (now) => {
+        const p = Math.min(1, (now - start) / dur);
+        const eased = 1 - Math.pow(1 - p, 3);
+        const v = target * eased;
+        el.textContent = `${dec > 0 ? v.toFixed(dec) : Math.round(v)}${suffix}`;
+        if (p < 1) requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    });
+  }
+
+  // 6. Whisper-subtle ambient page frost drift canvas (pauses when hidden)
+  const atmo = $('pageAtmoCanvas');
+  if (!atmo || reduced) return;
+  const actx = atmo.getContext('2d');
+  let aw = 0, ah = 0;
+  let lastScrollY = window.scrollY;
+  let scrollKick = 0;
+
+  const resizeAtmo = () => {
+    aw = window.innerWidth;
+    ah = window.innerHeight;
+    atmo.width = aw;
+    atmo.height = ah;
+  };
+  resizeAtmo();
+  window.addEventListener('resize', resizeAtmo, { passive: true });
+  window.addEventListener('scroll', () => {
+    const dy = window.scrollY - lastScrollY;
+    lastScrollY = window.scrollY;
+    scrollKick = Math.max(-18, Math.min(18, scrollKick - dy * 0.08));
+  }, { passive: true });
+
+  const motes = Array.from({ length: 34 }, () => ({
+    x: Math.random() * aw,
+    y: Math.random() * ah,
+    r: 0.7 + Math.random() * 1.4,
+    vy: 6 + Math.random() * 11,
+    vx: (Math.random() - 0.5) * 6,
+    phase: Math.random() * 6.28,
+    alpha: 0.14 + Math.random() * 0.28
+  }));
+
+  let lastTs = performance.now();
+  const tickAtmo = (now) => {
+    const dt = Math.min(0.05, (now - lastTs) / 1000);
+    lastTs = now;
+    if (!document.hidden) {
+      actx.clearRect(0, 0, aw, ah);
+      scrollKick *= 0.90;
+      for (const m of motes) {
+        m.x += (m.vx + Math.sin(now * 0.0005 + m.phase) * 5) * dt;
+        m.y += (m.vy + scrollKick * 2.2) * dt;
+        if (m.y > ah + 8) { m.y = -8; m.x = Math.random() * aw; }
+        if (m.y < -10) { m.y = ah + 6; m.x = Math.random() * aw; }
+        if (m.x > aw + 8) m.x = -6;
+        if (m.x < -8) m.x = aw + 6;
+        actx.fillStyle = `rgba(216, 236, 255, ${m.alpha})`;
+        actx.beginPath();
+        actx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
+        actx.fill();
+      }
+    }
+    requestAnimationFrame(tickAtmo);
+  };
+  requestAnimationFrame(tickAtmo);
+}
+
 bindUi();
 applyLanguage(currentLang);
 updatePomoDisplay();
@@ -887,3 +1028,4 @@ sim.start();
 requestAnimationFrame(tickHeroAndVu);
 window.setInterval(updateLiveReadout, 1200);
 hydrateGitHubRelease();
+initPagePolish();
