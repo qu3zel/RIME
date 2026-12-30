@@ -181,6 +181,15 @@
               <!-- Tab 1: Weather -->
               <div class="tab-panel is-active" data-panel="weather">
                 <div class="control-group">
+                  <div class="control-label" data-i18n="lblTargetMode">Target mode</div>
+                  <div class="seg-switch" role="group" id="targetModeSwitch">
+                    <button type="button" class="seg-btn is-active" data-target-mode="0" data-i18n="modeDesktopWide">All windows</button>
+                    <button type="button" class="seg-btn" data-target-mode="1" data-i18n="modeSingleWin">Active only</button>
+                    <button type="button" class="seg-btn" data-target-mode="2" data-i18n="modeDesktopOnly">Behind</button>
+                  </div>
+                </div>
+
+                <div class="control-group">
                   <div class="control-label" data-i18n="lblEngine">Atmosphere</div>
                   <div class="chip-grid" id="weatherKindGrid"></div>
                 </div>
@@ -204,10 +213,26 @@
 
                   <label class="slider-row">
                     <span class="slider-head">
+                      <span data-i18n="lblGust">Gustiness</span>
+                      <span class="mono val" id="valGust">26%</span>
+                    </span>
+                    <input type="range" id="rngGust" min="0" max="1" step="0.02" value="0.26" />
+                  </label>
+
+                  <label class="slider-row">
+                    <span class="slider-head">
                       <span data-i18n="lblSpeed">Fall speed</span>
                       <span class="mono val" id="valSpeed">0.92x</span>
                     </span>
                     <input type="range" id="rngSpeed" min="0.35" max="2.20" step="0.05" value="0.92" />
+                  </label>
+
+                  <label class="slider-row">
+                    <span class="slider-head">
+                      <span data-i18n="lblAccum">Snow accumulation</span>
+                      <span class="mono val" id="valAccum">1.15x</span>
+                    </span>
+                    <input type="range" id="rngAccum" min="0.25" max="2.40" step="0.05" value="1.15" />
                   </label>
                 </div>
               </div>
@@ -218,6 +243,10 @@
                   <label class="toggle-row">
                     <span data-i18n="lblFrost">Corner rime frost</span>
                     <input type="checkbox" class="switch" id="chkFrost" checked />
+                  </label>
+                  <label class="toggle-row">
+                    <span data-i18n="lblBottomSnow">Bottom-edge snow</span>
+                    <input type="checkbox" class="switch" id="chkBottomSnow" checked />
                   </label>
                   <label class="toggle-row">
                     <span data-i18n="lblIcicles">Hanging icicles</span>
@@ -232,9 +261,34 @@
                     <input type="checkbox" class="switch" id="chkLightning" />
                   </label>
                   <label class="toggle-row">
-                    <span data-i18n="lblWidget">Desktop clock widget</span>
-                    <input type="checkbox" class="switch" id="chkWidget" checked />
+                    <span data-i18n="lblCursorWind">Cursor wind &amp; brush</span>
+                    <input type="checkbox" class="switch" id="chkCursorWind" checked />
                   </label>
+                  <label class="toggle-row">
+                    <span data-i18n="lblClickRipple">Click ripples</span>
+                    <input type="checkbox" class="switch" id="chkClickRipple" checked />
+                  </label>
+                  <label class="toggle-row">
+                    <span data-i18n="lblTypingBreeze">Typing breeze</span>
+                    <input type="checkbox" class="switch" id="chkTypingBreeze" checked />
+                  </label>
+                  <label class="toggle-row">
+                    <span data-i18n="lblDayNight">Circadian day / night tint</span>
+                    <input type="checkbox" class="switch" id="chkDayNight" />
+                  </label>
+                  <label class="toggle-row">
+                    <span data-i18n="lblAudioReact">Audio sync visualizer</span>
+                    <input type="checkbox" class="switch" id="chkAudioReact" />
+                  </label>
+                </div>
+
+                <div class="control-group" id="vizStyleGroup">
+                  <div class="control-label" data-i18n="lblVizStyle">Visualizer style</div>
+                  <div class="seg-switch" role="group" id="vizStyleSwitch">
+                    <button type="button" class="seg-btn is-active" data-viz-style="0" data-i18n="vizBars">Bars</button>
+                    <button type="button" class="seg-btn" data-viz-style="1" data-i18n="vizWave">Wave</button>
+                    <button type="button" class="seg-btn" data-viz-style="2" data-i18n="vizGlow">Edge glow</button>
+                  </div>
                 </div>
               </div>
 
@@ -305,6 +359,28 @@
                   </label>
                 </div>
 
+                <div class="control-group">
+                  <div class="control-label" data-i18n="lblTouchSfx">Interactive touch SFX</div>
+                  <div class="toggle-list">
+                    <label class="toggle-row toggle-row-compact">
+                      <span data-i18n="sfxFrost">Corner frost brush</span>
+                      <input type="checkbox" class="switch" id="chkSfxFrost" checked />
+                    </label>
+                    <label class="toggle-row toggle-row-compact">
+                      <span data-i18n="sfxIcicle">Icicle snap</span>
+                      <input type="checkbox" class="switch" id="chkSfxIcicle" checked />
+                    </label>
+                    <label class="toggle-row toggle-row-compact">
+                      <span data-i18n="sfxRipple">Click ripple chime</span>
+                      <input type="checkbox" class="switch" id="chkSfxRipple" checked />
+                    </label>
+                    <label class="toggle-row toggle-row-compact">
+                      <span data-i18n="sfxDiorama">Diorama clicks</span>
+                      <input type="checkbox" class="switch" id="chkSfxDiorama" checked />
+                    </label>
+                  </div>
+                </div>
+
                 <p class="flyout-note" data-i18n="lblAudioNote">Synthesized live in your browser with Web Audio API — zero audio files, matching Rime.exe.</p>
               </div>
 
@@ -316,6 +392,27 @@
                 </div>
 
                 <div class="control-group">
+                  <div class="control-label" data-i18n="lblDioramaPos">Diorama position</div>
+                  <div class="seg-switch" role="group" id="dioramaPosSwitch">
+                    <button type="button" class="seg-btn is-active" data-dio-pos="0" data-i18n="posLeft">Left</button>
+                    <button type="button" class="seg-btn" data-dio-pos="1" data-i18n="posCenter">Center</button>
+                    <button type="button" class="seg-btn" data-dio-pos="2" data-i18n="posRight">Right</button>
+                  </div>
+                </div>
+
+                <div class="control-group">
+                  <label class="toggle-row toggle-row-boxed">
+                    <span data-i18n="lblWidget">Desktop clock widget</span>
+                    <input type="checkbox" class="switch" id="chkWidget" checked />
+                  </label>
+                  <div class="seg-switch" role="group" id="widgetStyleSwitch">
+                    <button type="button" class="seg-btn is-active" data-widget-style="0" data-i18n="styleEditorial">Editorial</button>
+                    <button type="button" class="seg-btn" data-widget-style="1" data-i18n="styleCompact">Compact</button>
+                    <button type="button" class="seg-btn" data-widget-style="2" data-i18n="styleMinimal">Minimal</button>
+                  </div>
+                </div>
+
+                <div class="control-group">
                   <div class="control-label" data-i18n="lblPalette">Accent palette</div>
                   <div class="palette-grid" id="paletteGrid"></div>
                 </div>
@@ -324,21 +421,32 @@
               <!-- Tab 5: Focus -->
               <div class="tab-panel" data-panel="focus">
                 <div class="focus-card">
+                  <div class="seg-switch" role="group" id="pomoPresetSwitch">
+                    <button type="button" class="seg-btn is-active" data-pomo-preset="classic">25/5</button>
+                    <button type="button" class="seg-btn" data-pomo-preset="deep">50/10</button>
+                    <button type="button" class="seg-btn" data-pomo-preset="sprint">15/3</button>
+                  </div>
                   <div class="focus-timer mono" id="pomoDisplay">25:00</div>
                   <div class="focus-actions">
                     <button type="button" class="btn btn-primary btn-sm" id="btnPomoStart" data-i18n="lblStartTimer">Start focus</button>
                     <button type="button" class="btn btn-secondary btn-sm" id="btnPomoReset" data-i18n="lblResetTimer">Reset</button>
                   </div>
                   <div class="phase-switch" role="group">
-                    <button type="button" class="phase-btn is-active" data-phase="focus">25m Focus</button>
-                    <button type="button" class="phase-btn" data-phase="break">5m Break</button>
+                    <button type="button" class="phase-btn is-active" data-phase="focus" data-i18n="phaseFocus">Focus</button>
+                    <button type="button" class="phase-btn" data-phase="break" data-i18n="phaseBreak">Break</button>
                   </div>
                 </div>
 
-                <label class="toggle-row toggle-row-boxed">
-                  <span data-i18n="lblZenMode">Fullscreen Zen mode</span>
-                  <input type="checkbox" class="switch" id="chkZenMode" />
-                </label>
+                <div class="toggle-list">
+                  <label class="toggle-row toggle-row-boxed">
+                    <span data-i18n="lblZenMode">Fullscreen Zen mode</span>
+                    <input type="checkbox" class="switch" id="chkZenMode" />
+                  </label>
+                  <label class="toggle-row toggle-row-boxed">
+                    <span data-i18n="lblBreakAtmo">Break atmosphere shift</span>
+                    <input type="checkbox" class="switch" id="chkBreakAtmo" checked />
+                  </label>
+                </div>
 
                 <p class="flyout-note" data-i18n="lblZenDesc">Clean wallpaper, live atmosphere, Pomodoro timer, and 4-4-4-4 box breathing pacer.</p>
               </div>

@@ -1,11 +1,13 @@
-// Pure Web Audio API 6-channel procedural ambient soundscape & interactive SFX synthesizer.
-// Zero external audio files — mirrors Rime's pure C++17 WASAPI DSP design.
+// Pure Web Audio API 6-channel procedural ambient soundscape, 28-band FFT analyser & interactive SFX.
+// Zero external audio files — mirrors Rime's pure C++17 WASAPI DSP + AudioReactor design.
 
 export class WebAmbientDsp {
   constructor() {
     this.ctx = null;
     this.running = false;
     this.masterGain = null;
+    this.analyser = null;
+    this.fftBins = null;
     this.channels = {};
     this.state = {
       volume: 0.52,
@@ -14,7 +16,11 @@ export class WebAmbientDsp {
       wind: 0.36,
       crickets: 0.0,
       ocean: 0.0,
-      focus: 0.28
+      focus: 0.28,
+      sfxFrostWipe: true,
+      sfxIcicleSnap: true,
+      sfxClickRipple: true,
+      sfxDiorama: true
     };
     this.modTimer = null;
     this.crackleTimer = null;
@@ -45,7 +51,6 @@ export class WebAmbientDsp {
           data[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.09;
           b6 = white * 0.115926;
         } else {
-          // Brown noise
           lastOut = (lastOut + 0.02 * white) / 1.02;
           data[i] = lastOut * 2.4;
         }
@@ -64,7 +69,6 @@ export class WebAmbientDsp {
     const master = ctx.createGain();
     master.gain.value = 0.0001;
 
-    // Soft limiter to prevent clipping when all 6 channels are blended high
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -10;
     comp.knee.value = 18;
@@ -72,15 +76,22 @@ export class WebAmbientDsp {
     comp.attack.value = 0.01;
     comp.release.value = 0.18;
 
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 256;
+    analyser.smoothingTimeConstant = 0.78;
+    this.analyser = analyser;
+    this.fftBins = new Uint8Array(analyser.frequencyBinCount);
+
     master.connect(comp);
-    comp.connect(ctx.destination);
+    comp.connect(analyser);
+    analyser.connect(ctx.destination);
     this.masterGain = master;
 
     const pinkBuf = this._createNoiseBuffer(ctx, 'pink', 5);
     const brownBuf = this._createNoiseBuffer(ctx, 'brown', 5);
     const whiteBuf = this._createNoiseBuffer(ctx, 'white', 4);
 
-    // 1. Rain: filtered pink noise + crisp upper hiss
+    // 1. Rain
     const rainGain = ctx.createGain();
     rainGain.gain.value = 0;
     const rainSrc = ctx.createBufferSource();
@@ -97,7 +108,7 @@ export class WebAmbientDsp {
     rainSrc.connect(rainBp).connect(rainShelf).connect(rainGain).connect(master);
     rainSrc.start();
 
-    // 2. Fireplace: warm brown rumble + periodic crackle pops
+    // 2. Fireplace
     const fireGain = ctx.createGain();
     fireGain.gain.value = 0;
     const fireSrc = ctx.createBufferSource();
@@ -109,7 +120,7 @@ export class WebAmbientDsp {
     fireSrc.connect(fireLp).connect(fireGain).connect(master);
     fireSrc.start();
 
-    // 3. Wind: slowly swept resonant bandpass on pink noise
+    // 3. Wind
     const windGain = ctx.createGain();
     windGain.gain.value = 0;
     const windSrc = ctx.createBufferSource();
@@ -122,7 +133,7 @@ export class WebAmbientDsp {
     windSrc.connect(windBp).connect(windGain).connect(master);
     windSrc.start();
 
-    // 4. Ocean: slow surging surf modulation on brown + white foam
+    // 4. Ocean
     const oceanGain = ctx.createGain();
     oceanGain.gain.value = 0;
     const oceanModGain = ctx.createGain();
@@ -148,7 +159,7 @@ export class WebAmbientDsp {
     foamSrc.connect(foamBp).connect(foamGain).connect(oceanModGain);
     foamSrc.start();
 
-    // 5. Lo-Fi Focus bed: warm brown + soft pink blanket
+    // 5. Focus Noise
     const focusGain = ctx.createGain();
     focusGain.gain.value = 0;
     const focusSrc = ctx.createBufferSource();
@@ -160,7 +171,7 @@ export class WebAmbientDsp {
     focusSrc.connect(focusLp).connect(focusGain).connect(master);
     focusSrc.start();
 
-    // 6. Night crickets master bus (pulsed chirps)
+    // 6. Night crickets
     const cricketsGain = ctx.createGain();
     cricketsGain.gain.value = 0;
     cricketsGain.connect(master);
@@ -174,7 +185,6 @@ export class WebAmbientDsp {
       crickets: { gain: cricketsGain }
     };
 
-    // Slow organic modulation for wind gusts & ocean waves
     let phase = 0;
     this.modTimer = window.setInterval(() => {
       if (!this.running || !this.ctx) return;
@@ -188,19 +198,44 @@ export class WebAmbientDsp {
       oceanLp.frequency.setTargetAtTime(280 + wave * 640, now, 0.45);
     }, 220);
 
-    // Hearth fire crackle bursts
     this.crackleTimer = window.setInterval(() => {
       if (!this.running || !this.ctx || this.state.fire < 0.08) return;
       if (Math.random() > 0.42 + this.state.fire * 0.4) return;
       this._spawnFireCrackle(this.state.fire);
     }, 160);
 
-    // Stereo field cricket chirps
     this.cricketTimer = window.setInterval(() => {
       if (!this.running || !this.ctx || this.state.crickets < 0.08) return;
       if (Math.random() > 0.45) return;
       this._spawnCricketChirp(this.state.crickets);
     }, 420);
+  }
+
+  sampleSpectrum28(outBands, time, fallbackPulse = false) {
+    if (this.running && this.analyser && this.fftBins) {
+      this.analyser.getByteFrequencyData(this.fftBins);
+      for (let i = 0; i < 28; i++) {
+        const idx = Math.min(this.fftBins.length - 1, Math.floor(Math.pow(i / 27, 1.35) * 54) + 1);
+        const v = (this.fftBins[idx] / 255) * 1.35;
+        outBands[i] = outBands[i] * 0.55 + Math.min(1, v) * 0.45;
+      }
+      return;
+    }
+    if (fallbackPulse) {
+      // Realistic rhythmic lo-fi / ambient beat envelope when user enables Audio Sync before unmuting
+      const beat = Math.pow(0.5 + 0.5 * Math.sin(time * 4.4), 5);
+      const sub = Math.pow(0.5 + 0.5 * Math.sin(time * 2.2 + 0.6), 3);
+      for (let i = 0; i < 28; i++) {
+        const nx = i / 27;
+        const bassWeight = Math.exp(-nx * 4.2) * (0.42 + beat * 0.55);
+        const midWeight = Math.exp(-Math.pow((nx - 0.36) * 4.5, 2)) * (0.28 + sub * 0.45 + 0.2 * Math.sin(time * 6.5 + i * 0.7));
+        const hiWeight = Math.exp(-Math.pow((nx - 0.75) * 4.0, 2)) * (0.14 + 0.16 * Math.abs(Math.sin(time * 9.2 + i * 1.3)));
+        const target = Math.min(1, Math.max(0.05, bassWeight + midWeight + hiWeight));
+        outBands[i] = outBands[i] * 0.68 + target * 0.32;
+      }
+      return;
+    }
+    for (let i = 0; i < 28; i++) outBands[i] *= 0.85;
   }
 
   _spawnFireCrackle(level) {
@@ -299,7 +334,7 @@ export class WebAmbientDsp {
   }
 
   playIcicleSnap() {
-    if (!this.running || !this.ctx) return;
+    if (!this.running || !this.ctx || !this.state.sfxIcicleSnap) return;
     const ctx = this.ctx;
     const now = ctx.currentTime;
     [2200, 3180, 4420].forEach((freq, idx) => {
@@ -318,7 +353,7 @@ export class WebAmbientDsp {
   }
 
   playFrostBrush() {
-    if (!this.running || !this.ctx) return;
+    if (!this.running || !this.ctx || !this.state.sfxFrostWipe) return;
     const ts = performance.now();
     if (ts - this.lastFrostSfxAt < 110) return;
     this.lastFrostSfxAt = ts;
@@ -339,8 +374,27 @@ export class WebAmbientDsp {
     src.stop(now + 0.13);
   }
 
-  playChime() {
+  playClickRipple(kind = 0) {
+    if (!this.running || !this.ctx || !this.state.sfxClickRipple) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    const f0 = kind === 1 ? 760 : 1180;
+    osc.frequency.setValueAtTime(f0 + Math.random() * 140, now);
+    osc.frequency.exponentialRampToValueAtTime(f0 * 0.55, now + 0.16);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.048, now + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
+    osc.connect(g).connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.19);
+  }
+
+  playChime(isDiorama = false) {
     if (!this.running || !this.ctx) return;
+    if (isDiorama && !this.state.sfxDiorama) return;
     const ctx = this.ctx;
     const now = ctx.currentTime;
     [528, 792, 1056].forEach((freq, i) => {

@@ -14,15 +14,39 @@ const $ = (id) => document.getElementById(id);
 
 let currentLang = (navigator.language && navigator.language.toLowerCase().startsWith('tr')) ? 'tr' : 'en';
 let activeMoodId = 'alpine';
-let state = { ...MOOD_SCENES[0].state };
+let state = {
+  ...MOOD_SCENES[0].state,
+  targetMode: 0,
+  typingBreeze: true,
+  widgetStyle: 0,
+  pomoBreakAtmosphere: true,
+  sfxFrostWipe: true,
+  sfxIcicleSnap: true,
+  sfxClickRipple: true,
+  sfxDiorama: true
+};
+
+// Saved pre-break weather fields for Phase-Linked Break Atmosphere (matches src/main.cpp)
+let preBreakSnapshot = null;
+let pomoPreset = 'classic'; // classic 25/5 | deep 50/10 | sprint 15/3
+let pomoTimer = null;
 
 const dsp = new WebAmbientDsp();
 const t = (key) => (STRINGS[currentLang] && STRINGS[currentLang][key]) || STRINGS.en[key] || key;
 
-const sim = new RimeDesktopSim($('rimeCanvas'), dsp, { t });
-
-// Pomodoro timer interval
-let pomoTimer = null;
+const sim = new RimeDesktopSim($('rimeCanvas'), dsp, {
+  t,
+  onTogglePomo: () => togglePomoRunning(),
+  onSkipPhase: () => advancePomodoroPhase(true),
+  onExitZen: () => syncZenUi(false),
+  onTrayClick: () => {
+    const fly = document.querySelector('.flyout');
+    if (fly) {
+      fly.classList.add('is-highlighted');
+      window.setTimeout(() => fly.classList.remove('is-highlighted'), 700);
+    }
+  }
+});
 
 function applyAccentColor(paletteId) {
   const pal = THEME_PALETTES.find((p) => p.id === paletteId) || THEME_PALETTES[0];
@@ -34,16 +58,24 @@ function updateLiveReadout() {
   const moodObj = MOOD_SCENES.find((m) => m.id === activeMoodId);
   const kindLabel = currentLang === 'tr' ? kindObj.tr : kindObj.en;
   const moodLabel = moodObj ? (currentLang === 'tr' ? moodObj.tr : moodObj.en) : (currentLang === 'tr' ? 'Özel' : 'Custom');
+  const modeSuffix = state.targetMode === 2
+    ? ` · ${t('modeDesktopOnly')}`
+    : (state.targetMode === 1 ? ` · ${t('modeSingleWin')}` : '');
   const fps = Math.max(30, Math.min(240, Math.round(sim.fpsSmoothed)));
-  $('monitorReadout').textContent = `${moodLabel} · ${kindLabel} · ${fps} Hz`;
+  $('monitorReadout').textContent = `${moodLabel} · ${kindLabel}${modeSuffix} · ${fps} Hz`;
   $('flyoutActiveMode').textContent = kindLabel;
   $('btnStrikeLightning').hidden = !state.stormLightning;
 }
 
 function syncControlsFromState() {
   // Mood buttons
-  document.querySelectorAll('.mood-btn').forEach((btn) => {
+  document.querySelectorAll('.mood-btn[data-mood]').forEach((btn) => {
     btn.classList.toggle('is-active', btn.dataset.mood === activeMoodId);
+  });
+
+  // Target Mode
+  document.querySelectorAll('#targetModeSwitch .seg-btn').forEach((btn) => {
+    btn.classList.toggle('is-active', Number(btn.dataset.targetMode) === (state.targetMode ?? 0));
   });
 
   // Weather kinds
@@ -51,10 +83,22 @@ function syncControlsFromState() {
     btn.classList.toggle('is-active', Number(btn.dataset.kind) === state.kind);
   });
 
-  // Dioramas
+  // Dioramas & Position
   document.querySelectorAll('#dioramaGrid .chip-btn').forEach((btn) => {
     btn.classList.toggle('is-active', Number(btn.dataset.diorama) === state.dioramaScene);
   });
+  document.querySelectorAll('#dioramaPosSwitch .seg-btn').forEach((btn) => {
+    btn.classList.toggle('is-active', Number(btn.dataset.dioPos) === (state.dioramaPos ?? 0));
+  });
+
+  // Widget Style & Viz Style
+  document.querySelectorAll('#widgetStyleSwitch .seg-btn').forEach((btn) => {
+    btn.classList.toggle('is-active', Number(btn.dataset.widgetStyle) === (state.widgetStyle ?? 0));
+  });
+  document.querySelectorAll('#vizStyleSwitch .seg-btn').forEach((btn) => {
+    btn.classList.toggle('is-active', Number(btn.dataset.vizStyle) === (state.audioVizStyle ?? 0));
+  });
+  $('vizStyleGroup').hidden = !state.audioReactive;
 
   // Palettes
   document.querySelectorAll('#paletteGrid .mood-btn').forEach((btn) => {
@@ -68,15 +112,34 @@ function syncControlsFromState() {
   $('rngWind').value = state.windDirection.toFixed(2);
   $('valWind').textContent = `${state.windDirection >= 0 ? '+' : ''}${state.windDirection.toFixed(2)}`;
 
+  $('rngGust').value = (state.gustiness ?? 0.26).toFixed(2);
+  $('valGust').textContent = `${Math.round((state.gustiness ?? 0.26) * 100)}%`;
+
   $('rngSpeed').value = state.fallSpeed.toFixed(2);
   $('valSpeed').textContent = `${state.fallSpeed.toFixed(2)}x`;
 
-  // Toggles
+  $('rngAccum').value = (state.accumSpeed ?? 1.0).toFixed(2);
+  $('valAccum').textContent = `${(state.accumSpeed ?? 1.0).toFixed(2)}x`;
+
+  // Effect toggles
   $('chkFrost').checked = !!state.rimeFrost;
+  $('chkBottomSnow').checked = !!state.bottomEdgeSnow;
   $('chkIcicles').checked = !!state.icicles;
   $('chkDroplets').checked = !!state.windowDroplets;
   $('chkLightning').checked = !!state.stormLightning;
+  $('chkCursorWind').checked = !!state.cursorWind;
+  $('chkClickRipple').checked = !!state.clickRipple;
+  $('chkTypingBreeze').checked = !!state.typingBreeze;
+  $('chkDayNight').checked = !!state.dayNightTint;
+  $('chkAudioReact').checked = !!state.audioReactive;
   $('chkWidget').checked = !!state.desktopWidget;
+  $('chkBreakAtmo').checked = !!state.pomoBreakAtmosphere;
+
+  // Granular touch SFX
+  $('chkSfxFrost').checked = !!state.sfxFrostWipe;
+  $('chkSfxIcicle').checked = !!state.sfxIcicleSnap;
+  $('chkSfxRipple').checked = !!state.sfxClickRipple;
+  $('chkSfxDiorama').checked = !!state.sfxDiorama;
 
   // Audio sliders
   $('rngVol').value = state.ambientSoundVolume.toFixed(2);
@@ -110,14 +173,17 @@ function syncControlsFromState() {
     wind: state.ambientMixWind,
     crickets: state.ambientMixCrickets,
     ocean: state.ambientMixOcean,
-    focus: state.ambientMixFocus
+    focus: state.ambientMixFocus,
+    sfxFrostWipe: state.sfxFrostWipe,
+    sfxIcicleSnap: state.sfxIcicleSnap,
+    sfxClickRipple: state.sfxClickRipple,
+    sfxDiorama: state.sfxDiorama
   });
   $('liveSceneCode').textContent = encodeSceneCode(state);
   updateLiveReadout();
 }
 
 function buildDynamicGrids() {
-  // Mood scenes
   const moodGrid = $('moodScenesGrid');
   moodGrid.innerHTML = '';
   for (const m of MOOD_SCENES) {
@@ -128,14 +194,21 @@ function buildDynamicGrids() {
     btn.innerHTML = `<span class="mood-dot" style="background:${m.dot}"></span><span>${currentLang === 'tr' ? m.tr : m.en}</span>`;
     btn.addEventListener('click', () => {
       activeMoodId = m.id;
-      const keepAudio = state.ambientSound;
-      state = { ...m.state, ambientSound: keepAudio };
+      preBreakSnapshot = null;
+      state = {
+        ...state,
+        ...m.state,
+        ambientSound: dsp.running,
+        targetMode: state.targetMode,
+        typingBreeze: state.typingBreeze,
+        widgetStyle: state.widgetStyle,
+        pomoBreakAtmosphere: state.pomoBreakAtmosphere
+      };
       syncControlsFromState();
     });
     moodGrid.appendChild(btn);
   }
 
-  // Weather kinds
   const wxGrid = $('weatherKindGrid');
   wxGrid.innerHTML = '';
   for (const w of WEATHER_KINDS) {
@@ -146,6 +219,7 @@ function buildDynamicGrids() {
     btn.textContent = currentLang === 'tr' ? w.tr : w.en;
     btn.addEventListener('click', () => {
       activeMoodId = '';
+      preBreakSnapshot = null;
       state.kind = w.id;
       if (w.id === 1 && !state.windowDroplets) state.windowDroplets = true;
       syncControlsFromState();
@@ -153,7 +227,6 @@ function buildDynamicGrids() {
     wxGrid.appendChild(btn);
   }
 
-  // Dioramas
   const dioGrid = $('dioramaGrid');
   dioGrid.innerHTML = '';
   for (const d of DIORAMA_SCENES) {
@@ -170,7 +243,6 @@ function buildDynamicGrids() {
     dioGrid.appendChild(btn);
   }
 
-  // Palettes
   const palGrid = $('paletteGrid');
   palGrid.innerHTML = '';
   for (const p of THEME_PALETTES) {
@@ -232,6 +304,12 @@ function syncZenUi(enabled) {
   $('lblZenBtn').textContent = enabled ? t('demoExitZen') : t('demoZenBtn');
 }
 
+function getPomoDurations() {
+  if (pomoPreset === 'deep') return { focus: 50 * 60, breakSec: 10 * 60 };
+  if (pomoPreset === 'sprint') return { focus: 15 * 60, breakSec: 3 * 60 };
+  return { focus: 25 * 60, breakSec: 5 * 60 };
+}
+
 function updatePomoDisplay() {
   const rem = sim.pomodoro.remainingSec;
   const mm = String(Math.floor(rem / 60)).padStart(2, '0');
@@ -239,14 +317,66 @@ function updatePomoDisplay() {
   $('pomoDisplay').textContent = `${mm}:${ss}`;
 }
 
-function setPomoPhase(phase) {
+function applyBreakAtmosphereIfEnabled() {
+  if (!state.pomoBreakAtmosphere || preBreakSnapshot) return;
+  preBreakSnapshot = {
+    kind: state.kind,
+    particleCount: state.particleCount,
+    fallSpeed: state.fallSpeed,
+    windDirection: state.windDirection,
+    gustiness: state.gustiness,
+    stormLightning: state.stormLightning,
+    activeMoodId
+  };
+  const hr = new Date().getHours();
+  const isDay = hr >= 7 && hr < 19;
+  state.kind = isDay ? 3 : 7; // Sakura by day, Fireflies at night (matches Rime.exe!)
+  state.particleCount = isDay ? 220 : 140;
+  state.fallSpeed = isDay ? 0.68 : 0.62;
+  state.windDirection = isDay ? 0.24 : 0.08;
+  state.gustiness = isDay ? 0.36 : 0.24;
+  state.stormLightning = false;
+  activeMoodId = '';
+  syncControlsFromState();
+}
+
+function restorePreBreakAtmosphere() {
+  if (!preBreakSnapshot) return;
+  state.kind = preBreakSnapshot.kind;
+  state.particleCount = preBreakSnapshot.particleCount;
+  state.fallSpeed = preBreakSnapshot.fallSpeed;
+  state.windDirection = preBreakSnapshot.windDirection;
+  state.gustiness = preBreakSnapshot.gustiness;
+  state.stormLightning = preBreakSnapshot.stormLightning;
+  activeMoodId = preBreakSnapshot.activeMoodId;
+  preBreakSnapshot = null;
+  syncControlsFromState();
+}
+
+function setPomoPhase(phase, playBurst = false) {
+  const dur = getPomoDurations();
   sim.pomodoro.phase = phase;
-  sim.pomodoro.totalSec = phase === 'break' ? 5 * 60 : 25 * 60;
+  sim.pomodoro.totalSec = phase === 'break' ? dur.breakSec : dur.focus;
   sim.pomodoro.remainingSec = sim.pomodoro.totalSec;
   document.querySelectorAll('.phase-btn').forEach((b) => {
     b.classList.toggle('is-active', b.dataset.phase === phase);
   });
+  if (phase === 'break') {
+    applyBreakAtmosphereIfEnabled();
+  } else {
+    restorePreBreakAtmosphere();
+  }
+  if (playBurst) sim.triggerCelebrationBurst();
   updatePomoDisplay();
+}
+
+function advancePomodoroPhase(playBurst = true) {
+  if (sim.pomodoro.phase === 'focus') {
+    sim.pomodoro.completed = (sim.pomodoro.completed % 4) + 1;
+    setPomoPhase('break', playBurst);
+  } else {
+    setPomoPhase('focus', playBurst);
+  }
 }
 
 function togglePomoRunning() {
@@ -263,20 +393,18 @@ function togglePomoRunning() {
         sim.pomodoro.remainingSec -= 1;
         updatePomoDisplay();
       } else {
-        dsp.playChime();
-        setPomoPhase(sim.pomodoro.phase === 'focus' ? 'break' : 'focus');
+        advancePomodoroPhase(true);
       }
     }, 1000);
   }
 }
 
 function bindUi() {
-  // Language switcher
   document.querySelectorAll('.lang-btn').forEach((btn) => {
     btn.addEventListener('click', () => applyLanguage(btn.dataset.lang));
   });
 
-  // Tabs
+  // 5-Tab navigation
   document.querySelectorAll('.tab-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const target = btn.dataset.tab;
@@ -291,25 +419,24 @@ function bindUi() {
     });
   });
 
+  // Target Mode
+  document.querySelectorAll('#targetModeSwitch .seg-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.targetMode = Number(btn.dataset.targetMode);
+      syncControlsFromState();
+    });
+  });
+
   // Weather sliders
-  $('rngDensity').addEventListener('input', (e) => {
-    activeMoodId = '';
-    state.particleCount = Number(e.target.value);
-    syncControlsFromState();
-  });
-  $('rngWind').addEventListener('input', (e) => {
-    activeMoodId = '';
-    state.windDirection = Number(e.target.value);
-    syncControlsFromState();
-  });
-  $('rngSpeed').addEventListener('input', (e) => {
-    activeMoodId = '';
-    state.fallSpeed = Number(e.target.value);
-    syncControlsFromState();
-  });
+  $('rngDensity').addEventListener('input', (e) => { activeMoodId = ''; state.particleCount = Number(e.target.value); syncControlsFromState(); });
+  $('rngWind').addEventListener('input', (e) => { activeMoodId = ''; state.windDirection = Number(e.target.value); syncControlsFromState(); });
+  $('rngGust').addEventListener('input', (e) => { activeMoodId = ''; state.gustiness = Number(e.target.value); syncControlsFromState(); });
+  $('rngSpeed').addEventListener('input', (e) => { activeMoodId = ''; state.fallSpeed = Number(e.target.value); syncControlsFromState(); });
+  $('rngAccum').addEventListener('input', (e) => { activeMoodId = ''; state.accumSpeed = Number(e.target.value); syncControlsFromState(); });
 
   // Effect toggles
   $('chkFrost').addEventListener('change', (e) => { state.rimeFrost = e.target.checked; syncControlsFromState(); });
+  $('chkBottomSnow').addEventListener('change', (e) => { state.bottomEdgeSnow = e.target.checked; syncControlsFromState(); });
   $('chkIcicles').addEventListener('change', (e) => { state.icicles = e.target.checked; syncControlsFromState(); });
   $('chkDroplets').addEventListener('change', (e) => { state.windowDroplets = e.target.checked; syncControlsFromState(); });
   $('chkLightning').addEventListener('change', (e) => {
@@ -317,7 +444,33 @@ function bindUi() {
     if (e.target.checked) sim.triggerLightning();
     syncControlsFromState();
   });
+  $('chkCursorWind').addEventListener('change', (e) => { state.cursorWind = e.target.checked; syncControlsFromState(); });
+  $('chkClickRipple').addEventListener('change', (e) => { state.clickRipple = e.target.checked; syncControlsFromState(); });
+  $('chkTypingBreeze').addEventListener('change', (e) => { state.typingBreeze = e.target.checked; syncControlsFromState(); });
+  $('chkDayNight').addEventListener('change', (e) => { state.dayNightTint = e.target.checked; syncControlsFromState(); });
+  $('chkAudioReact').addEventListener('change', (e) => { state.audioReactive = e.target.checked; syncControlsFromState(); });
+
+  document.querySelectorAll('#vizStyleSwitch .seg-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.audioVizStyle = Number(btn.dataset.vizStyle);
+      syncControlsFromState();
+    });
+  });
+
+  // Scene controls
+  document.querySelectorAll('#dioramaPosSwitch .seg-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.dioramaPos = Number(btn.dataset.dioPos);
+      syncControlsFromState();
+    });
+  });
   $('chkWidget').addEventListener('change', (e) => { state.desktopWidget = e.target.checked; syncControlsFromState(); });
+  document.querySelectorAll('#widgetStyleSwitch .seg-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.widgetStyle = Number(btn.dataset.widgetStyle);
+      syncControlsFromState();
+    });
+  });
 
   // Audio controls
   $('btnToggleSound').addEventListener('click', () => toggleSound());
@@ -337,30 +490,57 @@ function bindUi() {
   bindAudioSlider('rngMixOcean', 'ambientMixOcean');
   bindAudioSlider('rngMixFocus', 'ambientMixFocus');
 
+  // Granular interactive SFX toggles
+  $('chkSfxFrost').addEventListener('change', (e) => { state.sfxFrostWipe = e.target.checked; syncControlsFromState(); });
+  $('chkSfxIcicle').addEventListener('change', (e) => { state.sfxIcicleSnap = e.target.checked; syncControlsFromState(); });
+  $('chkSfxRipple').addEventListener('change', (e) => { state.sfxClickRipple = e.target.checked; syncControlsFromState(); });
+  $('chkSfxDiorama').addEventListener('change', (e) => { state.sfxDiorama = e.target.checked; syncControlsFromState(); });
+
   // Toolbar & Zen controls
   $('btnToggleZen').addEventListener('click', () => syncZenUi(!sim.zenMode));
   $('chkZenMode').addEventListener('change', (e) => syncZenUi(e.target.checked));
+  $('chkBreakAtmo').addEventListener('change', (e) => {
+    state.pomoBreakAtmosphere = e.target.checked;
+    if (!e.target.checked) restorePreBreakAtmosphere();
+  });
   $('btnMeltSnow').addEventListener('click', () => sim.meltSnow());
   $('btnStrikeLightning').addEventListener('click', () => sim.triggerLightning());
 
   // Pomodoro controls
+  document.querySelectorAll('#pomoPresetSwitch .seg-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      pomoPreset = btn.dataset.pomoPreset;
+      document.querySelectorAll('#pomoPresetSwitch .seg-btn').forEach((b) => {
+        b.classList.toggle('is-active', b.dataset.pomoPreset === pomoPreset);
+      });
+      setPomoPhase(sim.pomodoro.phase, false);
+    });
+  });
   $('btnPomoStart').addEventListener('click', togglePomoRunning);
   $('btnPomoReset').addEventListener('click', () => {
     if (sim.pomodoro.running) togglePomoRunning();
-    setPomoPhase(sim.pomodoro.phase);
+    setPomoPhase(sim.pomodoro.phase, false);
   });
   document.querySelectorAll('.phase-btn').forEach((btn) => {
-    btn.addEventListener('click', () => setPomoPhase(btn.dataset.phase));
+    btn.addEventListener('click', () => setPomoPhase(btn.dataset.phase, false));
   });
 
-  // Keyboard shortcuts inside Zen mode
+  // Real Rime keyboard shortcuts + Typing Breeze!
   window.addEventListener('keydown', (e) => {
     if (document.activeElement && document.activeElement.tagName === 'INPUT') return;
+
     if (e.key === 'Escape' && sim.zenMode) {
       syncZenUi(false);
-    } else if (e.code === 'Space' && sim.zenMode) {
+      return;
+    }
+    if (e.code === 'Space' && sim.zenMode) {
       e.preventDefault();
       togglePomoRunning();
+      return;
+    }
+    // Optional live Typing Breeze when typing printable keys / Backspace while not in an input!
+    if (!e.ctrlKey && !e.altKey && !e.metaKey && (e.key.length === 1 || e.key === 'Backspace')) {
+      sim.triggerTypingBreeze(e.key);
     }
   });
 
@@ -372,7 +552,7 @@ function bindUi() {
       $('btnCopySceneCode').textContent = t('shareCopied');
       window.setTimeout(() => { $('btnCopySceneCode').textContent = t('shareCopy'); }, 1600);
     } catch {
-      // Fallback selection
+      // Fallback
     }
   });
 
@@ -386,8 +566,8 @@ function bindUi() {
       return;
     }
     activeMoodId = '';
-    const keepAudio = dsp.running;
-    state = { ...state, ...decoded, ambientSound: keepAudio };
+    preBreakSnapshot = null;
+    state = { ...state, ...decoded, ambientSound: dsp.running };
     syncControlsFromState();
     status.textContent = t('shareLoaded');
     status.className = 'share-status mono is-ok';
@@ -408,12 +588,10 @@ function bindUi() {
     }
   });
 
-  // Resize observer for crisp canvas HiDPI scaling
   const ro = new ResizeObserver(() => sim.resize());
   ro.observe($('rimeCanvas').parentElement);
 }
 
-// Fetch live latest release metadata from GitHub API (graceful fallback to v1.4.2)
 async function hydrateGitHubRelease() {
   try {
     const res = await fetch('https://api.github.com/repos/qu3zel/RIME/releases/latest', {
@@ -438,11 +616,10 @@ async function hydrateGitHubRelease() {
       }
     }
   } catch {
-    // Offline / rate-limited fallback stays on v1.4.2
+    // Fallback stays on v1.4.2
   }
 }
 
-// Boot
 bindUi();
 applyLanguage(currentLang);
 updatePomoDisplay();
