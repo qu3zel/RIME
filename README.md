@@ -7,6 +7,8 @@ Pure **C++17 · Win32 · Direct3D 11 · Direct2D · DirectWrite · DirectComposi
 
 *Zero Electron · Zero WebView2 · Zero Qt · Zero .NET · Zero third-party DLLs — one portable **~1.0 MB** native executable.*
 
+**[Live Website & Interactive Demo](https://qu3zel.github.io/RIME/)** · **[Download Latest Release](https://github.com/qu3zel/RIME/releases/latest)**
+
 <br />
 
 <img src="assets/preview.png" alt="Rime v1.4.2 — Native Desktop Weather & Focus Atmosphere Preview" width="100%" />

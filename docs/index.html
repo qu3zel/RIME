@@ -1,0 +1,591 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Rime — Native Windows Desktop Weather, Dioramas &amp; Focus Sanctuary</title>
+  <meta name="description" content="Ultra-lightweight ~1.05 MB native Windows 10/11 C++17 DirectComposition overlay with 10 weather engines, 8 interactive pixel-art dioramas, 6-channel WASAPI procedural audio, and Focus Studio." />
+  <meta name="theme-color" content="#0b0e15" />
+
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Rime — Native Windows Desktop Weather &amp; Focus Sanctuary" />
+  <meta property="og:description" content="Pure C++17 DirectComposition overlay with 10 atmospheres, 8 pixel-art dioramas, zero-asset 6-channel WASAPI ambient synth, and interactive corner frost." />
+  <meta property="og:image" content="og-preview.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:image" content="og-preview.png" />
+
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="#top" class="brand" aria-label="Rime home">
+        <svg class="brand-mark" width="20" height="20" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <g stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="16" y1="4.5" x2="16" y2="27.5"/>
+            <line x1="6" y1="10.25" x2="26" y2="21.75"/>
+            <line x1="26" y1="10.25" x2="6" y2="21.75"/>
+            <polyline points="13.2,7.5 16,10.3 18.8,7.5"/>
+            <polyline points="13.2,24.5 16,21.7 18.8,24.5"/>
+            <polyline points="7.5,14.1 11.3,13.3 10.3,9.5"/>
+            <polyline points="24.5,17.9 20.7,18.7 21.7,22.5"/>
+            <polyline points="21.7,9.5 20.7,13.3 24.5,14.1"/>
+            <polyline points="10.3,22.5 11.3,18.7 7.5,17.9"/>
+          </g>
+        </svg>
+        <span class="brand-name">Rime</span>
+        <span class="brand-ver mono" id="liveVersionTag">v1.4.2</span>
+      </a>
+
+      <nav class="main-nav" aria-label="Primary">
+        <a href="#demo" data-i18n="navDemo">Live demo</a>
+        <a href="#share" data-i18n="navShare">Scene codes</a>
+        <a href="#systems" data-i18n="navCapabilities">Systems</a>
+        <a href="#architecture" data-i18n="navArch">Architecture</a>
+      </nav>
+
+      <div class="header-actions">
+        <div class="lang-switch" role="group" aria-label="Language">
+          <button type="button" class="lang-btn is-active" data-lang="en">EN</button>
+          <button type="button" class="lang-btn" data-lang="tr">TR</button>
+        </div>
+        <a id="headerDownloadLink" class="btn btn-primary btn-sm" href="https://github.com/qu3zel/RIME/releases/latest/download/Rime.exe">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>
+          <span data-i18n="navDownload">Download</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero -->
+    <section class="hero">
+      <div class="container">
+        <div class="hero-top">
+          <div class="hero-copy fade-in">
+            <p class="eyebrow mono" data-i18n="heroEyebrow">Windows 10 / 11 · Pure C++17 · MIT License</p>
+            <h1 data-i18n="heroTitle">Native weather, pixel dioramas, and quiet focus on your Windows desktop</h1>
+            <p class="hero-sub" data-i18n="heroSub">A single ~1.05 MB DirectComposition executable with zero third-party DLLs. Snow settles on real window edges, corner frost melts under your cursor, and a 6-channel WASAPI synth builds rain, hearth fire, and ocean noise in real time.</p>
+            <div class="hero-actions">
+              <a id="heroDownloadLink" class="btn btn-primary btn-lg" href="https://github.com/qu3zel/RIME/releases/latest/download/Rime.exe">
+                <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>
+                <span data-i18n="ctaDownload">Download Rime.exe</span>
+                <span class="btn-meta mono" id="heroReleaseVer">v1.4.2</span>
+              </a>
+              <a class="btn btn-secondary btn-lg" href="https://github.com/qu3zel/RIME" target="_blank" rel="noopener noreferrer">
+                <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></svg>
+                <span data-i18n="ctaSource">View on GitHub</span>
+              </a>
+            </div>
+          </div>
+
+          <div class="stat-grid fade-in" style="--delay: 60ms">
+            <div class="stat-card">
+              <div class="stat-val mono" id="statBinarySize" data-i18n="statSizeVal">1.05 MB</div>
+              <div class="stat-lbl" data-i18n="statSizeLbl">Single portable executable</div>
+              <div class="stat-ref mono" data-i18n="statSizeRef">Zero installer or runtime</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-val mono" data-i18n="statDllsVal">0 DLLs</div>
+              <div class="stat-lbl" data-i18n="statDllsLbl">Third-party dependencies</div>
+              <div class="stat-ref mono" data-i18n="statDllsRef">Win32, D3D11, D2D, WASAPI</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-val mono" data-i18n="statEnginesVal">10 + 8</div>
+              <div class="stat-lbl" data-i18n="statEnginesLbl">Weather engines &amp; dioramas</div>
+              <div class="stat-ref mono" data-i18n="statEnginesRef">60–360 Hz native pacing</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-val mono" data-i18n="statTestsVal">278 / 278</div>
+              <div class="stat-lbl" data-i18n="statTestsLbl">Automated C++17 checks</div>
+              <div class="stat-ref mono" data-i18n="statTestsRef">DSP, codec, config, geometry</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Interactive Live Desktop Demo -->
+    <section class="section demo-section" id="demo">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <h2 data-i18n="demoHeader">Interactive desktop sandbox</h2>
+            <p class="section-sub" data-i18n="demoSub">Drag the windows to shed snow piles, sweep across frosted corners to wipe clear trails, click hanging icicles to snap them, or enable the live Web Audio synthesizer.</p>
+          </div>
+          <div class="demo-toolbar">
+            <button type="button" class="btn btn-secondary btn-sm" id="btnToggleSound">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+              <span id="lblSoundBtn" data-i18n="demoSoundOff">Enable sound</span>
+            </button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnToggleZen">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>
+              <span id="lblZenBtn" data-i18n="demoZenBtn">Zen Focus</span>
+            </button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnMeltSnow">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>
+              <span data-i18n="demoMeltBtn">Melt snow</span>
+            </button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnStrikeLightning" hidden>
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+              <span data-i18n="demoStrikeBtn">Trigger lightning</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="workbench fade-in" style="--delay: 110ms">
+          <!-- Monitor Stage -->
+          <div class="monitor-frame">
+            <div class="monitor-chrome">
+              <div class="monitor-meta">
+                <span class="status-dot" aria-hidden="true"></span>
+                <span class="mono" id="monitorReadout">Alpine Study · Snow · 60 Hz</span>
+              </div>
+              <div class="monitor-hints mono">
+                <span data-i18n="demoHintDrag">Drag windows</span>
+                <span class="sep" aria-hidden="true">·</span>
+                <span data-i18n="demoHintFrost">Wipe frosted corners</span>
+                <span class="sep" aria-hidden="true">·</span>
+                <span data-i18n="demoHintIcicle">Click icicles</span>
+              </div>
+            </div>
+            <div class="canvas-wrap">
+              <canvas id="rimeCanvas" aria-label="Interactive Rime desktop weather simulation"></canvas>
+            </div>
+          </div>
+
+          <!-- Authentic 5-Tab Fluent 2 Tray Flyout -->
+          <aside class="flyout" aria-label="Rime control flyout">
+            <div class="flyout-top">
+              <div class="flyout-title-row">
+                <span class="flyout-title">Rime</span>
+                <span class="flyout-badge mono" id="flyoutActiveMode">Snow</span>
+              </div>
+
+              <div class="mood-bar" id="moodScenesGrid" role="group" aria-label="Mood scenes"></div>
+
+              <div class="flyout-tabs" role="tablist">
+                <button type="button" class="tab-btn is-active" role="tab" aria-selected="true" data-tab="weather" data-i18n="tabWeather">Weather</button>
+                <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="effects" data-i18n="tabEffects">Effects</button>
+                <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="audio" data-i18n="tabAudio">Audio</button>
+                <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="scene" data-i18n="tabScene">Scene</button>
+                <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="focus" data-i18n="tabFocus">Focus</button>
+              </div>
+            </div>
+
+            <div class="flyout-body">
+              <!-- Tab 1: Weather -->
+              <div class="tab-panel is-active" data-panel="weather">
+                <div class="control-group">
+                  <div class="control-label" data-i18n="lblEngine">Atmosphere</div>
+                  <div class="chip-grid" id="weatherKindGrid"></div>
+                </div>
+
+                <div class="control-group">
+                  <label class="slider-row">
+                    <span class="slider-head">
+                      <span data-i18n="lblDensity">Particle density</span>
+                      <span class="mono val" id="valDensity">820</span>
+                    </span>
+                    <input type="range" id="rngDensity" min="100" max="1500" step="10" value="820" />
+                  </label>
+
+                  <label class="slider-row">
+                    <span class="slider-head">
+                      <span data-i18n="lblWind">Wind direction</span>
+                      <span class="mono val" id="valWind">+0.14</span>
+                    </span>
+                    <input type="range" id="rngWind" min="-1" max="1" step="0.02" value="0.14" />
+                  </label>
+
+                  <label class="slider-row">
+                    <span class="slider-head">
+                      <span data-i18n="lblSpeed">Fall speed</span>
+                      <span class="mono val" id="valSpeed">0.92x</span>
+                    </span>
+                    <input type="range" id="rngSpeed" min="0.35" max="2.20" step="0.05" value="0.92" />
+                  </label>
+                </div>
+              </div>
+
+              <!-- Tab 2: Effects -->
+              <div class="tab-panel" data-panel="effects">
+                <div class="toggle-list">
+                  <label class="toggle-row">
+                    <span data-i18n="lblFrost">Corner rime frost</span>
+                    <input type="checkbox" class="switch" id="chkFrost" checked />
+                  </label>
+                  <label class="toggle-row">
+                    <span data-i18n="lblIcicles">Hanging icicles</span>
+                    <input type="checkbox" class="switch" id="chkIcicles" checked />
+                  </label>
+                  <label class="toggle-row">
+                    <span data-i18n="lblDroplets">Window droplets</span>
+                    <input type="checkbox" class="switch" id="chkDroplets" />
+                  </label>
+                  <label class="toggle-row">
+                    <span data-i18n="lblLightning">Storm lightning</span>
+                    <input type="checkbox" class="switch" id="chkLightning" />
+                  </label>
+                  <label class="toggle-row">
+                    <span data-i18n="lblWidget">Desktop clock widget</span>
+                    <input type="checkbox" class="switch" id="chkWidget" checked />
+                  </label>
+                </div>
+              </div>
+
+              <!-- Tab 3: Audio -->
+              <div class="tab-panel" data-panel="audio">
+                <div class="control-group">
+                  <label class="toggle-row toggle-row-boxed">
+                    <span data-i18n="demoHintAudio">6-ch Web Audio DSP</span>
+                    <input type="checkbox" class="switch" id="chkSoundMaster" />
+                  </label>
+                </div>
+
+                <div class="control-group">
+                  <label class="slider-row">
+                    <span class="slider-head">
+                      <span data-i18n="lblMasterVol">Master volume</span>
+                      <span class="mono val" id="valVol">52%</span>
+                    </span>
+                    <input type="range" id="rngVol" min="0.05" max="1" step="0.01" value="0.52" />
+                  </label>
+
+                  <label class="slider-row">
+                    <span class="slider-head">
+                      <span data-i18n="lblMixRain">Rain</span>
+                      <span class="mono val" id="valMixRain">0%</span>
+                    </span>
+                    <input type="range" id="rngMixRain" min="0" max="1" step="0.02" value="0" />
+                  </label>
+
+                  <label class="slider-row">
+                    <span class="slider-head">
+                      <span data-i18n="lblMixFire">Fireplace</span>
+                      <span class="mono val" id="valMixFire">72%</span>
+                    </span>
+                    <input type="range" id="rngMixFire" min="0" max="1" step="0.02" value="0.72" />
+                  </label>
+
+                  <label class="slider-row">
+                    <span class="slider-head">
+                      <span data-i18n="lblMixWind">Wind</span>
+                      <span class="mono val" id="valMixWind">36%</span>
+                    </span>
+                    <input type="range" id="rngMixWind" min="0" max="1" step="0.02" value="0.36" />
+                  </label>
+
+                  <label class="slider-row">
+                    <span class="slider-head">
+                      <span data-i18n="lblMixNight">Night crickets</span>
+                      <span class="mono val" id="valMixCrickets">0%</span>
+                    </span>
+                    <input type="range" id="rngMixCrickets" min="0" max="1" step="0.02" value="0" />
+                  </label>
+
+                  <label class="slider-row">
+                    <span class="slider-head">
+                      <span data-i18n="lblMixOcean">Coastal ocean</span>
+                      <span class="mono val" id="valMixOcean">0%</span>
+                    </span>
+                    <input type="range" id="rngMixOcean" min="0" max="1" step="0.02" value="0" />
+                  </label>
+
+                  <label class="slider-row">
+                    <span class="slider-head">
+                      <span data-i18n="lblMixFocus">Lo-Fi focus bed</span>
+                      <span class="mono val" id="valMixFocus">28%</span>
+                    </span>
+                    <input type="range" id="rngMixFocus" min="0" max="1" step="0.02" value="0.28" />
+                  </label>
+                </div>
+
+                <p class="flyout-note" data-i18n="lblAudioNote">Synthesized live in your browser with Web Audio API — zero audio files, matching Rime.exe.</p>
+              </div>
+
+              <!-- Tab 4: Scene -->
+              <div class="tab-panel" data-panel="scene">
+                <div class="control-group">
+                  <div class="control-label" data-i18n="lblDiorama">Taskbar diorama</div>
+                  <div class="chip-grid" id="dioramaGrid"></div>
+                </div>
+
+                <div class="control-group">
+                  <div class="control-label" data-i18n="lblPalette">Accent palette</div>
+                  <div class="palette-grid" id="paletteGrid"></div>
+                </div>
+              </div>
+
+              <!-- Tab 5: Focus -->
+              <div class="tab-panel" data-panel="focus">
+                <div class="focus-card">
+                  <div class="focus-timer mono" id="pomoDisplay">25:00</div>
+                  <div class="focus-actions">
+                    <button type="button" class="btn btn-primary btn-sm" id="btnPomoStart" data-i18n="lblStartTimer">Start focus</button>
+                    <button type="button" class="btn btn-secondary btn-sm" id="btnPomoReset" data-i18n="lblResetTimer">Reset</button>
+                  </div>
+                  <div class="phase-switch" role="group">
+                    <button type="button" class="phase-btn is-active" data-phase="focus">25m Focus</button>
+                    <button type="button" class="phase-btn" data-phase="break">5m Break</button>
+                  </div>
+                </div>
+
+                <label class="toggle-row toggle-row-boxed">
+                  <span data-i18n="lblZenMode">Fullscreen Zen mode</span>
+                  <input type="checkbox" class="switch" id="chkZenMode" />
+                </label>
+
+                <p class="flyout-note" data-i18n="lblZenDesc">Clean wallpaper, live atmosphere, Pomodoro timer, and 4-4-4-4 box breathing pacer.</p>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <!-- Live RIME1: Share Code Studio -->
+    <section class="section share-section" id="share">
+      <div class="container">
+        <div class="share-panel">
+          <div class="share-copy">
+            <h2 data-i18n="shareTitle">Real RIME1: share codes</h2>
+            <p class="section-sub" data-i18n="shareSub">Every change in the interactive desktop above generates a CRC16-verified RIME1: code that decodes identically inside Rime.exe on Windows. Copy yours or paste a code from Discord to preview it here.</p>
+          </div>
+          <div class="share-controls">
+            <div class="code-box">
+              <code class="mono" id="liveSceneCode">RIME1:</code>
+              <button type="button" class="btn btn-secondary btn-sm" id="btnCopySceneCode" data-i18n="shareCopy">Copy code</button>
+            </div>
+            <div class="import-row">
+              <input type="text" id="inpSceneCode" class="input mono" placeholder="Paste RIME1:... code" spellcheck="false" autocomplete="off" />
+              <button type="button" class="btn btn-secondary btn-sm" id="btnLoadSceneCode" data-i18n="shareApply">Load code</button>
+            </div>
+            <p class="share-status mono" id="shareStatus" aria-live="polite"></p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Core Systems -->
+    <section class="section" id="systems">
+      <div class="container">
+        <div class="section-head section-head-stack">
+          <h2 data-i18n="capTitle">Built for hours on your screen, not screenshots</h2>
+          <p class="section-sub" data-i18n="capSub">Every subsystem stays dormant when turned off and degrades cleanly across multi-monitor DPI setups, fullscreen games, and sleep/wake cycles.</p>
+        </div>
+
+        <div class="systems-grid">
+          <article class="sys-card sys-card-wide">
+            <div class="sys-icon" aria-hidden="true">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M3 9h18"/><path d="M8 20h8"/></svg>
+            </div>
+            <div>
+              <h3 data-i18n="cap1Title">Window-aware physics</h3>
+              <p data-i18n="cap1Body">SetWinEventHook tracks live extended frame bounds and Z-order occlusion spans. Snow accumulates on 2px heightmaps across visible title bars, slides off when windows move, and stays behind taskbar popups and Quick Settings.</p>
+            </div>
+          </article>
+
+          <article class="sys-card">
+            <div class="sys-icon" aria-hidden="true">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20"/><path d="M17 5l-5 5-5-5"/><path d="M17 19l-5-5-5 5"/><path d="M2 12h20"/><path d="M5 7l5 5-5 5"/><path d="M19 7l-5 5 5 5"/></svg>
+            </div>
+            <div>
+              <h3 data-i18n="cap2Title">Interactive frost &amp; touch SFX</h3>
+              <p data-i18n="cap2Body">Sweep your cursor across frosted screen corners to melt trails that recrystallize along dendritic veins over 10 seconds. Five granular interactive SFX toggles control frost brush, icicle snaps, click ripples, dioramas, and UI feedback.</p>
+            </div>
+          </article>
+
+          <article class="sys-card">
+            <div class="sys-icon" aria-hidden="true">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/></svg>
+            </div>
+            <div>
+              <h3 data-i18n="cap3Title">Zero-asset 6-channel WASAPI DSP</h3>
+              <p data-i18n="cap3Body">Rain with lightning-synced thunder, hearth crackle, wind gusts, stereo night crickets, breaking coastal waves, and brown/pink focus noise — all synthesized in pure C++17 with zero threads when off and automatic ducking for Spotify or games.</p>
+            </div>
+          </article>
+
+          <article class="sys-card sys-card-wide">
+            <div class="sys-icon" aria-hidden="true">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>
+            </div>
+            <div>
+              <h3 data-i18n="cap4Title">Focus Studio 2.0 &amp; Zen Mode</h3>
+              <p data-i18n="cap4Body">Classic 25/5, Deep 50/10, Sprint 15/3, and Custom rhythms with local daily streak persistence in rime.ini, phase-linked break atmospheres, a 4-4-4-4 breathing pacer, and floating Windows SMTC media transport controls.</p>
+            </div>
+          </article>
+
+          <article class="sys-card sys-card-wide">
+            <div class="sys-icon" aria-hidden="true">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/><path d="M9 20v-6h6v6"/></svg>
+            </div>
+            <div>
+              <h3 data-i18n="cap5Title">8 interactive 96×64 pixel dioramas</h3>
+              <p data-i18n="cap5Body">Winter Cabin, Campfire, Rainy Lamp, Sakura Shrine, Stargazer, Ramen Stall, Coffee Window, and Lighthouse perch cleanly above your taskbar and respond to cursor hover, clicks, audio beats, rain, and lightning flashes.</p>
+            </div>
+          </article>
+
+          <article class="sys-card">
+            <div class="sys-icon" aria-hidden="true">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M15 2v2"/><path d="M15 20v2"/><path d="M2 15h2"/><path d="M2 9h2"/><path d="M20 15h2"/><path d="M20 9h2"/><path d="M9 2v2"/><path d="M9 20v2"/></svg>
+            </div>
+            <div>
+              <h3 data-i18n="cap6Title">Native Windows craft</h3>
+              <p data-i18n="cap6Body">Per-Monitor V2 DPI, Wallpaper Adaptive accent sampling via WIC with zero retained bitmap RAM, Hide in Screen Share (WDA_EXCLUDEFROMCAPTURE), live Open-Meteo weather mirroring, per-app rules, and PE-verified self-updating.</p>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Architecture & Keyboard Shortcuts -->
+    <section class="section" id="architecture">
+      <div class="container">
+        <div class="arch-layout">
+          <div>
+            <h2 data-i18n="archTitle">Zero-bloat native architecture</h2>
+            <p class="section-sub" data-i18n="archSub">No Chromium shell, no Electron memory tax, no hidden telemetry. Compiled statically against native Windows libraries and stored atomically in %LOCALAPPDATA%\Rime\rime.ini.</p>
+
+            <div class="table-wrap">
+              <table class="arch-table">
+                <thead>
+                  <tr>
+                    <th data-i18n="archColModule">Module</th>
+                    <th data-i18n="archColStack">Windows API</th>
+                    <th data-i18n="archColRole">Responsibility</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td class="mono">overlay.*</td>
+                    <td class="mono muted">D3D11 · DComp · DXGI</td>
+                    <td data-i18n="archRow1">Click-through flip-model surface, Native-Hz QPC pacing, capture exclusion</td>
+                  </tr>
+                  <tr>
+                    <td class="mono">window_tracker.*</td>
+                    <td class="mono muted">WinEventHook · DWM</td>
+                    <td data-i18n="archRow2">Live frame bounds, Z-order occlusion spans, shell flyout masking</td>
+                  </tr>
+                  <tr>
+                    <td class="mono">weather_engine.*</td>
+                    <td class="mono muted">Direct2D 1.1</td>
+                    <td data-i18n="archRow3">Fixed-pool 10 weather engines, 2px heightmaps, dendritic frost wipe</td>
+                  </tr>
+                  <tr>
+                    <td class="mono">ambient_sound.*</td>
+                    <td class="mono muted">WASAPI</td>
+                    <td data-i18n="archRow4">6-channel zero-asset stereo DSP synth, thunder, chime, 15 SFX voices</td>
+                  </tr>
+                  <tr>
+                    <td class="mono">audio_reactor.*</td>
+                    <td class="mono muted">WASAPI Loopback</td>
+                    <td data-i18n="archRow5">48 kHz biquad split-bass filters, 1024-pt Radix-2 FFT, adaptive AGC</td>
+                  </tr>
+                  <tr>
+                    <td class="mono">scene_codec.*</td>
+                    <td class="mono muted">CRC16-CCITT</td>
+                    <td data-i18n="archRow6">6 signature Mood Scenes and 28-byte URL-safe Base64 RIME1: share codes</td>
+                  </tr>
+                  <tr>
+                    <td class="mono">live_weather.*</td>
+                    <td class="mono muted">WinHTTP</td>
+                    <td data-i18n="archRow7">Async Open-Meteo HTTPS mirroring with UTF-8 international city geocoding</td>
+                  </tr>
+                  <tr>
+                    <td class="mono">update_checker.h</td>
+                    <td class="mono muted">WinHTTP · PE</td>
+                    <td data-i18n="archRow8">On-demand GitHub Releases checker with PE-header verified self-swap</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <aside class="keys-card">
+            <h3 data-i18n="keysTitle">Keyboard controls</h3>
+            <p class="keys-sub" data-i18n="keysSub">Optional global shortcuts when enabled, plus direct navigation inside the flyout and Zen mode.</p>
+
+            <ul class="keys-list">
+              <li>
+                <span data-i18n="keyPause">Pause or resume simulation</span>
+                <span class="kbd-group"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>P</kbd></span>
+              </li>
+              <li>
+                <span data-i18n="keyMelt">Melt snow and clear surfaces</span>
+                <span class="kbd-group"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>M</kbd></span>
+              </li>
+              <li>
+                <span data-i18n="keyNext">Cycle to next atmosphere</span>
+                <span class="kbd-group"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>N</kbd></span>
+              </li>
+              <li>
+                <span data-i18n="keyDesktop">Toggle Desktop Only mode</span>
+                <span class="kbd-group"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>D</kbd></span>
+              </li>
+              <li>
+                <span data-i18n="keyTabs">Switch flyout tabs</span>
+                <span class="kbd-group"><kbd>&larr;</kbd><kbd>&rarr;</kbd></span>
+              </li>
+              <li>
+                <span data-i18n="keyZenSpace">Pause or resume Zen timer</span>
+                <span class="kbd-group"><kbd>Space</kbd></span>
+              </li>
+              <li>
+                <span data-i18n="keyZenEsc">Exit Zen mode or close flyout</span>
+                <span class="kbd-group"><kbd>Esc</kbd></span>
+              </li>
+            </ul>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <!-- Bottom Install & Build Section -->
+    <section class="section install-section">
+      <div class="container">
+        <div class="install-box">
+          <div class="install-copy">
+            <h2 data-i18n="footerInstallTitle">Ready to run in one click</h2>
+            <p class="section-sub" data-i18n="footerInstallSub">Download the portable binary, run Rime.exe, and click the snowflake in your Windows system tray. No files are written next to the executable.</p>
+            <div class="hero-actions">
+              <a id="footerDownloadLink" class="btn btn-primary btn-lg" href="https://github.com/qu3zel/RIME/releases/latest/download/Rime.exe">
+                <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>
+                <span data-i18n="ctaDownload">Download Rime.exe</span>
+              </a>
+              <a class="btn btn-secondary btn-lg" href="https://github.com/qu3zel/RIME/releases/latest" target="_blank" rel="noopener noreferrer" data-i18n="footerReleases">Releases</a>
+            </div>
+          </div>
+
+          <div class="build-card">
+            <div class="build-head">
+              <span class="mono" data-i18n="footerBuildCmd">Build from source</span>
+              <button type="button" class="btn btn-secondary btn-xs" id="btnCopyBuild" data-i18n="footerCopyCmd">Copy command</button>
+            </div>
+            <pre class="mono" id="buildCmdPre">cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release
+ctest --test-dir build --output-on-failure</pre>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span class="mono" data-i18n="footerMeta">MIT License · Native Windows 10/11 · Zero telemetry · By qu3zel</span>
+      <div class="footer-links">
+        <a href="https://github.com/qu3zel/RIME/releases" target="_blank" rel="noopener noreferrer" data-i18n="footerReleases">Releases</a>
+        <a href="https://github.com/qu3zel/RIME/issues" target="_blank" rel="noopener noreferrer" data-i18n="footerIssues">Issues</a>
+        <a href="https://github.com/qu3zel/RIME" target="_blank" rel="noopener noreferrer" data-i18n="footerSource">Source code</a>
+      </div>
+    </div>
+  </footer>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
