@@ -2,16 +2,15 @@
 
 # Rime
 
-**Ultra-lightweight native Windows 10/11 desktop weather, pixel-art diorama, procedural soundscape & focus sanctuary**  
-Built in pure **C++17 · Win32 · Direct3D 11 · Direct2D · DirectWrite · DirectComposition · WASAPI**
+Native Windows desktop weather, pixel-art dioramas, procedural soundscapes, and quiet focus.  
+Pure **C++17 · DirectComposition · Direct2D · WASAPI** — zero third-party DLLs.
 
 <p>
-  <img src="assets/badges/platform.svg" alt="Platform: Windows 10 / 11" />
+  <img src="assets/badges/platform.svg" alt="Platform: Win 10/11" />
   <img src="assets/badges/cpp.svg" alt="C++17 Native" />
   <img src="assets/badges/binary.svg" alt="Binary: 1.05 MB" />
   <a href="LICENSE"><img src="assets/badges/license.svg" alt="License: MIT" /></a>
   <a href="https://github.com/qu3zel/RIME/releases/latest"><img src="assets/badges/download.svg" alt="Download v1.4.2" /></a>
-  <a href="https://qu3zel.github.io/RIME/"><img src="assets/badges/demo.svg" alt="Live Web Demo" /></a>
 </p>
 
 <p>
@@ -19,8 +18,7 @@ Built in pure **C++17 · Win32 · Direct3D 11 · Direct2D · DirectWrite · Dire
 </p>
 
 <p>
-  <a href="https://qu3zel.github.io/RIME/">Live Interactive Demo</a> &nbsp;·&nbsp;
-  <a href="https://github.com/qu3zel/RIME/releases/latest">Download</a> &nbsp;·&nbsp;
+  <a href="https://qu3zel.github.io/RIME/">Live Web Demo</a> &nbsp;·&nbsp;
   <a href="#features">Features</a> &nbsp;·&nbsp;
   <a href="#mood-scenes--rime1-share-codes">Mood Scenes</a> &nbsp;·&nbsp;
   <a href="#keyboard-shortcuts">Shortcuts</a> &nbsp;·&nbsp;

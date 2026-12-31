@@ -2,16 +2,15 @@
 
 # Rime
 
-**Ultra hafif, yerel Windows 10/11 masaüstü hava durumu, piksel-art diorama, prosedürel ortam sesi ve odak alanı**  
-Saf **C++17 · Win32 · Direct3D 11 · Direct2D · DirectWrite · DirectComposition · WASAPI**
+Yerel Windows masaüstü hava durumu, piksel-art dioramalar, prosedürel ortam sesleri ve odak alanı.  
+Saf **C++17 · DirectComposition · Direct2D · WASAPI** — sıfır üçüncü parti DLL.
 
 <p>
-  <img src="assets/badges/platform.svg" alt="Platform: Windows 10 / 11" />
+  <img src="assets/badges/platform.svg" alt="Platform: Win 10/11" />
   <img src="assets/badges/cpp.svg" alt="C++17 Yerel" />
   <img src="assets/badges/binary.svg" alt="Boyut: 1.05 MB" />
   <a href="LICENSE"><img src="assets/badges/license.svg" alt="Lisans: MIT" /></a>
   <a href="https://github.com/qu3zel/RIME/releases/latest"><img src="assets/badges/download.svg" alt="İndir v1.4.2" /></a>
-  <a href="https://qu3zel.github.io/RIME/"><img src="assets/badges/demo.svg" alt="Canlı Web Demo" /></a>
 </p>
 
 <p>
@@ -19,8 +18,7 @@ Saf **C++17 · Win32 · Direct3D 11 · Direct2D · DirectWrite · DirectComposit
 </p>
 
 <p>
-  <a href="https://qu3zel.github.io/RIME/">Canlı Etkileşimli Demo</a> &nbsp;·&nbsp;
-  <a href="https://github.com/qu3zel/RIME/releases/latest">İndir</a> &nbsp;·&nbsp;
+  <a href="https://qu3zel.github.io/RIME/">Canlı Web Demosu</a> &nbsp;·&nbsp;
   <a href="#özellikler">Özellikler</a> &nbsp;·&nbsp;
   <a href="#hazır-atmosferler-ve-rime1-kodları">Atmosferler</a> &nbsp;·&nbsp;
   <a href="#klavye-kısayolları">Kısayollar</a> &nbsp;·&nbsp;
