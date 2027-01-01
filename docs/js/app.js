@@ -964,57 +964,299 @@ function initPagePolish() {
     });
   }
 
-  // 6. Whisper-subtle ambient page frost drift canvas (pauses when hidden)
+  // 6. Live 10-engine synced Rime background atmosphere canvas (mirrors demo atmosphere!)
   const atmo = $('pageAtmoCanvas');
-  if (!atmo || reduced) return;
+  const atmoBtn = $('btnPageAtmo');
+  if (!atmo) return;
+  let pageAtmoOn = !reduced;
+  if (atmoBtn) {
+    atmoBtn.classList.toggle('is-active', pageAtmoOn);
+    atmoBtn.setAttribute('aria-pressed', String(pageAtmoOn));
+    atmo.classList.toggle('is-off', !pageAtmoOn);
+    atmoBtn.addEventListener('click', () => {
+      pageAtmoOn = !pageAtmoOn;
+      atmoBtn.classList.toggle('is-active', pageAtmoOn);
+      atmoBtn.setAttribute('aria-pressed', String(pageAtmoOn));
+      atmo.classList.toggle('is-off', !pageAtmoOn);
+    });
+  }
+
   const actx = atmo.getContext('2d');
-  let aw = 0, ah = 0;
+  let aw = 0, ah = 0, adpr = 1;
   let lastScrollY = window.scrollY;
   let scrollKick = 0;
+  let pointerX = -999, pointerY = -999, pointerVx = 0;
 
   const resizeAtmo = () => {
     aw = window.innerWidth;
     ah = window.innerHeight;
-    atmo.width = aw;
-    atmo.height = ah;
+    adpr = Math.min(window.devicePixelRatio || 1, 2);
+    atmo.width = Math.round(aw * adpr);
+    atmo.height = Math.round(ah * adpr);
   };
   resizeAtmo();
   window.addEventListener('resize', resizeAtmo, { passive: true });
   window.addEventListener('scroll', () => {
     const dy = window.scrollY - lastScrollY;
     lastScrollY = window.scrollY;
-    scrollKick = Math.max(-18, Math.min(18, scrollKick - dy * 0.08));
+    scrollKick = Math.max(-24, Math.min(24, scrollKick - dy * 0.11));
+  }, { passive: true });
+  window.addEventListener('pointermove', (e) => {
+    if (pointerX > -500) pointerVx = Math.max(-35, Math.min(35, (e.clientX - pointerX) * 0.8));
+    pointerX = e.clientX;
+    pointerY = e.clientY;
   }, { passive: true });
 
-  const motes = Array.from({ length: 34 }, () => ({
-    x: Math.random() * aw,
-    y: Math.random() * ah,
-    r: 0.7 + Math.random() * 1.4,
-    vy: 6 + Math.random() * 11,
-    vx: (Math.random() - 0.5) * 6,
-    phase: Math.random() * 6.28,
-    alpha: 0.14 + Math.random() * 0.28
-  }));
+  const COUNT = 92;
+  const makeMote = (randomY = true) => {
+    const depth = 0.35 + Math.random() * 0.85;
+    return {
+      x: Math.random() * Math.max(aw, 1280),
+      y: randomY ? Math.random() * Math.max(ah, 800) : -14 - Math.random() * 40,
+      depth,
+      r: (1.1 + Math.random() * 2.2) * depth,
+      vx: (Math.random() - 0.5) * 14,
+      vy: (20 + Math.random() * 34) * depth,
+      phase: Math.random() * 6.28,
+      angle: Math.random() * 6.28,
+      spin: (Math.random() - 0.5) * 2.4,
+      hue: Math.random(),
+      crystal: Math.random() < 0.22
+    };
+  };
+  const motes = Array.from({ length: COUNT }, () => makeMote(true));
+  const bgMeteors = [];
 
   let lastTs = performance.now();
+  let bgTime = 0;
+
+  const drawCrystal = (ctx, x, y, r, rot, alpha) => {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    ctx.strokeStyle = `rgba(224, 242, 254, ${alpha})`;
+    ctx.lineWidth = 0.85;
+    for (let a = 0; a < 3; a++) {
+      const ang = a * (Math.PI / 3);
+      const dx = Math.cos(ang) * r;
+      const dy = Math.sin(ang) * r;
+      ctx.beginPath();
+      ctx.moveTo(-dx, -dy);
+      ctx.lineTo(dx, dy);
+      ctx.stroke();
+    }
+    ctx.restore();
+  };
+
   const tickAtmo = (now) => {
-    const dt = Math.min(0.05, (now - lastTs) / 1000);
+    const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
     lastTs = now;
-    if (!document.hidden) {
+    bgTime += dt;
+
+    if (pageAtmoOn && !document.hidden) {
+      actx.save();
+      actx.setTransform(adpr, 0, 0, adpr, 0, 0);
       actx.clearRect(0, 0, aw, ah);
       scrollKick *= 0.90;
-      for (const m of motes) {
-        m.x += (m.vx + Math.sin(now * 0.0005 + m.phase) * 5) * dt;
-        m.y += (m.vy + scrollKick * 2.2) * dt;
-        if (m.y > ah + 8) { m.y = -8; m.x = Math.random() * aw; }
-        if (m.y < -10) { m.y = ah + 6; m.x = Math.random() * aw; }
-        if (m.x > aw + 8) m.x = -6;
-        if (m.x < -8) m.x = aw + 6;
-        actx.fillStyle = `rgba(216, 236, 255, ${m.alpha})`;
-        actx.beginPath();
-        actx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
-        actx.fill();
+      pointerVx *= 0.86;
+
+      const k = state.kind;
+      const windX = (state.windDirection ?? 0.14) * 58 + Math.sin(bgTime * 0.55) * (state.gustiness ?? 0.26) * 26;
+      const speedMul = Math.max(0.45, Math.min(1.6, state.fallSpeed ?? 0.92));
+
+      // Subtle northern light curtains across upper sky when Aurora is active
+      if (k === 6) {
+        actx.save();
+        actx.globalCompositeOperation = 'screen';
+        const bands = [
+          { y: 0.14, amp: 32, freq: 0.0028, spd: 0.35, c: 'rgba(52, 211, 153, 0.09)' },
+          { y: 0.22, amp: 24, freq: 0.0038, spd: -0.28, c: 'rgba(56, 189, 248, 0.08)' }
+        ];
+        for (const b of bands) {
+          const g = actx.createLinearGradient(0, ah * b.y - 90, 0, ah * b.y + 130);
+          g.addColorStop(0, 'rgba(0,0,0,0)');
+          g.addColorStop(0.5, b.c);
+          g.addColorStop(1, 'rgba(0,0,0,0)');
+          actx.fillStyle = g;
+          actx.beginPath();
+          actx.moveTo(0, ah * b.y + 140);
+          for (let x = 0; x <= aw; x += 36) {
+            const y = ah * b.y + Math.sin(x * b.freq + bgTime * b.spd) * b.amp;
+            actx.lineTo(x, y);
+          }
+          actx.lineTo(aw, ah * b.y + 150);
+          actx.closePath();
+          actx.fill();
+        }
+        actx.restore();
       }
+
+      // Limit visible count for sparser cinematic modes (Bokeh / Fireflies)
+      const activeCount = k === 9 ? 26 : (k === 7 ? 38 : (k === 2 || k === 3 ? 52 : COUNT));
+
+      for (let i = 0; i < activeCount; i++) {
+        const m = motes[i];
+        if (k === 1) {
+          // Rain streaks
+          m.x += (windX * 1.4) * dt * m.depth;
+          m.y += (340 * speedMul) * dt * m.depth;
+        } else if (k === 4) {
+          // Rising hearth embers
+          m.x += (windX * 0.45 + Math.sin(bgTime * 1.8 + m.phase) * 18) * dt;
+          m.y -= (34 * speedMul * m.depth) * dt;
+        } else if (k === 7) {
+          // Wandering fireflies
+          m.x += Math.sin(bgTime * 0.75 + m.phase) * 18 * dt;
+          m.y += Math.cos(bgTime * 0.62 + m.phase * 1.3) * 14 * dt;
+        } else if (k === 9) {
+          // Slow Lo-Fi bokeh
+          m.x += (windX * 0.14 + Math.sin(bgTime * 0.3 + m.phase) * 7) * dt;
+          m.y -= (8 * m.depth) * dt;
+        } else {
+          // Snow, Leaves, Sakura, Dandelion, Starfall, Aurora dust
+          const sway = (k === 2 || k === 3 || k === 8) ? 26 : 15;
+          m.x += (windX * 0.55 + Math.sin(bgTime * 1.15 + m.phase) * sway) * dt * m.depth;
+          m.y += ((k === 0 ? 34 : 26) * speedMul) * dt * m.depth + scrollKick * 1.5 * dt;
+          m.angle += m.spin * dt;
+        }
+
+        // Gentle cursor air-wake
+        if (pointerX > -500) {
+          const dx = m.x - pointerX;
+          const dy = m.y - pointerY;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < 14400 && d2 > 4) {
+            const dist = Math.sqrt(d2);
+            const f = (1 - dist / 120) * 58 * dt;
+            m.x += (dx / dist) * f + pointerVx * 0.18 * (1 - dist / 120);
+            m.y += (dy / dist) * f * 0.5;
+          }
+        }
+
+        // Wrap around viewport
+        if (k === 4 || k === 9) {
+          if (m.y < -30) { m.y = ah + 24; m.x = Math.random() * aw; }
+        } else if (k === 7) {
+          if (m.y < -20) m.y = ah + 16;
+          if (m.y > ah + 20) m.y = -16;
+        } else {
+          if (m.y > ah + 20) { m.y = -14; m.x = Math.random() * aw; }
+          if (m.y < -24) { m.y = ah + 14; m.x = Math.random() * aw; }
+        }
+        if (m.x > aw + 30) m.x = -24;
+        if (m.x < -30) m.x = aw + 24;
+
+        // Slightly softer in the middle content column so text stays effortless to read
+        const edgeDist = Math.abs(m.x / Math.max(1, aw) - 0.5) * 2;
+        const zoneFade = 0.58 + 0.42 * Math.min(1, edgeDist * 1.15);
+        const baseAlpha = (0.24 + m.depth * 0.46) * zoneFade;
+
+        if (k === 0) {
+          if (m.crystal && m.r > 2.2) {
+            drawCrystal(actx, m.x, m.y, m.r * 1.45, m.angle, baseAlpha * 0.78);
+          } else {
+            actx.fillStyle = `rgba(226, 242, 255, ${baseAlpha})`;
+            actx.beginPath();
+            actx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
+            actx.fill();
+          }
+        } else if (k === 1) {
+          actx.strokeStyle = `rgba(186, 230, 253, ${baseAlpha * 0.62})`;
+          actx.lineWidth = 0.9;
+          actx.beginPath();
+          actx.moveTo(m.x, m.y);
+          actx.lineTo(m.x - windX * 0.08, m.y - (11 + m.depth * 10));
+          actx.stroke();
+        } else if (k === 2 || k === 3) {
+          actx.save();
+          actx.translate(m.x, m.y);
+          actx.rotate(m.angle);
+          actx.scale(1, 0.55 + 0.35 * Math.sin(bgTime * 2.5 + m.phase));
+          actx.fillStyle = k === 2
+            ? (m.hue < 0.33 ? '#ea580c' : (m.hue < 0.66 ? '#d97706' : '#dc2626'))
+            : (m.hue < 0.5 ? '#f9a8d4' : '#fbcfe8');
+          actx.globalAlpha = baseAlpha * 0.85;
+          actx.beginPath();
+          actx.ellipse(0, 0, m.r * 2.2, m.r * 1.15, 0, 0, Math.PI * 2);
+          actx.fill();
+          actx.restore();
+        } else if (k === 4) {
+          const fl = 0.5 + 0.5 * Math.sin(bgTime * 8 + m.phase);
+          actx.fillStyle = m.hue < 0.4
+            ? `rgba(253, 224, 71, ${baseAlpha * fl})`
+            : `rgba(249, 115, 22, ${baseAlpha * fl})`;
+          actx.beginPath();
+          actx.arc(m.x, m.y, m.r * 0.85, 0, Math.PI * 2);
+          actx.fill();
+        } else if (k === 7) {
+          const p = 0.25 + 0.75 * Math.pow(0.5 + 0.5 * Math.sin(bgTime * 1.9 + m.phase), 2);
+          actx.fillStyle = `rgba(190, 242, 100, ${baseAlpha * p * 0.22})`;
+          actx.beginPath();
+          actx.arc(m.x, m.y, m.r * 3.4, 0, Math.PI * 2);
+          actx.fill();
+          actx.fillStyle = `rgba(236, 252, 203, ${baseAlpha * p})`;
+          actx.beginPath();
+          actx.arc(m.x, m.y, m.r * 0.85, 0, Math.PI * 2);
+          actx.fill();
+        } else if (k === 8) {
+          actx.strokeStyle = `rgba(241, 245, 249, ${baseAlpha * 0.65})`;
+          actx.lineWidth = 0.8;
+          actx.beginPath();
+          actx.moveTo(m.x, m.y);
+          actx.lineTo(m.x + Math.sin(m.angle) * 5, m.y + 6);
+          actx.stroke();
+          actx.fillStyle = `rgba(255, 255, 255, ${baseAlpha * 0.82})`;
+          actx.beginPath();
+          actx.arc(m.x, m.y, 1.7, 0, Math.PI * 2);
+          actx.fill();
+        } else if (k === 9) {
+          const br = 12 + m.r * 7;
+          const col = m.hue < 0.5 ? '253, 186, 116' : '254, 240, 138';
+          actx.fillStyle = `rgba(${col}, ${baseAlpha * 0.14})`;
+          actx.beginPath();
+          actx.arc(m.x, m.y, br, 0, Math.PI * 2);
+          actx.fill();
+        } else {
+          const tw = 0.35 + 0.65 * Math.abs(Math.sin(bgTime * 2.2 + m.phase));
+          actx.fillStyle = `rgba(224, 242, 254, ${baseAlpha * tw * 0.78})`;
+          actx.fillRect(m.x, m.y, 1.7, 1.7);
+        }
+      }
+
+      // Shooting meteors across page background in Starfall mode
+      if (k === 5) {
+        if (Math.random() < dt * 0.9 && bgMeteors.length < 3) {
+          bgMeteors.push({
+            x: Math.random() * aw * 0.85 + aw * 0.08,
+            y: Math.random() * ah * 0.32,
+            vx: 380 + Math.random() * 180,
+            vy: 190 + Math.random() * 90,
+            life: 0.7,
+            maxLife: 0.7
+          });
+        }
+        for (let i = bgMeteors.length - 1; i >= 0; i--) {
+          const mt = bgMeteors[i];
+          mt.x += mt.vx * dt;
+          mt.y += mt.vy * dt;
+          mt.life -= dt;
+          if (mt.life <= 0) { bgMeteors.splice(i, 1); continue; }
+          const a = (mt.life / mt.maxLife) * 0.75;
+          const g = actx.createLinearGradient(mt.x, mt.y, mt.x - mt.vx * 0.14, mt.y - mt.vy * 0.14);
+          g.addColorStop(0, `rgba(240, 249, 255, ${a})`);
+          g.addColorStop(1, 'rgba(125, 211, 252, 0)');
+          actx.strokeStyle = g;
+          actx.lineWidth = 1.6;
+          actx.beginPath();
+          actx.moveTo(mt.x, mt.y);
+          actx.lineTo(mt.x - mt.vx * 0.14, mt.y - mt.vy * 0.14);
+          actx.stroke();
+        }
+      } else {
+        bgMeteors.length = 0;
+      }
+
+      actx.restore();
     }
     requestAnimationFrame(tickAtmo);
   };

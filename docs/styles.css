@@ -74,7 +74,12 @@ body {
   height: 100%;
   pointer-events: none;
   z-index: 0;
-  opacity: 0.42;
+  opacity: 0.78;
+  transition: opacity 320ms var(--ease);
+}
+
+.page-atmo-canvas.is-off {
+  opacity: 0;
 }
 
 main,
@@ -231,7 +236,37 @@ input:focus-visible {
 .header-actions {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
+}
+
+.atmo-toggle {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: var(--r-ctrl);
+  border: 1px solid var(--border);
+  background-color: var(--surface);
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 140ms var(--ease), border-color 140ms var(--ease), color 140ms var(--ease), transform 120ms var(--ease);
+}
+
+.atmo-toggle:hover {
+  background-color: var(--raised);
+  color: var(--text-primary);
+}
+
+.atmo-toggle.is-active {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 34%, transparent);
+  background-color: color-mix(in srgb, var(--accent) 10%, var(--surface));
+}
+
+.atmo-toggle:active {
+  transform: scale(0.95);
 }
 
 .lang-switch {
