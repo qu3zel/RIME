@@ -25,35 +25,53 @@
   <script type="application/ld+json">
     {
       "@context": "https://schema.org",
-      "@type": "SoftwareApplication",
-      "name": "Rime Desktop Weather",
-      "alternateName": ["Rime", "RIME Overlay"],
-      "url": "https://qu3zel.github.io/RIME/",
-      "downloadUrl": "https://github.com/qu3zel/RIME/releases/latest/download/Rime.exe",
-      "softwareVersion": "1.4.2",
-      "operatingSystem": "Windows 10, Windows 11",
-      "applicationCategory": "DesktopEnhancementApplication",
-      "license": "https://opensource.org/licenses/MIT",
-      "isAccessibleForFree": true,
-      "offers": {
-        "@type": "Offer",
-        "price": "0",
-        "priceCurrency": "USD"
-      },
-      "screenshot": "https://qu3zel.github.io/RIME/og-preview.png",
-      "description": "Ultra-lightweight (~1.05 MB) native Windows 10/11 desktop weather, pixel-art diorama, zero-asset 6-channel WASAPI soundscape and Focus Pomodoro overlay in pure C++17 + DirectComposition.",
-      "author": {
-        "@type": "Person",
-        "name": "qu3zel",
-        "url": "https://github.com/qu3zel"
-      },
-      "sameAs": [
-        "https://github.com/qu3zel/RIME"
+      "@graph": [
+        {
+          "@type": "WebSite",
+          "name": "Rime",
+          "alternateName": ["Rime Desktop Weather", "RIME"],
+          "url": "https://qu3zel.github.io/RIME/"
+        },
+        {
+          "@type": "SoftwareApplication",
+          "name": "Rime Desktop Weather",
+          "alternateName": ["Rime", "RIME Overlay"],
+          "url": "https://qu3zel.github.io/RIME/",
+          "downloadUrl": "https://github.com/qu3zel/RIME/releases/latest/download/Rime.exe",
+          "softwareVersion": "1.4.2",
+          "operatingSystem": "Windows 10, Windows 11",
+          "applicationCategory": "DesktopEnhancementApplication",
+          "license": "https://opensource.org/licenses/MIT",
+          "isAccessibleForFree": true,
+          "offers": {
+            "@type": "Offer",
+            "price": "0",
+            "priceCurrency": "USD"
+          },
+          "image": "https://qu3zel.github.io/RIME/favicon-192x192.png",
+          "screenshot": "https://qu3zel.github.io/RIME/og-preview.png",
+          "description": "Ultra-lightweight (~1.05 MB) native Windows 10/11 desktop weather, pixel-art diorama, zero-asset 6-channel WASAPI soundscape and Focus Pomodoro overlay in pure C++17 + DirectComposition.",
+          "author": {
+            "@type": "Person",
+            "name": "qu3zel",
+            "url": "https://github.com/qu3zel"
+          },
+          "sameAs": [
+            "https://github.com/qu3zel/RIME"
+          ]
+        }
       ]
     }
   </script>
 
-  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <link rel="icon" href="https://qu3zel.github.io/RIME/favicon.ico" sizes="any" />
+  <link rel="shortcut icon" href="https://qu3zel.github.io/RIME/favicon.ico" />
+  <link rel="icon" type="image/png" sizes="48x48" href="https://qu3zel.github.io/RIME/favicon-48x48.png" />
+  <link rel="icon" type="image/png" sizes="96x96" href="https://qu3zel.github.io/RIME/favicon-96x96.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="https://qu3zel.github.io/RIME/favicon-192x192.png" />
+  <link rel="icon" type="image/svg+xml" href="https://qu3zel.github.io/RIME/favicon.svg" />
+  <link rel="apple-touch-icon" sizes="180x180" href="https://qu3zel.github.io/RIME/apple-touch-icon.png" />
+  <link rel="manifest" href="site.webmanifest" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />

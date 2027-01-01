@@ -1,0 +1,24 @@
+{
+  "name": "Rime Desktop Weather",
+  "short_name": "Rime",
+  "description": "Ultra-lightweight native Windows 10/11 desktop weather, pixel-art diorama, WASAPI soundscape & Zen Focus overlay.",
+  "start_url": "/RIME/",
+  "scope": "/RIME/",
+  "display": "standalone",
+  "background_color": "#0b0e15",
+  "theme_color": "#0b0e15",
+  "icons": [
+    {
+      "src": "https://qu3zel.github.io/RIME/favicon-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "https://qu3zel.github.io/RIME/favicon-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
