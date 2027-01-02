@@ -4,8 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Rime Desktop Weather — Native Windows 10/11 Snow, Dioramas &amp; Focus Overlay</title>
-  <meta name="description" content="Rime is a free ~1.05 MB native Windows 10/11 C++17 DirectComposition desktop weather overlay with falling snow on window edges, 10 atmospheres, 8 pixel-art dioramas, 6-channel WASAPI ambient soundscape, and Zen Focus Pomodoro." />
-  <meta name="keywords" content="Rime Desktop Weather, Windows desktop snow, desktop weather overlay, Windows 11 desktop rain, DirectComposition, C++17, pixel art diorama, WASAPI ambient sound, Pomodoro Zen mode, qu3zel RIME" />
+  <meta name="description" content="Rime is a free, lightweight (~1.05 MB) Windows 10/11 app that brings falling snow on your open windows, rain, 10 cozy atmospheres, 8 interactive pixel-art scenes, relaxing ambient sounds, and a Pomodoro Zen mode to your desktop." />
+  <meta name="keywords" content="Rime Desktop Weather, Windows desktop snow, desktop weather app, Windows 11 desktop rain, pixel art diorama, relaxing ambient sound, Pomodoro Zen mode, qu3zel RIME" />
   <meta name="author" content="qu3zel" />
   <meta name="robots" content="index, follow, max-image-preview:large" />
   <meta name="theme-color" content="#0b0e15" />
@@ -15,11 +15,11 @@
   <meta property="og:site_name" content="Rime Desktop Weather" />
   <meta property="og:url" content="https://qu3zel.github.io/RIME/" />
   <meta property="og:title" content="Rime Desktop Weather — Native Windows 10/11 Weather &amp; Focus Sanctuary" />
-  <meta property="og:description" content="Free ~1.05 MB pure C++17 DirectComposition overlay with 10 atmospheres, 8 interactive pixel-art dioramas, zero-asset 6-channel WASAPI ambient synth, and corner frost." />
+  <meta property="og:description" content="Free ~1.05 MB Windows 10/11 app with snow on window edges, 10 cozy atmospheres, 8 interactive pixel-art scenes, built-in relaxing sounds, and fullscreen Zen focus." />
   <meta property="og:image" content="https://qu3zel.github.io/RIME/og-preview.png" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="Rime Desktop Weather — Native Windows 10/11 Weather &amp; Focus Sanctuary" />
-  <meta name="twitter:description" content="Pure C++17 DirectComposition desktop overlay with 10 weather engines, 8 pixel-art dioramas, and 6-channel WASAPI soundscapes." />
+  <meta name="twitter:title" content="Rime Desktop Weather — Cozy Windows 10/11 Weather &amp; Focus Sanctuary" />
+  <meta name="twitter:description" content="Free ~1.05 MB Windows app with snow on open windows, 10 atmospheres, 8 pixel scenes, relaxing ambient sounds, and Zen Pomodoro focus." />
   <meta name="twitter:image" content="https://qu3zel.github.io/RIME/og-preview.png" />
 
   <script type="application/ld+json">
@@ -104,8 +104,8 @@
       <nav class="main-nav" aria-label="Primary">
         <a href="#demo" data-i18n="navDemo">Live demo</a>
         <a href="#share" data-i18n="navShare">Scene codes</a>
-        <a href="#systems" data-i18n="navCapabilities">Systems</a>
-        <a href="#architecture" data-i18n="navArch">Architecture</a>
+        <a href="#systems" data-i18n="navCapabilities">Features</a>
+        <a href="#guide" data-i18n="navArch">Quick guide</a>
       </nav>
 
       <div class="header-actions">
@@ -134,13 +134,13 @@
       <div class="container">
         <div class="hero-top">
           <div class="hero-copy fade-in">
-            <p class="eyebrow mono" data-i18n="heroEyebrow">Windows 10 / 11 · Pure C++17 · MIT License</p>
-            <h1 data-i18n="heroTitle">Native weather, pixel dioramas, and quiet focus on your Windows desktop</h1>
-            <p class="hero-sub" data-i18n="heroSub">A single ~1.05 MB DirectComposition executable with zero third-party DLLs. Snow settles on real window edges, corner frost melts under your cursor, and a 6-channel WASAPI synth builds rain, hearth fire, and ocean noise in real time.</p>
+            <p class="eyebrow mono" data-i18n="heroEyebrow">Free for Windows 10 &amp; 11 · Lightweight &amp; Private</p>
+            <h1 data-i18n="heroTitle">Snow, rain, cozy pixel scenes, and calm focus on your Windows desktop</h1>
+            <p class="hero-sub" data-i18n="heroSub">One tiny ~1.05 MB app — no installer, no account, and no slowdown. Snow settles on your open windows, frosted corners melt under your mouse, and built-in rain, fireplace, and ocean sounds keep you relaxed while you work or study.</p>
             <div class="hero-actions">
               <a id="heroDownloadLink" class="btn btn-primary btn-lg" href="https://github.com/qu3zel/RIME/releases/latest/download/Rime.exe">
                 <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>
-                <span data-i18n="ctaDownload">Download Rime.exe</span>
+                <span data-i18n="ctaDownload">Download for Windows</span>
                 <span class="btn-meta mono" id="heroReleaseVer">v1.4.2</span>
               </a>
               <a class="btn btn-secondary btn-lg" href="https://github.com/qu3zel/RIME" target="_blank" rel="noopener noreferrer">
@@ -153,23 +153,23 @@
           <div class="stat-grid fade-in" style="--delay: 80ms">
             <div class="stat-card fluent-card">
               <div class="stat-val mono" id="statBinarySize" data-i18n="statSizeVal" data-count-to="1.05" data-count-suffix=" MB" data-count-dec="2">1.05 MB</div>
-              <div class="stat-lbl" data-i18n="statSizeLbl">Single portable executable</div>
-              <div class="stat-ref mono" data-i18n="statSizeRef">Zero installer or runtime</div>
+              <div class="stat-lbl" data-i18n="statSizeLbl">Tiny &amp; ready to run</div>
+              <div class="stat-ref mono" data-i18n="statSizeRef">No setup wizard needed</div>
             </div>
             <div class="stat-card fluent-card">
-              <div class="stat-val mono" data-i18n="statDllsVal">0 DLLs</div>
-              <div class="stat-lbl" data-i18n="statDllsLbl">Third-party dependencies</div>
-              <div class="stat-ref mono" data-i18n="statDllsRef">Win32, D3D11, D2D, WASAPI</div>
+              <div class="stat-val mono" data-i18n="statDllsVal">100% Free</div>
+              <div class="stat-lbl" data-i18n="statDllsLbl">No ads or tracking</div>
+              <div class="stat-ref mono" data-i18n="statDllsRef">Works offline &amp; private</div>
             </div>
             <div class="stat-card fluent-card">
               <div class="stat-val mono" data-i18n="statEnginesVal">10 + 8</div>
-              <div class="stat-lbl" data-i18n="statEnginesLbl">Weather engines &amp; dioramas</div>
-              <div class="stat-ref mono" data-i18n="statEnginesRef">60–360 Hz native pacing</div>
+              <div class="stat-lbl" data-i18n="statEnginesLbl">Weather moods &amp; scenes</div>
+              <div class="stat-ref mono" data-i18n="statEnginesRef">Silky smooth on any monitor</div>
             </div>
             <div class="stat-card fluent-card">
-              <div class="stat-val mono" id="statTestCount" data-i18n="statTestsVal" data-count-to="278" data-count-suffix=" / 278" data-count-dec="0">278 / 278</div>
-              <div class="stat-lbl" data-i18n="statTestsLbl">Automated C++17 checks</div>
-              <div class="stat-ref mono" data-i18n="statTestsRef">DSP, codec, config, geometry</div>
+              <div class="stat-val mono" data-i18n="statTestsVal">6 Sounds</div>
+              <div class="stat-lbl" data-i18n="statTestsLbl">Built-in ambient mixer</div>
+              <div class="stat-ref mono" data-i18n="statTestsRef">Rain, fire, wind, ocean &amp; more</div>
             </div>
           </div>
         </div>
@@ -561,12 +561,12 @@
                 </div>
 
                 <div class="f-card">
-                  <div class="f-sec-lbl" data-i18n="lblBuildInfo">Runtime telemetry</div>
+                  <div class="f-sec-lbl" data-i18n="lblBuildInfo">About Rime</div>
                   <div class="f-meta-list mono">
-                    <div><span>Version</span><span>v1.4.2</span></div>
-                    <div><span>Binary</span><span>1.05 MB · 0 DLLs</span></div>
-                    <div><span>Compositor</span><span>D3D11 + DirectComp</span></div>
-                    <div><span>Audio</span><span>WASAPI 6-ch DSP</span></div>
+                    <div><span data-i18n="metaVerLbl">Version</span><span>v1.4.2</span></div>
+                    <div><span data-i18n="metaSizeLbl">App size</span><span data-i18n="metaSizeVal">~1.05 MB · Portable</span></div>
+                    <div><span data-i18n="metaPrivLbl">Privacy</span><span data-i18n="metaPrivVal">Offline · No ads</span></div>
+                    <div><span data-i18n="metaAudioLbl">Audio</span><span data-i18n="metaAudioVal">6 built-in sounds</span></div>
                   </div>
                 </div>
               </div>
@@ -584,8 +584,8 @@
       <div class="container">
         <div class="share-panel fluent-card" data-reveal>
           <div class="share-copy">
-            <h2 data-i18n="shareTitle">Real RIME1: share codes</h2>
-            <p class="section-sub" data-i18n="shareSub">Every change in the interactive desktop above generates a CRC16-verified RIME1: code that decodes identically inside Rime.exe on Windows. Copy yours or paste a code from Discord to preview it here.</p>
+            <h2 data-i18n="shareTitle">Share your favorite atmosphere</h2>
+            <p class="section-sub" data-i18n="shareSub">Every tweak you make above creates a short scene code you can paste straight into Rime on Windows — or share with friends on Discord.</p>
           </div>
           <div class="share-controls">
             <div class="code-box">
@@ -602,12 +602,12 @@
       </div>
     </section>
 
-    <!-- Core Systems -->
+    <!-- Core Features -->
     <section class="section" id="systems">
       <div class="container">
         <div class="section-head section-head-stack" data-reveal>
-          <h2 data-i18n="capTitle">Built for hours on your screen, not screenshots</h2>
-          <p class="section-sub" data-i18n="capSub">Every subsystem stays dormant when turned off and degrades cleanly across multi-monitor DPI setups, fullscreen games, and sleep/wake cycles.</p>
+          <h2 data-i18n="capTitle">Designed to feel cozy for hours, never distracting</h2>
+          <p class="section-sub" data-i18n="capSub">Quiet in the background when you're busy, gentle on your PC, and automatically pauses the moment you launch a fullscreen game.</p>
         </div>
 
         <div class="systems-grid">
@@ -617,10 +617,10 @@
             </div>
             <div class="sys-body">
               <div class="sys-head">
-                <h3 data-i18n="cap1Title">Window-aware physics</h3>
-                <span class="sys-tag mono">WinEventHook · 2px</span>
+                <h3 data-i18n="cap1Title">Snow that knows your windows</h3>
+                <span class="sys-tag mono" data-i18n="cap1Tag">Smart physics</span>
               </div>
-              <p data-i18n="cap1Body">SetWinEventHook tracks live extended frame bounds and Z-order occlusion spans. Snow accumulates on 2px heightmaps across visible title bars, slides off when windows move, and stays behind taskbar popups and Quick Settings.</p>
+              <p data-i18n="cap1Body">Snow rests gently along the top of your open windows, slides off when you drag them around, and stays neatly behind your taskbar and pop-up menus.</p>
             </div>
           </article>
 
@@ -630,10 +630,10 @@
             </div>
             <div class="sys-body">
               <div class="sys-head">
-                <h3 data-i18n="cap2Title">Interactive frost &amp; touch SFX</h3>
-                <span class="sys-tag mono">Dendritic · 5 SFX</span>
+                <h3 data-i18n="cap2Title">Wipe away frost &amp; snap icicles</h3>
+                <span class="sys-tag mono" data-i18n="cap2Tag">Cozy touch</span>
               </div>
-              <p data-i18n="cap2Body">Sweep your cursor across frosted screen corners to melt trails that recrystallize along dendritic veins over 10 seconds. Five granular interactive SFX toggles control frost brush, icicle snaps, click ripples, dioramas, and UI feedback.</p>
+              <p data-i18n="cap2Body">Brush your mouse across frosted screen corners to clear a path through the ice, then watch it slowly freeze back over. Optional soft sound effects make every swipe and click feel crisp.</p>
             </div>
           </article>
 
@@ -643,10 +643,10 @@
             </div>
             <div class="sys-body">
               <div class="sys-head">
-                <h3 data-i18n="cap3Title">Zero-asset 6-channel WASAPI DSP</h3>
-                <span class="sys-tag mono">WASAPI · 0 files</span>
+                <h3 data-i18n="cap3Title">Built-in relaxing soundscapes</h3>
+                <span class="sys-tag mono" data-i18n="cap3Tag">6 ambient sounds</span>
               </div>
-              <p data-i18n="cap3Body">Rain with lightning-synced thunder, hearth crackle, wind gusts, stereo night crickets, breaking coastal waves, and brown/pink focus noise — all synthesized in pure C++17 with zero threads when off and automatic ducking for Spotify or games.</p>
+              <p data-i18n="cap3Body">Blend rain with distant thunder, a crackling fireplace, gentle wind, night crickets, ocean waves, and calm focus noise. Automatically quiets down when you play music or launch a game.</p>
             </div>
           </article>
 
@@ -656,10 +656,10 @@
             </div>
             <div class="sys-body">
               <div class="sys-head">
-                <h3 data-i18n="cap4Title">Focus Studio 2.0 &amp; Zen Mode</h3>
-                <span class="sys-tag mono">SMTC · 4-4-4-4</span>
+                <h3 data-i18n="cap4Title">Focus timer &amp; fullscreen Zen mode</h3>
+                <span class="sys-tag mono" data-i18n="cap4Tag">Pomodoro &amp; Zen</span>
               </div>
-              <p data-i18n="cap4Body">Classic 25/5, Deep 50/10, Sprint 15/3, and Custom rhythms with local daily streak persistence in rime.ini, phase-linked break atmospheres, a 4-4-4-4 breathing pacer, and floating Windows SMTC media transport controls.</p>
+              <p data-i18n="cap4Body">Pick 25/5, 50/10, 15/3, or custom focus sessions with daily streaks, softer break scenes, a guided breathing circle, and floating music controls right inside Zen mode.</p>
             </div>
           </article>
 
@@ -669,10 +669,10 @@
             </div>
             <div class="sys-body">
               <div class="sys-head">
-                <h3 data-i18n="cap5Title">8 interactive 96×64 pixel dioramas</h3>
-                <span class="sys-tag mono">96×64 px · Live</span>
+                <h3 data-i18n="cap5Title">8 cozy pixel-art taskbar scenes</h3>
+                <span class="sys-tag mono" data-i18n="cap5Tag">Pixel dioramas</span>
               </div>
-              <p data-i18n="cap5Body">Winter Cabin, Campfire, Rainy Lamp, Sakura Shrine, Stargazer, Ramen Stall, Coffee Window, and Lighthouse perch cleanly above your taskbar and respond to cursor hover, clicks, audio beats, rain, and lightning flashes.</p>
+              <p data-i18n="cap5Body">Place a tiny Winter Cabin, Campfire, Rainy Lamp, Sakura Shrine, Stargazer, Ramen Stall, Coffee Window, or Lighthouse above your taskbar — each reacts to your mouse, clicks, music, and weather.</p>
             </div>
           </article>
 
@@ -682,10 +682,10 @@
             </div>
             <div class="sys-body">
               <div class="sys-head">
-                <h3 data-i18n="cap6Title">Native Windows craft</h3>
-                <span class="sys-tag mono">DPI V2 · WIC</span>
+                <h3 data-i18n="cap6Title">Smart, quiet &amp; share-friendly</h3>
+                <span class="sys-tag mono" data-i18n="cap6Tag">Windows 10 &amp; 11</span>
               </div>
-              <p data-i18n="cap6Body">Per-Monitor V2 DPI, Wallpaper Adaptive accent sampling via WIC with zero retained bitmap RAM, Hide in Screen Share (WDA_EXCLUDEFROMCAPTURE), live Open-Meteo weather mirroring, per-app rules, and PE-verified self-updating.</p>
+              <p data-i18n="cap6Body">Matches your desktop wallpaper colors automatically, hides itself during Discord or Zoom screen shares, mirrors your city's real weather, and checks for updates with one click.</p>
             </div>
           </article>
         </div>
@@ -694,92 +694,90 @@
 
     <div class="section-divider" aria-hidden="true"></div>
 
-    <!-- Architecture & Keyboard Shortcuts -->
-    <section class="section" id="architecture">
+    <!-- Everyday Quick Guide & Keyboard Shortcuts -->
+    <section class="section" id="guide">
       <div class="container">
         <div class="arch-layout">
           <div data-reveal>
-            <h2 data-i18n="archTitle">Zero-bloat native architecture</h2>
-            <p class="section-sub" data-i18n="archSub">No Chromium shell, no Electron memory tax, no hidden telemetry. Compiled statically against native Windows libraries and stored atomically in %LOCALAPPDATA%\Rime\rime.ini.</p>
+            <h2 data-i18n="archTitle">Effortless from the first click</h2>
+            <p class="section-sub" data-i18n="archSub">Built to stay light, quiet, and respectful of your computer — whether you're studying, working, or playing games.</p>
 
-            <div class="table-wrap">
-              <table class="arch-table">
-                <thead>
-                  <tr>
-                    <th data-i18n="archColModule">Module</th>
-                    <th data-i18n="archColStack">Windows API</th>
-                    <th data-i18n="archColRole">Responsibility</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <td class="mono">overlay.*</td>
-                    <td class="mono muted">D3D11 · DComp · DXGI</td>
-                    <td data-i18n="archRow1">Click-through flip-model surface, Native-Hz QPC pacing, capture exclusion</td>
-                  </tr>
-                  <tr>
-                    <td class="mono">window_tracker.*</td>
-                    <td class="mono muted">WinEventHook · DWM</td>
-                    <td data-i18n="archRow2">Live frame bounds, Z-order occlusion spans, shell flyout masking</td>
-                  </tr>
-                  <tr>
-                    <td class="mono">weather_engine.*</td>
-                    <td class="mono muted">Direct2D 1.1</td>
-                    <td data-i18n="archRow3">Fixed-pool 10 weather engines, 2px heightmaps, dendritic frost wipe</td>
-                  </tr>
-                  <tr>
-                    <td class="mono">ambient_sound.*</td>
-                    <td class="mono muted">WASAPI</td>
-                    <td data-i18n="archRow4">6-channel zero-asset stereo DSP synth, thunder, chime, 15 SFX voices</td>
-                  </tr>
-                  <tr>
-                    <td class="mono">audio_reactor.*</td>
-                    <td class="mono muted">WASAPI Loopback</td>
-                    <td data-i18n="archRow5">48 kHz biquad split-bass filters, 1024-pt Radix-2 FFT, adaptive AGC</td>
-                  </tr>
-                  <tr>
-                    <td class="mono">scene_codec.*</td>
-                    <td class="mono muted">CRC16-CCITT</td>
-                    <td data-i18n="archRow6">6 signature Mood Scenes and 28-byte URL-safe Base64 RIME1: share codes</td>
-                  </tr>
-                  <tr>
-                    <td class="mono">live_weather.*</td>
-                    <td class="mono muted">WinHTTP</td>
-                    <td data-i18n="archRow7">Async Open-Meteo HTTPS mirroring with UTF-8 international city geocoding</td>
-                  </tr>
-                  <tr>
-                    <td class="mono">update_checker.h</td>
-                    <td class="mono muted">WinHTTP · PE</td>
-                    <td data-i18n="archRow8">On-demand GitHub Releases checker with PE-header verified self-swap</td>
-                  </tr>
-                </tbody>
-              </table>
+            <div class="guide-list fluent-card">
+              <div class="guide-item">
+                <div class="guide-icon" aria-hidden="true">
+                  <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>
+                </div>
+                <div>
+                  <h3 data-i18n="guide1Title">No installation, no clutter</h3>
+                  <p data-i18n="guide1Body">Just download Rime.exe and double-click it. A small snowflake appears near your Windows clock — no setup wizard and no extra folders left behind.</p>
+                </div>
+              </div>
+
+              <div class="guide-item">
+                <div class="guide-icon" aria-hidden="true">
+                  <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="3"/><path d="M6 12h4"/><path d="M8 10v4"/><circle cx="15.5" cy="11" r="1"/><circle cx="17.5" cy="13" r="1"/></svg>
+                </div>
+                <div>
+                  <h3 data-i18n="guide2Title">Auto-pauses for games &amp; movies</h3>
+                  <p data-i18n="guide2Body">Launch any fullscreen game or watch a movie and Rime pauses automatically so your framerate and battery stay untouched.</p>
+                </div>
+              </div>
+
+              <div class="guide-item">
+                <div class="guide-icon" aria-hidden="true">
+                  <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.94 10.94 0 0 1 12 20c-7 0-11-8-11-8a21.8 21.8 0 0 1 5.06-5.94"/><path d="M9.9 4.24A10.94 10.94 0 0 1 12 4c7 0 11 8 11 8a21.8 21.8 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+                </div>
+                <div>
+                  <h3 data-i18n="guide3Title">Invisible on Discord &amp; Zoom</h3>
+                  <p data-i18n="guide3Body">Switch on "Hide in Screen Share" anytime you're presenting or streaming so only you see your snowy desktop.</p>
+                </div>
+              </div>
+
+              <div class="guide-item">
+                <div class="guide-icon" aria-hidden="true">
+                  <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
+                </div>
+                <div>
+                  <h3 data-i18n="guide4Title">Mirrors your city's real weather</h3>
+                  <p data-i18n="guide4Body">Type your city name in settings and Rime gently shifts between snow, rain, sunshine, or storms to match the sky outside your window.</p>
+                </div>
+              </div>
+
+              <div class="guide-item">
+                <div class="guide-icon" aria-hidden="true">
+                  <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                </div>
+                <div>
+                  <h3 data-i18n="guide5Title">Free, private &amp; open source</h3>
+                  <p data-i18n="guide5Body">No accounts, no ads, and no background tracking. Curious about how it's built under the hood? All source code is open on GitHub.</p>
+                </div>
+              </div>
             </div>
           </div>
 
           <aside class="keys-card fluent-card" data-reveal style="--rd: 80ms">
-            <h3 data-i18n="keysTitle">Keyboard controls</h3>
-            <p class="keys-sub" data-i18n="keysSub">Optional global shortcuts when enabled, plus direct navigation inside the flyout and Zen mode.</p>
+            <h3 data-i18n="keysTitle">Keyboard shortcuts</h3>
+            <p class="keys-sub" data-i18n="keysSub">Optional shortcuts you can turn on anytime, plus quick keys inside the control panel and Zen mode.</p>
 
             <ul class="keys-list">
               <li>
-                <span data-i18n="keyPause">Pause or resume simulation</span>
+                <span data-i18n="keyPause">Pause or resume weather</span>
                 <span class="kbd-group"><kbd data-key="Control">Ctrl</kbd><kbd data-key="Alt">Alt</kbd><kbd data-key="p">P</kbd></span>
               </li>
               <li>
-                <span data-i18n="keyMelt">Melt snow and clear surfaces</span>
+                <span data-i18n="keyMelt">Melt snow and clear edges</span>
                 <span class="kbd-group"><kbd data-key="Control">Ctrl</kbd><kbd data-key="Alt">Alt</kbd><kbd data-key="m">M</kbd></span>
               </li>
               <li>
-                <span data-i18n="keyNext">Cycle to next atmosphere</span>
+                <span data-i18n="keyNext">Switch to next weather mood</span>
                 <span class="kbd-group"><kbd data-key="Control">Ctrl</kbd><kbd data-key="Alt">Alt</kbd><kbd data-key="n">N</kbd></span>
               </li>
               <li>
-                <span data-i18n="keyDesktop">Toggle Desktop Only mode</span>
+                <span data-i18n="keyDesktop">Move behind open windows</span>
                 <span class="kbd-group"><kbd data-key="Control">Ctrl</kbd><kbd data-key="Alt">Alt</kbd><kbd data-key="d">D</kbd></span>
               </li>
               <li>
-                <span data-i18n="keyTabs">Switch flyout tabs</span>
+                <span data-i18n="keyTabs">Switch control panel tabs</span>
                 <span class="kbd-group"><kbd data-key="ArrowLeft">&larr;</kbd><kbd data-key="ArrowRight">&rarr;</kbd></span>
               </li>
               <li>
@@ -787,7 +785,7 @@
                 <span class="kbd-group"><kbd data-key=" ">Space</kbd></span>
               </li>
               <li>
-                <span data-i18n="keyZenEsc">Exit Zen mode or close flyout</span>
+                <span data-i18n="keyZenEsc">Exit Zen mode or close panel</span>
                 <span class="kbd-group"><kbd data-key="Escape">Esc</kbd></span>
               </li>
             </ul>
@@ -798,30 +796,54 @@
 
     <div class="section-divider" aria-hidden="true"></div>
 
-    <!-- Bottom Install & Build Section -->
+    <!-- Bottom Download & Quick Start Section -->
     <section class="section install-section">
       <div class="container">
         <div class="install-box fluent-card" data-reveal>
           <div class="install-copy">
-            <h2 data-i18n="footerInstallTitle">Ready to run in one click</h2>
-            <p class="section-sub" data-i18n="footerInstallSub">Download the portable binary, run Rime.exe, and click the snowflake in your Windows system tray. No files are written next to the executable.</p>
+            <h2 data-i18n="footerInstallTitle">Ready in ten seconds</h2>
+            <p class="section-sub" data-i18n="footerInstallSub">Download Rime.exe, open it, and click the snowflake icon in your Windows taskbar tray. Nothing to install, and you can close it anytime.</p>
             <div class="hero-actions">
               <a id="footerDownloadLink" class="btn btn-primary btn-lg" href="https://github.com/qu3zel/RIME/releases/latest/download/Rime.exe">
                 <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>
-                <span data-i18n="ctaDownload">Download Rime.exe</span>
+                <span data-i18n="ctaDownload">Download for Windows</span>
               </a>
-              <a class="btn btn-secondary btn-lg" href="https://github.com/qu3zel/RIME/releases/latest" target="_blank" rel="noopener noreferrer" data-i18n="footerReleases">Releases</a>
+              <a class="btn btn-secondary btn-lg" href="https://github.com/qu3zel/RIME" target="_blank" rel="noopener noreferrer" data-i18n="ctaSource">View on GitHub</a>
             </div>
           </div>
 
-          <div class="build-card">
-            <div class="build-head">
-              <span class="mono" data-i18n="footerBuildCmd">Build from source</span>
-              <button type="button" class="btn btn-secondary btn-xs" id="btnCopyBuild" data-i18n="footerCopyCmd">Copy command</button>
+          <div class="steps-card">
+            <div class="steps-head">
+              <span class="mono" data-i18n="stepsTitle">How to get started</span>
+              <span class="mono steps-meta" data-i18n="stepsMeta">Windows 10 / 11</span>
             </div>
-            <pre class="mono" id="buildCmdPre">cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build --config Release
-ctest --test-dir build --output-on-failure</pre>
+            <ol class="steps-list">
+              <li>
+                <span class="step-num mono">01</span>
+                <div>
+                  <strong data-i18n="step1Title">Download Rime.exe</strong>
+                  <p data-i18n="step1Desc">One tiny ~1.05 MB file — completely free.</p>
+                </div>
+              </li>
+              <li>
+                <span class="step-num mono">02</span>
+                <div>
+                  <strong data-i18n="step2Title">Double-click to open</strong>
+                  <p data-i18n="step2Desc">Starts right away with no installer or account.</p>
+                </div>
+              </li>
+              <li>
+                <span class="step-num mono">03</span>
+                <div>
+                  <strong data-i18n="step3Title">Click the taskbar snowflake</strong>
+                  <p data-i18n="step3Desc">Pick your weather, pixel scene, and relaxing sounds.</p>
+                </div>
+              </li>
+            </ol>
+            <div class="steps-foot">
+              <span data-i18n="stepsDevNote">Want technical details or source code?</span>
+              <a href="https://github.com/qu3zel/RIME" target="_blank" rel="noopener noreferrer" data-i18n="stepsDevLink">Open GitHub &rarr;</a>
+            </div>
           </div>
         </div>
       </div>
@@ -830,7 +852,7 @@ ctest --test-dir build --output-on-failure</pre>
 
   <footer class="site-footer">
     <div class="container footer-inner">
-      <span class="mono" data-i18n="footerMeta">MIT License · Native Windows 10/11 · Zero telemetry · By qu3zel</span>
+      <span class="mono" data-i18n="footerMeta">Free &amp; Open Source · Windows 10 &amp; 11 · No ads or tracking · By qu3zel</span>
       <div class="footer-links">
         <a href="https://github.com/qu3zel/RIME/releases" target="_blank" rel="noopener noreferrer" data-i18n="footerReleases">Releases</a>
         <a href="https://github.com/qu3zel/RIME/issues" target="_blank" rel="noopener noreferrer" data-i18n="footerIssues">Issues</a>

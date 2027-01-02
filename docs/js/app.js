@@ -237,20 +237,20 @@ function updateLiveReadout() {
     : (state.targetMode === 1 ? ` · ${t('modeSingleWin')}` : '');
   const fps = Math.max(30, Math.min(240, Math.round(sim.fpsSmoothed)));
 
-  $('monitorReadout').textContent = `${moodLabel} · ${kindLabel}${modeSuffix} · ${fps} Hz`;
+  $('monitorReadout').textContent = `${moodLabel} · ${kindLabel}${modeSuffix}`;
   $('flyoutActiveMode').textContent = heroLabel;
   $('flyoutHeroIcon').innerHTML = getHeroIconSvg(state.kind, state.stormLightning);
 
   if (paused) {
-    $('flyoutHeroSub').textContent = currentLang === 'tr' ? 'Duraklatıldı · %0 GPU' : 'Paused · 0% GPU';
+    $('flyoutHeroSub').textContent = currentLang === 'tr' ? 'Duraklatıldı' : 'Paused';
   } else if (state.targetMode === 2) {
     $('flyoutHeroSub').textContent = currentLang === 'tr'
-      ? `${Math.round(state.particleCount)} parçacık · Arkada · ${fps} Hz`
-      : `${Math.round(state.particleCount)} particles · Desktop only · ${fps} Hz`;
+      ? `${Math.round(state.particleCount)} parçacık · Arkada · ${fps} FPS`
+      : `${Math.round(state.particleCount)} flakes · Behind windows · ${fps} FPS`;
   } else {
     $('flyoutHeroSub').textContent = currentLang === 'tr'
-      ? `${Math.round(state.particleCount)} parçacık · ${fps} Hz doğal`
-      : `${Math.round(state.particleCount)} particles · ${fps} Hz native`;
+      ? `${Math.round(state.particleCount)} parçacık · Akıcı ${fps} FPS`
+      : `${Math.round(state.particleCount)} flakes · Smooth ${fps} FPS`;
   }
   updateHeroGradient(state.kind);
   $('btnStrikeLightning').hidden = !state.stormLightning;
@@ -843,13 +843,15 @@ function bindUi() {
   $('btnLoadSceneCode').addEventListener('click', handleLoadCode);
   $('inpSceneCode').addEventListener('keydown', (e) => { if (e.key === 'Enter') handleLoadCode(); });
 
-  $('btnCopyBuild').addEventListener('click', async () => {
-    try {
-      await navigator.clipboard.writeText($('buildCmdPre').textContent);
-      $('btnCopyBuild').textContent = t('footerCopied');
-      window.setTimeout(() => { $('btnCopyBuild').textContent = t('footerCopyCmd'); }, 1600);
-    } catch { /* ignore */ }
-  });
+  if ($('btnCopyBuild') && $('buildCmdPre')) {
+    $('btnCopyBuild').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText($('buildCmdPre').textContent);
+        $('btnCopyBuild').textContent = t('footerCopied');
+        window.setTimeout(() => { $('btnCopyBuild').textContent = t('footerCopyCmd'); }, 1600);
+      } catch { /* ignore */ }
+    });
+  }
 
   const ro = new ResizeObserver(() => sim.resize());
   ro.observe($('rimeCanvas').parentElement);
